@@ -10663,7 +10663,7 @@ RemminStore.ready.then(() => {
         medBind(e);
         medRender(e);
         medDrawTimeline(e);
-        if (kind === 'video') medMakeStrip(e); else medMakeWave(e);
+        if (kind === 'video') { medMakeStrip(e); medDecodeAudio(e); } else medMakeWave(e); // the sound is read for playing it backwards
     }
 
     function closeMediaEditor(force = false) {
@@ -10715,7 +10715,7 @@ RemminStore.ready.then(() => {
                 `<button type="button" class="med-chip${e.flipV ? ' on' : ''}" data-flip="v">⇵ Upside down</button></div>`;
         } else if (e.tool === 'speed') {
             p.innerHTML = '<div class="med-row">' + [-1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3].map((s) => `<button type="button" class="med-chip${e.speed === s ? ' on' : ''}" data-speed="${s}" title="${s < 0 ? 'Backwards (reversed), at normal speed' : ''}">${s < 0 ? '−1× ⟲ reversed' : `${s}×`}</button>`).join('') + '</div>' +
-                (e.speed < 0 ? `<div class="med-hint">Plays backwards.${e.kind === 'video' ? ' The preview plays without sound (the result has the sound backwards too); making it takes a bit longer, picture by picture.' : ''}</div>`
+                (e.speed < 0 ? `<div class="med-hint">Plays backwards (the sound too).${e.kind === 'video' ? ' Making it takes about twice as long as the video.' : ''}</div>`
                     : e.kind === 'audio' ? '<div class="med-hint">Faster sounds higher, slower sounds lower.</div>' : '');
         } else if (e.tool === 'volume') {
             p.innerHTML = `<div class="med-row"><span class="med-lbl">Volume</span><input class="med-slider" data-k="vol" type="range" min="0" max="2" step="0.05" value="${e.vol}">` +
@@ -10822,7 +10822,7 @@ RemminStore.ready.then(() => {
                 else { e.aspect = b.dataset.aspect; e.crop = medAspectBox(e, e.aspect); }
             } else if (b.dataset.rot) e.rot = ((e.rot + Number(b.dataset.rot)) % 360 + 360) % 360;
             else if (b.dataset.flip) { if (b.dataset.flip === 'h') e.flipH = !e.flipH; else e.flipV = !e.flipV; }
-            else if (b.dataset.speed) e.speed = Number(b.dataset.speed);
+            else if (b.dataset.speed) { e.speed = Number(b.dataset.speed); medRevStop(e); el.pause(); } // another speed: playing stops
             else if (b.dataset.mute) e.vol = e.vol === 0 ? 1 : 0;
             else return;
             medRender(e);
@@ -11042,10 +11042,8 @@ RemminStore.ready.then(() => {
     // the sound wave
     async function medMakeWave(e) {
         try {
-            const raw = await (await fetch(e.url)).arrayBuffer();
-            const ac = new (window.AudioContext || window.webkitAudioContext)();
-            const buf = await ac.decodeAudioData(raw);
-            ac.close().catch(() => {});
+            const buf = await medDecodeAudio(e);
+            if (!buf) return;
             const d = buf.getChannelData(0), n = 1200, step = Math.max(1, Math.floor(d.length / n));
             const peaks = new Float32Array(n);
             let max = 0.0001;
@@ -11056,7 +11054,6 @@ RemminStore.ready.then(() => {
             }
             for (let i = 0; i < n; i++) peaks[i] /= max;
             e.peaks = peaks;
-            e.buffer = buf;
             if (e.alive) medDrawTimeline(e);
         } catch (_) { /* no wave: the timeline still works */ }
     }
@@ -11166,29 +11163,55 @@ RemminStore.ready.then(() => {
     }
 
     /* ---- backwards (−1×) ---- */
-    // the preview: the moment goes back with the clock (a video can't play backwards; audio plays its reversed sound)
-    function medRevPlay(e) {
-        medRevStop(e);
-        e.el.pause();
-        const segs = medSegments(e).slice().reverse(); // the last part first
-        let t = e.el.currentTime;
+    // the sound of the video / audio, read once (for the wave, and to play it backwards)
+    function medDecodeAudio(e) {
+        if (!e.bufferReady) {
+            e.bufferReady = (async () => {
+                try {
+                    const raw = await (await fetch(e.url)).arrayBuffer();
+                    const ac = new (window.AudioContext || window.webkitAudioContext)();
+                    try { e.buffer = await ac.decodeAudioData(raw); } finally { ac.close().catch(() => {}); }
+                } catch (_) { e.buffer = null; } // no sound (or a format the browser can't read)
+                return e.buffer;
+            })();
+        }
+        return e.bufferReady;
+    }
+    // the parts to play backwards from moment t (the last part first), within the length of the sound
+    function medRevPlan(e, t, maxT = e.dur) {
+        const segs = medSegments(e).slice().reverse().map(([a, b]) => [Math.min(a, maxT), Math.min(b, maxT)]).filter(([a, b]) => b - a > 0.02);
         let plan = [];
         segs.forEach(([a, b]) => { if (a < t - 0.02) plan.push([a, Math.min(b, t)]); });
         if (!plan.length) plan = segs.map(([a, b]) => [a, b]); // at the start: from the end again
-        const r = { plan, start: performance.now(), gain: null, ac: null };
-        if (e.kind === 'audio' && e.buffer) {
+        return plan;
+    }
+    // the preview: the moment goes back with the clock, the sound plays backwards (a video element can't play backwards)
+    async function medRevPlay(e) {
+        medRevStop(e);
+        e.el.pause();
+        const playBtn = e.q('.med-play');
+        // made right away (in the click), so the browser lets it make sound
+        const ac = new (window.AudioContext || window.webkitAudioContext)();
+        const token = {};
+        e.revToken = token;
+        if (!e.buffer && e.bufferReady !== undefined) { playBtn.textContent = '…'; await e.bufferReady; }
+        if (e.revToken !== token || !e.alive) { ac.close().catch(() => {}); return; }
+        const buf = e.buffer;
+        const plan = medRevPlan(e, e.el.currentTime, buf ? Math.min(e.dur, buf.duration) : e.dur);
+        const r = { plan, start: performance.now(), gain: null, ac };
+        if (buf) {
             try {
-                if (!e.revBuf) e.revBuf = medReverseBuffer(e.buffer);
-                r.ac = new (window.AudioContext || window.webkitAudioContext)();
-                r.gain = r.ac.createGain();
+                if (!e.revBuf) e.revBuf = medReverseBuffer(buf);
+                r.gain = ac.createGain();
                 r.gain.gain.value = e.vol;
-                r.gain.connect(r.ac.destination);
-                let when = r.ac.currentTime + 0.03;
+                r.gain.connect(ac.destination);
+                await Promise.race([ac.resume(), new Promise((res) => setTimeout(res, 300))]);
+                let when = ac.currentTime + 0.03;
                 plan.forEach(([a, b]) => {
-                    const src = r.ac.createBufferSource();
+                    const src = ac.createBufferSource();
                     src.buffer = e.revBuf;
                     src.connect(r.gain);
-                    src.start(when, e.buffer.duration - b, b - a);
+                    src.start(when, Math.max(0, buf.duration - b), b - a);
                     when += b - a;
                 });
                 r.start = performance.now() + 30;
@@ -11196,7 +11219,7 @@ RemminStore.ready.then(() => {
         }
         e.el.muted = true;
         e.rev = r;
-        e.q('.med-play').textContent = '⏸';
+        playBtn.textContent = '⏸';
     }
     function medRevPos(e) {
         const r = e.rev;
@@ -11209,6 +11232,7 @@ RemminStore.ready.then(() => {
         return null;
     }
     function medRevStop(e) {
+        e.revToken = null;
         const r = e.rev;
         if (!r) return;
         e.rev = null;
@@ -11216,12 +11240,19 @@ RemminStore.ready.then(() => {
         e.el.muted = e.vol === 0;
         if (e.q && e.alive) e.q('.med-play').textContent = '▶';
     }
-    // the video backwards: the pictures are fetched one by one (in small groups), then played into the recording
-    // with the sound backwards (the recording is paused while the next group is fetched)
+    // the video backwards: short pieces (about 1 s) are played forwards while their pictures are caught,
+    // then those pictures go into the recording in the other order, with the sound backwards
+    // (the recording is paused while the next piece is caught)
     async function medExportVideoReverse(e) {
         const mime = ['video/mp4;codecs=avc1.42E01F,mp4a.40.2', 'video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
             .find((t) => window.MediaRecorder && MediaRecorder.isTypeSupported(t));
         if (!mime || !HTMLCanvasElement.prototype.captureStream) throw new Error('unsupported');
+        // the clock and the sound (made first, while the click still counts)
+        const ac = new (window.AudioContext || window.webkitAudioContext)();
+        await Promise.race([ac.resume(), new Promise((res) => setTimeout(res, 500))]);
+        const acOk = ac.state === 'running';
+        const now = () => (acOk ? ac.currentTime : performance.now() / 1000);
+        const buf = await medDecodeAudio(e);
         const v = document.createElement('video');
         v.muted = true; v.playsInline = true; v.preload = 'auto';
         v.src = e.url;
@@ -11237,19 +11268,14 @@ RemminStore.ready.then(() => {
         const g = c.getContext('2d');
         const stream = c.captureStream(0);
         const track = stream.getVideoTracks()[0];
-        const ac = new (window.AudioContext || window.webkitAudioContext)();
-        await ac.resume();
-        let revBuf = null, bufDur = e.dur, gain = null;
-        try {
-            const raw = await (await fetch(e.url)).arrayBuffer();
-            const buf = await ac.decodeAudioData(raw);
-            bufDur = buf.duration;
+        let revBuf = null, gain = null;
+        if (buf && acOk) {
             revBuf = medReverseBuffer(buf);
             gain = ac.createGain();
             const dest = ac.createMediaStreamDestination();
             gain.connect(dest);
             dest.stream.getAudioTracks().forEach((t) => stream.addTrack(t));
-        } catch (_) { /* no sound in this video */ }
+        }
         const bytes = (mediaData(e.opts.src) || '').length * 0.75;
         const rate = Math.round(Math.max(1000000, Math.min(6000000, bytes * 8 / e.dur)));
         const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: rate, audioBitsPerSecond: 128000 });
@@ -11258,17 +11284,17 @@ RemminStore.ready.then(() => {
         const stopped = new Promise((resolve) => { rec.onstop = resolve; });
         let cancelled = false;
         const total = medOutLen(e);
-        const ui = compressProgress('Making the video backwards…', () => { cancelled = true; });
-        const FPS = 30, GROUP = 45;
+        const ui = compressProgress('Making the video backwards…', () => { cancelled = true; v.pause(); });
+        const FPS = 30, PIECE = 1;
         const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         const seek = (t) => new Promise((r) => {
             if (Math.abs(v.currentTime - t) < 0.001) { r(); return; }
             const done = () => { v.removeEventListener('seeked', done); clearTimeout(to); r(); };
-            const to = setTimeout(done, 3000);
+            const to = setTimeout(done, 4000);
             v.addEventListener('seeked', done);
             v.currentTime = t;
         });
-        const draw = (f) => {
+        const drawVideo = () => {
             g.fillStyle = '#000';
             g.fillRect(0, 0, c.width, c.height);
             g.save();
@@ -11277,44 +11303,75 @@ RemminStore.ready.then(() => {
             g.scale(e.flipH ? -1 : 1, e.flipV ? -1 : 1);
             g.drawImage(v, sx, sy, sw, sh, -dw / 2, -dh / 2, dw, dh);
             g.restore();
-            if (f < 1) { g.fillStyle = `rgba(0, 0, 0, ${1 - f})`; g.fillRect(0, 0, c.width, c.height); }
+        };
+        // the pictures of a piece [s0, s1], caught while it plays forwards: [{ t, bmp }]
+        const catchPiece = async (s0, s1) => {
+            await seek(s0);
+            const frames = [];
+            const grab = async (t) => {
+                if (frames.length && t - frames[frames.length - 1].t < 1 / FPS - 0.004) return; // at most 30 a second
+                drawVideo();
+                frames.push({ t, bmp: await createImageBitmap(c) });
+            };
+            await grab(s0);
+            if (s1 - s0 > 1 / FPS) {
+                await new Promise((resolve) => {
+                    let done = false;
+                    const finish = () => { if (done) return; done = true; clearInterval(guard); v.pause(); resolve(); };
+                    const guard = setInterval(() => { if (cancelled || v.ended || v.currentTime >= s1) finish(); }, 15);
+                    const onFrame = (nowTs, meta) => {
+                        if (done) return;
+                        const t = meta && Number.isFinite(meta.mediaTime) ? meta.mediaTime : v.currentTime;
+                        if (t > s1 + 0.001) { finish(); return; }
+                        grab(t);
+                        if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(onFrame); else requestAnimationFrame(onFrame);
+                    };
+                    if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(onFrame); else requestAnimationFrame(onFrame);
+                    v.play().catch(finish);
+                    setTimeout(finish, (s1 - s0) * 1000 + 4000);
+                });
+            }
+            await new Promise((r) => setTimeout(r, 0));
+            return frames;
         };
         try {
             let outDone = 0;
             for (const [a, b] of medSegments(e).slice().reverse()) {
-                const n = Math.max(1, Math.round((b - a) * FPS));
-                for (let i0 = 0; i0 < n && !cancelled; i0 += GROUP) {
-                    const m = Math.min(GROUP, n - i0);
-                    const frames = [];
-                    for (let i = 0; i < m && !cancelled; i++) {
-                        const outT = outDone + (i0 + i) / FPS;
-                        await seek(Math.max(a, b - (i0 + i + 0.5) / FPS));
-                        draw(medFade(e, outT, total));
-                        frames.push(await createImageBitmap(c));
-                        ui.set(outT / total, `Making the video backwards… ${Math.round(outT / total * 100)}% (keep this tab open)`);
-                    }
-                    if (cancelled) { frames.forEach((fr) => fr.close()); break; }
-                    // play this group into the recording, with its sound (backwards) at the same time
-                    const t0 = ac.currentTime + 0.05;
-                    const outT0 = outDone + i0 / FPS, len = m / FPS;
+                for (let hi = b; hi > a + 0.001 && !cancelled; hi -= PIECE) {
+                    const lo = Math.max(a, hi - PIECE);
+                    const frames = await catchPiece(lo, hi);
+                    if (cancelled) { frames.forEach((f) => f.bmp.close()); break; }
+                    const len = hi - lo;
+                    const outT0 = outDone + (b - hi);
+                    const n = Math.max(1, Math.round(len * FPS));
+                    // its sound, backwards, at the same time as its pictures
+                    const t0 = now() + 0.05;
                     if (revBuf) {
                         const src = ac.createBufferSource();
                         src.buffer = revBuf;
                         src.connect(gain);
                         gain.gain.setValueAtTime(e.vol * medFade(e, outT0, total), t0);
                         gain.gain.linearRampToValueAtTime(e.vol * medFade(e, outT0 + len, total), t0 + len);
-                        src.start(t0, Math.max(0, bufDur - (b - i0 / FPS)), len);
+                        const off = buf.duration - Math.min(hi, buf.duration);
+                        if (off < buf.duration) src.start(t0, Math.max(0, off), len);
                     }
-                    while (ac.currentTime < t0) await sleep(2);
+                    while (now() < t0) await sleep(2);
                     if (rec.state === 'inactive') rec.start(1000); else rec.resume();
-                    for (let i = 0; i < m; i++) {
-                        while (ac.currentTime < t0 + i / FPS) await sleep(3);
-                        g.drawImage(frames[i], 0, 0);
+                    for (let i = 0; i < n; i++) {
+                        while (now() < t0 + i / FPS) await sleep(3);
+                        // the picture of this moment (going back from the end of the piece)
+                        const want = hi - (i + 0.5) / FPS;
+                        let f = frames[0];
+                        for (const x of frames) { if (x.t <= want + 0.001) f = x; else break; }
+                        g.drawImage(f.bmp, 0, 0);
+                        const fade = medFade(e, outT0 + i / FPS, total);
+                        if (fade < 1) { g.fillStyle = `rgba(0, 0, 0, ${1 - fade})`; g.fillRect(0, 0, c.width, c.height); }
                         track.requestFrame();
+                        ui.set((outT0 + i / FPS) / total, `Making the video backwards… ${Math.round((outT0 + i / FPS) / total * 100)}% (keep this tab open)`);
                     }
-                    while (ac.currentTime < t0 + len) await sleep(3);
+                    while (now() < t0 + n / FPS) await sleep(3);
                     rec.pause();
-                    frames.forEach((fr) => fr.close());
+                    frames.forEach((f) => f.bmp.close());
                 }
                 if (cancelled) break;
                 outDone += b - a;
@@ -11349,13 +11406,8 @@ RemminStore.ready.then(() => {
     async function medExportAudio(e) {
         const ui = compressProgress('Making the audio…', () => {});
         try {
-            let buf = e.buffer;
-            if (!buf) {
-                const raw = await (await fetch(e.url)).arrayBuffer();
-                const ac = new (window.AudioContext || window.webkitAudioContext)();
-                buf = await ac.decodeAudioData(raw);
-                ac.close().catch(() => {});
-            }
+            const buf = e.buffer || await medDecodeAudio(e);
+            if (!buf) throw new Error('cannot read');
             ui.set(0.2);
             const total = medOutLen(e);
             const sr = buf.sampleRate;
@@ -11369,7 +11421,9 @@ RemminStore.ready.then(() => {
             // backwards: the reversed sound, its parts in the other order
             const rev = e.speed < 0;
             const from = rev ? medReverseBuffer(buf) : buf;
-            const parts = rev ? medSegments(e).slice().reverse().map(([a, b]) => [buf.duration - b, buf.duration - a]) : medSegments(e);
+            // (the parts stay within the sound: the player can say it is a bit longer than it is)
+            const parts = (rev ? medSegments(e).slice().reverse().map(([a, b]) => [Math.max(0, buf.duration - b), Math.max(0, buf.duration - a)]) : medSegments(e))
+                .map(([a, b]) => [Math.min(a, buf.duration), Math.min(b, buf.duration)]).filter(([a, b]) => b - a > 0.001);
             let at = 0;
             parts.forEach(([a, b]) => {
                 const s = off.createBufferSource();

@@ -2530,3 +2530,10 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
 .alarm-sound-default-status { font-size: 13px; color: var(--text-dim); margin-right: auto; }
 .pj-card-text a, .cb-text a { color: #93c5fd; text-decoration: underline; text-underline-offset: 2px; word-break: break-all; cursor: pointer; }
 .pj-card-text a:hover, .cb-text a:hover { color: #bfdbfe; }
+
+/* phones: the note's folder on its own line, below it all buttons (📆 … Delete) side by side on one line */
+@media (max-width: 760px) {
+    .editor-actions { flex-wrap: wrap; justify-content: stretch; }
+    .editor-actions .folder-select { flex: 0 0 100%; width: 100%; max-width: none; }
+    .editor-actions .btn { flex: 1 1 0; min-width: 0; padding-left: 4px; padding-right: 4px; white-space: nowrap; }
+}

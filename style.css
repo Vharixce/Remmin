@@ -2601,3 +2601,118 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
 
 /* the Explorer's header and the top bar next to it are equally tall (the collapse / expand buttons sit 10px from the top in both) */
 .sidebar-header, .topbar { height: 53px; min-height: 53px; padding-top: 0; padding-bottom: 0; box-sizing: border-box; }
+
+/* ---------- Calendar: Month / Week / Day (left, opposite the Clock button) ---------- */
+.cal-nav { display: flex; align-items: center; gap: 16px; }
+.cal-views { position: absolute; left: 0; top: 50%; transform: translateY(-50%); display: flex; gap: 4px; }
+.cal-views[hidden] { display: none; }
+.cal-view-btn {
+    padding: 6px 12px; border-radius: 6px; border: 1px solid var(--border); background: var(--card);
+    color: var(--text-dim); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer;
+}
+.cal-view-btn:hover { color: var(--text); border-color: var(--text-dim); }
+.cal-view-btn.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+.calendar-weekdays[hidden], .calendar-grid[hidden], .cal-time[hidden] { display: none !important; }
+@media (max-width: 760px) {
+    /* phones: Month / Week / Day and Clock on the first line, ‹ date › below */
+    .calendar-header { flex-wrap: wrap; row-gap: 6px; }
+    .cal-views { position: static; transform: none; order: 0; }
+    .cal-view-btn { padding: 6px 9px; font-size: 12px; }
+    .clock-toggle { order: 1; }
+    .cal-nav { order: 2; flex: 1 1 100%; justify-content: space-between; gap: 8px; }
+    .cal-nav .calendar-month { flex: 1; }
+}
+
+/* ---------- Week / Day view: times on the left, a column per day ---------- */
+.cal-time { --ct-axis: 64px; --ct-hour: 48px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); overflow: hidden; }
+.ct-scroll { overflow-y: auto; max-height: max(320px, calc(100dvh - 230px)); position: relative; }
+.ct-row { display: grid; grid-template-columns: var(--ct-axis) repeat(var(--ct-cols, 7), minmax(0, 1fr)); }
+.ct-sticky { position: sticky; top: 0; z-index: 3; background: var(--card); border-bottom: 1px solid var(--border); }
+.ct-corner { display: flex; align-items: center; justify-content: center; padding: 4px 2px; }
+.ct-range-btn {
+    display: inline-flex; align-items: center; gap: 1px; padding: 3px 4px; border-radius: 5px; border: 1px solid var(--border);
+    background: var(--panel); color: var(--text-dim); font: inherit; font-size: 10px; font-variant-numeric: tabular-nums; cursor: pointer; white-space: nowrap;
+}
+.ct-range-btn:hover { color: var(--text); border-color: var(--primary); }
+.ct-caret { font-size: 9px; margin-left: 1px; }
+.ct-dayhead {
+    display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 5px 2px; min-width: 0;
+    background: transparent; border: 0; border-left: 1px solid var(--border); color: var(--text-dim); font: inherit; cursor: pointer;
+}
+.ct-day .ct-dayhead { cursor: default; }
+.ct-dayhead:hover { background: var(--hover); }
+.ct-wd { font-size: 11px; text-transform: uppercase; letter-spacing: .5px; }
+.ct-num { font-size: 17px; font-weight: 700; color: var(--text); width: 30px; height: 30px; line-height: 30px; text-align: center; border-radius: 50%; }
+.ct-dayhead.today .ct-num { background: #fbbf24; color: #111827; }
+.ct-dayhead.selected { box-shadow: inset 0 -2px 0 var(--primary); }
+.ct-dayhead.drag-over { background: rgba(124, 111, 240, .2); }
+/* the row above the times: holidays, memos and notes outside the chosen times */
+.ct-toprow { border-top: 1px solid var(--border); }
+.ct-top-label { font-size: 10px; color: var(--text-dim); text-transform: uppercase; letter-spacing: .5px; }
+.ct-top-cell { display: flex; flex-direction: column; gap: 2px; padding: 3px; min-width: 0; border-left: 1px solid var(--border); cursor: pointer; }
+.ct-top-cell.drag-over { background: rgba(124, 111, 240, .2); }
+.ct-chip {
+    font-size: 11px; line-height: 1.3; padding: 2px 5px; border-radius: 4px; background: rgba(124, 111, 240, .22); color: var(--text);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: grab;
+}
+.ct-chip.memo { background: transparent; border: 1px dashed var(--border); color: var(--text-dim); }
+.ct-top-cell .holiday-chip { font-size: 11px; }
+/* the times */
+.ct-body { position: relative; margin: 10px 0; }
+.ct-axis {
+    position: relative; border-right: 1px solid var(--border);
+    /* small lines every 15 minutes, longer ones on the hours */
+    background:
+        linear-gradient(to bottom, var(--text-dim) 1px, transparent 1px) right top / 12px var(--ct-hour) repeat-y,
+        linear-gradient(to bottom, rgba(160, 160, 176, .55) 1px, transparent 1px) right top / 5px calc(var(--ct-hour) / 4) repeat-y;
+}
+.ct-hour {
+    position: absolute; right: 16px; transform: translateY(-50%); font-size: 11px; color: var(--text-dim);
+    font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none;
+}
+.ct-col {
+    position: relative; min-width: 0; border-left: 1px solid var(--border);
+    background:
+        linear-gradient(to bottom, var(--border) 1px, transparent 1px) 0 0 / 100% var(--ct-hour),
+        linear-gradient(to bottom, rgba(255, 255, 255, .035) 1px, transparent 1px) 0 0 / 100% calc(var(--ct-hour) / 4);
+}
+.ct-axis + .ct-col { border-left: 0; }
+.ct-col.today { background-color: rgba(251, 191, 36, .04); }
+.ct-col.selected { background-color: rgba(124, 111, 240, .045); }
+.ct-col.drag-over { background-color: rgba(124, 111, 240, .14); }
+.ct-event {
+    position: absolute; height: calc(var(--ct-hour) / 2 - 2px); min-height: 18px; box-sizing: border-box; overflow: hidden;
+    padding: 2px 5px; border-radius: 5px; background: rgba(124, 111, 240, .85); color: #fff; border-left: 3px solid rgba(0, 0, 0, .25);
+    font-size: 11px; line-height: 1.35; white-space: nowrap; text-overflow: ellipsis; cursor: grab; z-index: 1;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, .35);
+}
+.ct-event.recurring { background: rgba(45, 212, 191, .8); color: #0b1f1c; }
+.ct-event:hover { z-index: 2; filter: brightness(1.12); }
+.ct-time { font-weight: 700; font-variant-numeric: tabular-nums; }
+.ct-now { position: absolute; left: 0; right: 0; height: 2px; background: #ef4444; z-index: 2; pointer-events: none; }
+.ct-now::before { content: ''; position: absolute; left: -4px; top: -3px; width: 8px; height: 8px; border-radius: 50%; background: #ef4444; }
+.ct-drop-mark {
+    position: absolute; left: 0; right: 0; height: 0; border-top: 2px dashed var(--primary); z-index: 3; pointer-events: none;
+    font-size: 10px; color: var(--primary); font-weight: 700; padding-left: 3px; line-height: 14px;
+}
+/* the start / end time menu */
+.ct-range-pop {
+    position: fixed; z-index: 140; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; min-width: 190px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 10px 30px rgba(0, 0, 0, .5); font-size: 13px;
+}
+.ct-range-pop[hidden] { display: none; }
+.ct-range-title { font-size: 12px; color: var(--text-dim); }
+.ct-range-pop label { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ct-range-pop select { background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px; font: inherit; }
+.ct-range-reset { align-self: flex-start; font-size: 12px; }
+@media (max-width: 760px) {
+    .cal-time { --ct-axis: 44px; --ct-hour: 48px; }
+    .ct-hour { right: 10px; font-size: 10px; }
+    .ct-range-btn { font-size: 10px; padding: 2px 3px; }
+    .ct-min { display: none; }
+    .ct-week .ct-event { padding: 1px 2px; font-size: 9px; }
+    .ct-week .ct-event .ct-title { display: none; }
+    .ct-num { font-size: 14px; width: 24px; height: 24px; line-height: 24px; }
+    .ct-wd { font-size: 9px; }
+    .ct-chip { font-size: 9px; padding: 1px 2px; }
+}

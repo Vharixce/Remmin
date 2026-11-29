@@ -6109,6 +6109,23 @@ RemminStore.ready.then(() => {
 
     function renderCalendar() {
         if (state.prefs.calendarMode === 'clock') return; // the world clocks are showing
+        // Month, Week or Day
+        const view = calView();
+        document.querySelectorAll('#calViews .cal-view-btn').forEach((b) => {
+            const on = b.dataset.view === view;
+            b.classList.toggle('active', on);
+            b.setAttribute('aria-pressed', String(on));
+        });
+        $('calendarWeekdays').hidden = view !== 'month';
+        $('calendarGrid').hidden = view !== 'month';
+        $('calendarTime').hidden = view === 'month';
+        $('calPrev').title = `Previous ${view}`;
+        $('calNext').title = `Next ${view}`;
+        if (view !== 'month') {
+            renderTimeView(view);
+            renderCalendarDay();
+            return;
+        }
         const cursor = state.calendarCursor;
         const year = cursor.getFullYear();
         const month = cursor.getMonth();
@@ -6203,6 +6220,328 @@ RemminStore.ready.then(() => {
                 </div>`).join('')
             : (holidays.length ? '' : '<div class="calendar-hint">No notes scheduled for this day.</div>'));
     }
+    /* ---------------- Week / Day view: the days next to each other with the times on the left ----------------
+     * Standard a day runs from 6:00 to 6:00 the next morning (choose other times with the button
+     * top left). A note shows at its time; drag it to another time or day (in steps of 15 minutes),
+     * double-click an empty spot for a new note at that time. Notes outside the chosen times,
+     * memos (📝) and holidays are shown in the row above the times. */
+    const CT_HOUR = 48; // px per hour
+    const calView = () => (state.prefs.calendarView === 'week' || state.prefs.calendarView === 'day' ? state.prefs.calendarView : 'month');
+    // the day the Week / Day view is about: the chosen day, or today
+    function calFocusDay() {
+        const d = state.calendarDay || new Date();
+        return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    }
+    // the hours a day shows: start → end (end at or before start = the next day; 6 → 6 = 24 hours)
+    function ctRange() {
+        const hour = (v, def) => (Number.isInteger(v) && v >= 0 && v <= 23 ? v : def);
+        const start = hour(state.prefs.calendarDayStart, 6);
+        const end = hour(state.prefs.calendarDayEnd, 6);
+        return { start, end, span: ((end - start) % 24 + 24) % 24 || 24 };
+    }
+    function ctColumns(view) {
+        const f = calFocusDay();
+        if (view === 'day') return [f];
+        const mon = new Date(f.getFullYear(), f.getMonth(), f.getDate() - (f.getDay() + 6) % 7);
+        return Array.from({ length: 7 }, (_, i) => new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + i));
+    }
+    const hm = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    // notes close in time stand next to each other instead of on top of each other
+    function ctLanes(events) {
+        const DUR = 30 * 60000; // a note takes the room of half an hour
+        events.sort((x, y) => x.occ - y.occ);
+        let group = [], groupEnd = 0, ends = [];
+        const flush = () => {
+            const n = Math.max(...group.map((e) => e.lane)) + 1;
+            group.forEach((e) => { e.lanes = n; });
+            group = []; ends = [];
+        };
+        events.forEach((e) => {
+            const t = e.occ.getTime();
+            if (group.length && t >= groupEnd) flush();
+            let lane = ends.findIndex((end) => end <= t);
+            if (lane < 0) { lane = ends.length; ends.push(0); }
+            ends[lane] = t + DUR;
+            e.lane = lane;
+            group.push(e);
+            groupEnd = Math.max(groupEnd, t + DUR);
+        });
+        if (group.length) flush();
+    }
+    let ctWins = []; // the shown days with their time window (for drag & drop and double-click)
+    function renderTimeView(view) {
+        const host = $('calendarTime');
+        const cols = ctColumns(view);
+        const { start, end, span } = ctRange();
+        const now = new Date();
+        const H = CT_HOUR;
+        const first = cols[0], last = cols[cols.length - 1];
+        $('calendarMonth').textContent = view === 'day'
+            ? `${WEEKDAYS[(first.getDay() + 6) % 7]} ${first.getDate()} ${MONTHS[first.getMonth()]} ${first.getFullYear()}`
+            : first.getMonth() === last.getMonth()
+                ? `${first.getDate()} – ${last.getDate()} ${MONTHS[first.getMonth()]} ${first.getFullYear()}`
+                : `${first.getDate()} ${MONTHS[first.getMonth()].slice(0, 3)} – ${last.getDate()} ${MONTHS[last.getMonth()].slice(0, 3)} ${last.getFullYear()}`;
+
+        const wins = cols.map((d) => ({
+            d, key: dayKey(d),
+            ws: new Date(d.getFullYear(), d.getMonth(), d.getDate(), start),
+            we: new Date(d.getFullYear(), d.getMonth(), d.getDate(), start + span),
+            events: [], top: []
+        }));
+        ctWins = wins;
+        // the notes of the shown days and of the day after (its night can belong to the last column)
+        const after = new Date(last.getFullYear(), last.getMonth(), last.getDate() + 1);
+        [...cols, after].forEach((d, di) => {
+            notesOnDay(d).forEach((n) => {
+                const occ = occurrenceOn(n, d);
+                if (!occ) return;
+                const w = !n.memo && wins.find((x) => occ >= x.ws && occ < x.we);
+                if (w) w.events.push({ n, occ, key: dayKey(d) });
+                else if (di < cols.length) wins[di].top.push({ n, occ, key: dayKey(d) });
+            });
+        });
+
+        const title = (n) => escapeHtml(n.title.trim() || 'Untitled');
+        const tip = (n, occ) => escapeHtml(`${n.title.trim() || 'Untitled'} · ${hm(occ)}${isRecurring(n) ? ` · ${repeatSummary(n)}` : ''} – click to open, drag to another time or day`);
+        const topCells = wins.map((w) => {
+            const holidays = holidaysOn(w.d).map((h) => `<div class="holiday-chip" title="${escapeHtml(holidayTitle(h))}">${escapeHtml(h.name)}</div>`);
+            const chips = w.top.map(({ n, occ, key }) =>
+                `<div class="ct-chip${n.memo ? ' memo' : ''}" draggable="true" data-note-id="${n.id}" data-date="${key}" style="${n.memo ? '' : noteChipStyle(n)}" title="${tip(n, occ)}">${n.memo ? MEMO : hm(occ)} ${title(n)}</div>`);
+            return { w, html: [...holidays, ...chips].join('') };
+        });
+        const hasTop = topCells.some((c) => c.html);
+        const sel = state.calendarDay;
+        const label = `${start}:00–${end}:00`;
+        const head = `<div class="ct-corner"><button type="button" class="ct-range-btn" id="ctRangeBtn" title="Choose the start and end time of a day (now ${label}${end <= start ? ', the next day' : ''})" aria-haspopup="true">${start}<span class="ct-min">:00</span>–${end}<span class="ct-min">:00</span><span class="ct-caret">▾</span></button></div>` +
+            wins.map((w) => `<button type="button" class="ct-dayhead${sameDay(w.d, now) ? ' today' : ''}${sameDay(w.d, sel) ? ' selected' : ''}" data-date="${w.key}" title="${view === 'week' ? 'Show this day' : ''}">` +
+                `<span class="ct-wd">${WEEKDAYS[(w.d.getDay() + 6) % 7]}</span><span class="ct-num">${w.d.getDate()}</span></button>`).join('');
+        const top = hasTop ? `<div class="ct-row ct-toprow"><div class="ct-corner ct-top-label">Other</div>${topCells.map(({ w, html }) => `<div class="ct-top-cell" data-date="${w.key}">${html}</div>`).join('')}</div>` : '';
+        const axis = Array.from({ length: span + 1 }, (_, i) => `<div class="ct-hour${i === 0 ? ' first' : ''}${i === span ? ' last' : ''}" style="top:${i * H}px">${(start + i) % 24}:00</div>`).join('');
+        const body = wins.map((w) => {
+            ctLanes(w.events);
+            const ev = w.events.map((e) => {
+                const width = 100 / e.lanes;
+                return `<div class="ct-event${isRecurring(e.n) ? ' recurring' : ''}" draggable="true" data-note-id="${e.n.id}" data-date="${e.key}" ` +
+                    `style="top:${(e.occ - w.ws) / 3600000 * H}px;left:calc(${e.lane * width}% + 2px);width:calc(${width}% - 4px);${noteChipStyle(e.n)}" title="${tip(e.n, e.occ)}">` +
+                    `<span class="ct-time">${hm(e.occ)}</span> <span class="ct-title">${title(e.n)}</span></div>`;
+            }).join('');
+            const line = now >= w.ws && now < w.we ? `<div class="ct-now" style="top:${(now - w.ws) / 3600000 * H}px"></div>` : '';
+            return `<div class="ct-col${sameDay(w.d, sel) ? ' selected' : ''}${sameDay(w.d, now) ? ' today' : ''}" data-date="${w.key}">${ev}${line}</div>`;
+        }).join('');
+
+        const old = host.querySelector('.ct-scroll');
+        const scroll = old ? old.scrollTop : 0;
+        host.style.setProperty('--ct-hour', `${H}px`);
+        host.style.setProperty('--ct-cols', String(wins.length));
+        host.className = `cal-time ct-${view}`;
+        host.innerHTML = `<div class="ct-scroll"><div class="ct-sticky"><div class="ct-row ct-head">${head}</div>${top}</div>` +
+            `<div class="ct-row ct-body" style="height:${span * H}px"><div class="ct-axis">${axis}</div>${body}</div></div>`;
+        host.querySelector('.ct-scroll').scrollTop = scroll;
+    }
+
+    // the time at a point in a day column (rounded to 15 minutes); grab: px between the pointer and the top of what is dragged
+    function ctTimeAt(col, clientY, grab = 0) {
+        const w = ctWins.find((x) => x.key === col.dataset.date);
+        if (!w) return null;
+        const { start, span } = ctRange();
+        const y = clientY - grab - col.getBoundingClientRect().top;
+        const mins = Math.max(0, Math.min(span * 60 - 15, Math.round(y / CT_HOUR * 60 / 15) * 15));
+        return new Date(w.d.getFullYear(), w.d.getMonth(), w.d.getDate(), start, mins);
+    }
+    // move a note to another day and time; for a repeating note the whole series moves
+    function moveNoteToTime(noteId, fromKey, to, colDay) {
+        const note = noteById(noteId);
+        const base = note && parseDate(note.scheduledAt);
+        if (!base || !to) return;
+        const from = keyToDate(fromKey);
+        const diff = Math.round((Date.UTC(to.getFullYear(), to.getMonth(), to.getDate()) -
+            Date.UTC(from.getFullYear(), from.getMonth(), from.getDate())) / 86400000);
+        const moved = new Date(base.getFullYear(), base.getMonth(), base.getDate() + diff, to.getHours(), to.getMinutes(), 0);
+        if (moved.getTime() === base.getTime()) return;
+        note.scheduledAt = toLocalIso(moved);
+        if (diff && note.repeatEndDate) {
+            const endD = keyToDate(note.repeatEndDate);
+            note.repeatEndDate = dayKey(new Date(endD.getFullYear(), endD.getMonth(), endD.getDate() + diff));
+        }
+        resetAlarmRuntime(note);
+        touch(note);
+        state.calendarDay = colDay || new Date(to.getFullYear(), to.getMonth(), to.getDate());
+        renderTree();
+        renderCalendar();
+        if (note.id === state.currentNoteId) updateScheduleUi(note);
+        toast(`Moved to ${to.getDate()} ${MONTHS[to.getMonth()]}, ${hm(to)}`);
+    }
+    function setCalView(view) {
+        if (calView() === view) return;
+        if (view !== 'month' && !state.calendarDay) {
+            // the month on screen: today if it is in it, otherwise its first day
+            const c = state.calendarCursor, t = new Date();
+            state.calendarDay = c.getFullYear() === t.getFullYear() && c.getMonth() === t.getMonth()
+                ? new Date(t.getFullYear(), t.getMonth(), t.getDate()) : new Date(c.getFullYear(), c.getMonth(), 1);
+        }
+        if (view === 'month') {
+            const f = calFocusDay();
+            state.calendarCursor = new Date(f.getFullYear(), f.getMonth(), 1);
+        }
+        state.prefs.calendarView = view;
+        savePrefs();
+        renderCalendar();
+    }
+    $('calViews').addEventListener('click', (e) => {
+        const b = e.target.closest('.cal-view-btn');
+        if (b) setCalView(b.dataset.view);
+    });
+
+    /* the start / end time of a day: a small menu under the button top left */
+    const ctRangePop = document.createElement('div');
+    ctRangePop.className = 'ct-range-pop';
+    ctRangePop.hidden = true;
+    document.body.appendChild(ctRangePop);
+    function openCtRange(btn) {
+        const { start, end } = ctRange();
+        const opts = (sel, isEnd) => Array.from({ length: 24 }, (_, h) =>
+            `<option value="${h}"${h === sel ? ' selected' : ''}>${h}:00${isEnd && h <= start ? ' (next day)' : ''}</option>`).join('');
+        ctRangePop.innerHTML = '<div class="ct-range-title">Times of a day</div>' +
+            `<label>Start <select id="ctStart">${opts(start, false)}</select></label>` +
+            `<label>End <select id="ctEnd">${opts(end, true)}</select></label>` +
+            '<button type="button" class="ghost-btn ct-range-reset">Standard (6:00 – 6:00)</button>';
+        ctRangePop.hidden = false;
+        const r = btn.getBoundingClientRect();
+        ctRangePop.style.left = `${Math.max(8, Math.min(window.innerWidth - ctRangePop.offsetWidth - 8, r.left))}px`;
+        ctRangePop.style.top = `${r.bottom + 4}px`;
+    }
+    ctRangePop.addEventListener('change', () => {
+        state.prefs.calendarDayStart = Number(document.getElementById('ctStart').value);
+        state.prefs.calendarDayEnd = Number(document.getElementById('ctEnd').value);
+        savePrefs();
+        renderCalendar();
+        const btn = document.getElementById('ctRangeBtn');
+        if (btn) openCtRange(btn); // stays open, with the "(next day)" marks right
+    });
+    ctRangePop.addEventListener('click', (e) => {
+        if (!e.target.closest('.ct-range-reset')) return;
+        state.prefs.calendarDayStart = 6;
+        state.prefs.calendarDayEnd = 6;
+        savePrefs();
+        renderCalendar();
+        ctRangePop.hidden = true;
+    });
+    document.addEventListener('pointerdown', (e) => {
+        if (!ctRangePop.hidden && !e.target.closest('.ct-range-pop, #ctRangeBtn')) ctRangePop.hidden = true;
+    }, true);
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') ctRangePop.hidden = true; });
+
+    // the options of a note in the Week / Day view (right-click)
+    function ctNoteActions(note, day) {
+        return [
+            { label: 'Open note', icon: '📄', run: () => { setTab('note'); selectNote(note.id); } },
+            { label: 'Change date / time…', icon: '🕐', run: () => openPlanFromTreeModal(note.id, day) },
+            { label: 'Remove from date', icon: '✖', run: () => removeFromDate(note.id, day) },
+            { label: 'Rename', icon: '✎', run: () => renameNote(note.id) },
+            { label: 'Delete', icon: '🗑', danger: true, run: () => deleteNote(note.id) }
+        ];
+    }
+    const ctHost = $('calendarTime');
+    ctHost.addEventListener('click', (e) => {
+        const rangeBtn = e.target.closest('#ctRangeBtn');
+        if (rangeBtn) {
+            if (ctRangePop.hidden) openCtRange(rangeBtn); else ctRangePop.hidden = true;
+            return;
+        }
+        const item = e.target.closest('.ct-event, .ct-chip');
+        if (item) {
+            setTab('note');
+            selectNote(item.dataset.noteId);
+            return;
+        }
+        const head = e.target.closest('.ct-dayhead');
+        if (head) {
+            state.calendarDay = keyToDate(head.dataset.date);
+            if (calView() === 'week') setCalView('day'); else renderCalendar();
+            return;
+        }
+        const cell = e.target.closest('.ct-col, .ct-top-cell');
+        if (!cell) return;
+        state.calendarDay = keyToDate(cell.dataset.date);
+        renderCalendar();
+    });
+    ctHost.addEventListener('dblclick', (e) => {
+        const col = e.target.closest('.ct-col');
+        if (!col || e.target.closest('.ct-event')) return;
+        const at = ctTimeAt(col, e.clientY);
+        if (!at) return;
+        newNote({ scheduledAt: toLocalIso(at) });
+        toast(`New note on ${at.getDate()} ${MONTHS[at.getMonth()]} at ${hm(at)} – give it a title`);
+    });
+    ctHost.addEventListener('contextmenu', (e) => {
+        const item = e.target.closest('.ct-event, .ct-chip');
+        const note = item && noteById(item.dataset.noteId);
+        if (!note) return;
+        e.preventDefault();
+        menuAt(e.clientX, e.clientY, note.title.trim() || 'Untitled', ctNoteActions(note, keyToDate(item.dataset.date)));
+    });
+    // drag & drop: a note to another time (in a day column) or another day (its header / the row above the times)
+    let ctGrab = 0;
+    const ctMark = document.createElement('div');
+    ctMark.className = 'ct-drop-mark';
+    const ctTarget = (e) => e.target.closest && e.target.closest('.ct-col, .ct-top-cell, .ct-dayhead');
+    const ctDragging = (e) => draggedTreeNoteId || draggedCalendarNote || Array.from(e.dataTransfer.types || []).includes('text/plain');
+    ctHost.addEventListener('dragstart', (e) => {
+        const item = e.target.closest('.ct-event, .ct-chip');
+        if (!item) return;
+        ctGrab = item.classList.contains('ct-event') ? e.clientY - item.getBoundingClientRect().top : 0;
+        startCalendarDrag(e, item.dataset.noteId, item.dataset.date);
+    });
+    ctHost.addEventListener('dragover', (e) => {
+        const t = ctTarget(e);
+        if (!t || !ctDragging(e)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        ctHost.querySelectorAll('.drag-over').forEach((el) => { if (el !== t) el.classList.remove('drag-over'); });
+        t.classList.add('drag-over');
+        if (t.classList.contains('ct-col')) {
+            const at = ctTimeAt(t, e.clientY, ctGrab);
+            const w = ctWins.find((x) => x.key === t.dataset.date);
+            if (at && w) {
+                ctMark.style.top = `${(at - w.ws) / 3600000 * CT_HOUR}px`;
+                ctMark.textContent = hm(at);
+                if (ctMark.parentNode !== t) t.appendChild(ctMark);
+            }
+        } else ctMark.remove();
+    });
+    ctHost.addEventListener('dragleave', (e) => {
+        const t = ctTarget(e);
+        if (!t || (e.relatedTarget && t.contains(e.relatedTarget))) return;
+        t.classList.remove('drag-over');
+        if (ctMark.parentNode === t) ctMark.remove();
+    });
+    ctHost.addEventListener('drop', (e) => {
+        const t = ctTarget(e);
+        if (!t) return;
+        e.preventDefault();
+        t.classList.remove('drag-over');
+        ctMark.remove();
+        const day = keyToDate(t.dataset.date);
+        const at = t.classList.contains('ct-col') ? ctTimeAt(t, e.clientY, ctGrab) : null;
+        ctGrab = 0;
+        if (draggedCalendarNote) {
+            const { noteId, fromKey } = draggedCalendarNote;
+            draggedCalendarNote = null;
+            if (at) moveNoteToTime(noteId, fromKey, at, day);
+            else moveNoteToDay(noteId, fromKey, t.dataset.date);
+            return;
+        }
+        const noteId = e.dataTransfer.getData('text/plain') || draggedTreeNoteId;
+        if (!noteId) return;
+        openPlanFromTreeModal(noteId, at || day, at);
+        draggedTreeNoteId = null;
+    });
+    document.addEventListener('dragend', () => {
+        ctGrab = 0;
+        ctMark.remove();
+        ctHost.querySelectorAll('.drag-over').forEach((el) => el.classList.remove('drag-over'));
+    });
+
     /* ---------------- holidays (calculated in the app, no internet needed) ---------------- */
 
     const HOLIDAY_SETS = [
@@ -7156,6 +7495,7 @@ RemminStore.ready.then(() => {
         $('clockPane').hidden = !inCal;
         $('calPrev').hidden = inCal;
         $('calNext').hidden = inCal;
+        $('calViews').hidden = inCal;
         $('calendarMonth').textContent = inCal ? 'World clocks' : $('calendarMonth').textContent;
         $('clockToggle').innerHTML = inCal ? '📅 Calendar' : '🕐 Clock';
         $('clockToggle').title = inCal ? 'Back to the calendar' : 'World clocks';
@@ -7509,15 +7849,16 @@ RemminStore.ready.then(() => {
     $('weekdayOptions').addEventListener('change', () => refreshRepeatOptions());
     dragSelectDays($('weekdayOptions'));
 
-    function openPlanFromTreeModal(noteId, day) {
+    // at: a time to fill in (dropped on a time in the Week / Day view)
+    function openPlanFromTreeModal(noteId, day, at = null) {
         const note = noteById(noteId);
         if (!note) return;
         pendingPlan = { noteId, day: new Date(day.getFullYear(), day.getMonth(), day.getDate()) };
         $('planFromTreeNoteTitle').textContent = note.title.trim() || 'Untitled';
         const existing = parseDate(note.scheduledAt);
         let timeStr = '09:00:00';
-        if (existing && sameDay(existing, day)) {
-            timeStr = `${pad(existing.getHours())}:${pad(existing.getMinutes())}:${pad(existing.getSeconds())}`;
+        if (at) {
+            timeStr = `${pad(at.getHours())}:${pad(at.getMinutes())}:00`;
         } else if (existing) {
             timeStr = `${pad(existing.getHours())}:${pad(existing.getMinutes())}:${pad(existing.getSeconds())}`;
         }
@@ -7641,15 +7982,20 @@ RemminStore.ready.then(() => {
         toast(isRecurring(note) ? `Scheduled · ${repeatSummary(note)}` : 'Note scheduled');
     });
 
-    $('calPrev').addEventListener('click', () => {
-        state.calendarCursor = new Date(state.calendarCursor.getFullYear(), state.calendarCursor.getMonth() - 1, 1);
+    // ‹ / ›: a month, a week or a day back / further (depends on the view)
+    function calStep(dir) {
+        const view = calView();
+        if (view === 'month') {
+            state.calendarCursor = new Date(state.calendarCursor.getFullYear(), state.calendarCursor.getMonth() + dir, 1);
+        } else {
+            const f = calFocusDay();
+            state.calendarDay = new Date(f.getFullYear(), f.getMonth(), f.getDate() + dir * (view === 'week' ? 7 : 1));
+            state.calendarCursor = new Date(state.calendarDay.getFullYear(), state.calendarDay.getMonth(), 1);
+        }
         renderCalendar();
-    });
-
-    $('calNext').addEventListener('click', () => {
-        state.calendarCursor = new Date(state.calendarCursor.getFullYear(), state.calendarCursor.getMonth() + 1, 1);
-        renderCalendar();
-    });
+    }
+    $('calPrev').addEventListener('click', () => calStep(-1));
+    $('calNext').addEventListener('click', () => calStep(1));
 
     /* ---------------- zoom (pinch on phone, Ctrl + scroll on computer) ---------------- */
 

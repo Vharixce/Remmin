@@ -352,14 +352,22 @@
                 <!-- Calendar -->
                 <section class="view" id="viewCalendar" style="display:none;">
                     <div class="calendar-header">
-                        <button class="icon-btn" id="calPrev" title="Previous month">‹</button>
-                        <div class="calendar-month" id="calendarMonth"></div>
-                        <button class="icon-btn" id="calNext" title="Next month">›</button>
+                        <div class="cal-views" id="calViews" role="group" aria-label="Calendar view">
+                            <button type="button" class="cal-view-btn" data-view="month" aria-pressed="true">Month</button>
+                            <button type="button" class="cal-view-btn" data-view="week" aria-pressed="false">Week</button>
+                            <button type="button" class="cal-view-btn" data-view="day" aria-pressed="false">Day</button>
+                        </div>
+                        <div class="cal-nav">
+                            <button class="icon-btn" id="calPrev" title="Previous month">‹</button>
+                            <div class="calendar-month" id="calendarMonth"></div>
+                            <button class="icon-btn" id="calNext" title="Next month">›</button>
+                        </div>
                         <button class="btn clock-toggle" id="clockToggle" type="button" title="World clocks">🕐 Clock</button>
                     </div>
                     <div class="calendar-pane" id="calendarPane">
                         <div class="calendar-weekdays" id="calendarWeekdays"></div>
                         <div class="calendar-grid" id="calendarGrid"></div>
+                        <div class="cal-time" id="calendarTime" hidden></div>
                         <div class="calendar-day-notes" id="calendarDayNotes"></div>
                     </div>
                     <div class="clock-pane" id="clockPane" hidden>

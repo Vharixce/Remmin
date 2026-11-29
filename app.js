@@ -395,10 +395,11 @@ RemminStore.ready.then(() => {
         return v;
     }
     // the media used by these notes and trash; only those are kept and synced
-    function pickMedia(media, notes, trash) {
+    function pickMedia(media, notes, trash, sounds) {
         const used = new Set();
         const re = /media:([a-z0-9]{4,40})/g;
-        const text = JSON.stringify([notes || [], (trash || []).map((t) => t && t.note)]);
+        // also the sounds saved in Alarm Sound Settings
+        const text = JSON.stringify([notes || [], (trash || []).map((t) => t && t.note), sounds || (state.prefs && state.prefs.alarmSounds) || []]);
         let m;
         while ((m = re.exec(text))) used.add(m[1]);
         const out = {};
@@ -509,6 +510,7 @@ RemminStore.ready.then(() => {
         note.color = /^#[0-9a-f]{6}$/i.test(note.color || '') ? note.color : '';
         note.alarmRepeatCount = Number(note.alarmRepeatCount) || 0;
         note.alarmSnoozeMinutes = Number(note.alarmSnoozeMinutes) || 5;
+        if (note.durationMin != null && !(Number.isInteger(note.durationMin) && note.durationMin > 0 && note.durationMin <= 1440)) delete note.durationMin;
         note.repeatWeekdays = Array.isArray(note.repeatWeekdays) ? note.repeatWeekdays : [];
         if (!REPEAT_MODES.includes(note.repeatMode)) note.repeatMode = note.repeatWeekdays.length ? 'weekly' : 'none';
         note.repeatEndDate = note.repeatEndDate || '';
@@ -573,7 +575,7 @@ RemminStore.ready.then(() => {
         const sound = RemminStore.get(ALARM_SOUND_KEY) || '';
         const email = RemminStore.get(EMAIL_ADDRESS_KEY) || '';
         if (!p.settingsAt && !Array.isArray(p.holidays) && !Array.isArray(p.clocks) && typeof p.broadcast !== 'string' &&
-            !p.imgSize && !p.collageColors && !sound && !email) return null;
+            !p.imgSize && !p.collageColors && !sound && !email && !Array.isArray(p.alarmSounds)) return null;
         return {
             holidays: Array.isArray(p.holidays) ? [...p.holidays] : null,
             clocks: Array.isArray(p.clocks) ? [...p.clocks] : null,
@@ -582,6 +584,7 @@ RemminStore.ready.then(() => {
             ...(p.collageColors ? { collageColors: { ...p.collageColors } } : {}),
             email,
             alarmSound: sound, // '' = the standard sound
+            ...(Array.isArray(p.alarmSounds) ? { alarmSounds: p.alarmSounds.map((x) => ({ src: x.src, name: x.name })) } : {}),
             at: p.settingsAt || null
         };
     }
@@ -596,7 +599,12 @@ RemminStore.ready.then(() => {
             ['sticky', 'frame', 'arrow'].forEach((k) => { if (/^#[0-9a-f]{6}$/i.test(v.collageColors[k] || '')) out.collageColors[k] = v.collageColors[k]; });
         }
         if (typeof v.email === 'string') out.email = v.email.slice(0, 200);
-        if (typeof v.alarmSound === 'string' && (v.alarmSound === '' || /^data:audio\//.test(v.alarmSound))) out.alarmSound = v.alarmSound;
+        if (typeof v.alarmSound === 'string' && (v.alarmSound === '' || /^data:(?:audio|video)\//.test(v.alarmSound))) out.alarmSound = v.alarmSound;
+        if (Array.isArray(v.alarmSounds)) {
+            out.alarmSounds = v.alarmSounds
+                .filter((x) => x && typeof x.src === 'string' && (isMediaRef(x.src) || /^(?:data:(?:audio|video)\/|https?:\/\/)/.test(x.src)))
+                .slice(0, 50).map((x) => ({ src: x.src, name: String(x.name || 'Audio').slice(0, 80) }));
+        }
         return out.holidays || out.clocks || out.at || 'broadcast' in out ? out : null;
     }
     const saveAlarms = () => writeJSON(STORAGE.alarms, state.alarms);
@@ -2873,6 +2881,7 @@ RemminStore.ready.then(() => {
         if (isMediaRef(src)) {
             items.push({ label: 'Download video', icon: '⬇', run: () => downloadVideo(src) });
             items.push(alarmSoundAction(src, 'Sound of a video', true));
+            items.push(alarmLibAction(src, 'Sound of a video'));
             const data = mediaData(src);
             items.push({
                 label: `Compress video…${data ? ` (now ${mbOf(data).toFixed(1)} MB)` : ''}`, icon: '🗜',
@@ -5072,6 +5081,42 @@ RemminStore.ready.then(() => {
             : !note.alarmEnabled ? `⏰ "${note.alarmSoundName}" will be the alarm sound: turn on Alarm in Scheduled`
                 : `⏰ The alarm of this note now plays "${note.alarmSoundName}"`);
     }
+    /* 📌 saved alarm sounds: sounds of audio files and videos kept in Alarm Sound Settings, to pick for any note
+     * (also after the file is removed from its note; synced with the other settings) */
+    const alarmLib = () => (Array.isArray(state.prefs.alarmSounds) ? state.prefs.alarmSounds : []);
+    const alarmLibHas = (src) => !!src && alarmLib().some((x) => x.src === src);
+    function alarmLibAdd(src, name, quiet = false) {
+        if (src && !isMediaRef(src) && /^data:(?:audio|video)\//.test(src)) src = mediaIdFor(src); // stored once
+        if (!src) return;
+        if (alarmLibHas(src)) { if (!quiet) toast('This sound is already in Alarm Sound Settings'); return; }
+        const list = alarmLib().slice();
+        const base = (name || 'Audio').slice(0, 76);
+        let n = base;
+        for (let i = 2; list.some((x) => x.name === n); i++) n = `${base} ${i}`;
+        list.push({ src, name: n });
+        state.prefs.alarmSounds = list.slice(-50);
+        settingsChanged();
+        if (!quiet) toast(`📌 "${n}" is saved in Alarm Sound Settings: pick it there for any note`);
+        if ($('alarmSoundModal').classList.contains('active')) refreshAlarmSoundModal();
+    }
+    function alarmLibRemove(src) {
+        const x = alarmLib().find((y) => y.src === src);
+        if (!x) return;
+        if (alarmLibPlaying === src) stopAlarmLibPreview();
+        state.prefs.alarmSounds = alarmLib().filter((y) => y !== x);
+        settingsChanged();
+        scheduleMediaGc();
+        toast(`"${x.name}" is no longer in Alarm Sound Settings`);
+        if ($('alarmSoundModal').classList.contains('active')) refreshAlarmSoundModal();
+    }
+    function alarmLibAction(src, name) {
+        const on = alarmLibHas(src);
+        return {
+            label: on ? 'Saved in Alarm Sound Settings ✓ (click: remove it there)' : 'Save in Alarm Sound Settings (to pick for any note)',
+            icon: '📌',
+            run: () => (on ? alarmLibRemove(src) : alarmLibAdd(src, name))
+        };
+    }
     function audioMenuActions(chip, o) {
         const playing = voicePlayingChip === chip && voiceAudio && !voiceAudio.paused;
         const a = { src: chip.getAttribute('data-voice'), name: chip.getAttribute('data-name'), duration: Number(chip.getAttribute('data-duration')) || 0, loop: o.loop, vol: chipVolume(chip) };
@@ -5082,6 +5127,7 @@ RemminStore.ready.then(() => {
             { label: 'Copy audio', icon: '⧉', run: () => copyAudio(a) },
             { label: 'Download audio', icon: '⬇', run: () => downloadAudio(a.src, a.name) },
             alarmSoundAction(a.src, a.name),
+            alarmLibAction(a.src, a.name),
             ...audioCompressActions(a.src, o.x, o.y),
             { label: 'Rename', icon: '✎', run: o.rename },
             { label: 'Remove audio', icon: '🗑', danger: true, run: o.remove }
@@ -5167,6 +5213,7 @@ RemminStore.ready.then(() => {
             { label: 'Copy audio', icon: '⧉', run: () => copyAudio({ src: m.src, name, duration: md.duration || 0, loop: md.loop, vol: Math.round(md.volume * 100) }) },
             { label: 'Download audio', icon: '⬇', run: () => downloadAudio(m.src, name) },
             alarmSoundAction(m.src, name),
+            alarmLibAction(m.src, name),
             ...audioCompressActions(m.src)
         ];
     }
@@ -5629,6 +5676,8 @@ RemminStore.ready.then(() => {
         if (!note) {
             $('scheduleDate').value = '';
             $('scheduleTime').value = '';
+            $('scheduleEndTime').value = '';
+            $('scheduleEndTime').disabled = true;
             $('alarmEnabled').checked = false;
             $('snoozeMinutes').value = 5;
             $('snoozeMinutesLabel').textContent = '5';
@@ -5646,6 +5695,7 @@ RemminStore.ready.then(() => {
 
         $('scheduleDate').disabled = false;
         $('scheduleTime').disabled = false;
+        $('scheduleEndTime').disabled = false;
         $('alarmEnabled').disabled = false;
         body.style.opacity = '1';
 
@@ -5654,6 +5704,8 @@ RemminStore.ready.then(() => {
             ? `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` : '';
         $('scheduleTime').value = d
             ? `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}` : '';
+        const end = d && noteEnd(note, d);
+        $('scheduleEndTime').value = end ? `${pad(end.getHours())}:${pad(end.getMinutes())}` : '';
         $('alarmEnabled').checked = note.alarmEnabled;
         updateAlarmSoundLabel(note);
         $('emailEnabled').disabled = false;
@@ -5783,6 +5835,19 @@ RemminStore.ready.then(() => {
         if (e.target.id === 'noteColorCustom') setNoteColor(e.target.value);
     });
 
+    // how long a note takes (the end time in Scheduled); standard 1 hour
+    function noteDurationMin(note) {
+        const d = note && note.durationMin;
+        return Number.isInteger(d) && d > 0 && d <= 1440 ? d : 60;
+    }
+    const noteEnd = (note, start) => new Date(start.getTime() + noteDurationMin(note) * 60000);
+    // "09:00" → "–10:00" (or "–01:00 (next day)")
+    function endText(note, start) {
+        const e = noteEnd(note, start);
+        const next = e.getDate() !== start.getDate() || e.getMonth() !== start.getMonth();
+        return `–${pad(e.getHours())}:${pad(e.getMinutes())}${next ? ' (next day)' : ''}`;
+    }
+
     // "When will this note show up?" overview
     function scheduleSummaryHtml(note) {
         if (!note) return '';
@@ -5793,8 +5858,9 @@ RemminStore.ready.then(() => {
             : '🔕 No alarm') + (note.emailEnabled && note.emailTo ? ` · ✉️ Email to ${escapeHtml(note.emailTo)}` : '');
         if (!isRecurring(note)) {
             const passed = base.getTime() < Date.now();
-            return `<div class="summary-line">📅 ${escapeHtml(formatOccurrence(base, true))}${passed ? ' <span class="dim">(passed)</span>' : ''}</div>` +
-                `<div class="summary-line dim">${alarm}</div>`;
+            // on one line: date, time, alarm
+            return `<div class="summary-line">📅 ${escapeHtml(formatOccurrence(base, true) + endText(note, base))}${passed ? ' <span class="dim">(passed)</span>' : ''}` +
+                ` <span class="dim">· ${alarm}</span></div>`;
         }
         const next = [];
         let t = Date.now();
@@ -5806,7 +5872,7 @@ RemminStore.ready.then(() => {
         }
         const until = note.repeatEndDate ? ` until ${formatDateTime(note.repeatEndDate + 'T00:00:00').slice(0, -6)}` : ', no end date';
         return `<div class="summary-line">↻ ${escapeHtml(repeatLabel(repeatModeOf(note), base, note.repeatWeekdays))}${escapeHtml(until)}</div>` +
-            `<div class="summary-line dim">Starts ${escapeHtml(formatOccurrence(base, true))} · ${alarm}</div>` +
+            `<div class="summary-line dim">Starts ${escapeHtml(formatOccurrence(base, true) + endText(note, base))} · ${alarm}</div>` +
             (next.length
                 ? `<div class="summary-line">Next: ${next.map((d) => `<span class="next-chip">${escapeHtml(formatOccurrence(d))}</span>`).join(' ')}</div>`
                 : '<div class="summary-line dim">No upcoming dates (the repeat has ended).</div>');
@@ -5869,6 +5935,20 @@ RemminStore.ready.then(() => {
 
     $('scheduleDate').addEventListener('change', scheduleChanged);
     $('scheduleTime').addEventListener('change', scheduleChanged);
+    // the end time: how long the note takes (at or before the start = the next day); the start moves it along
+    $('scheduleEndTime').addEventListener('change', () => {
+        const note = noteById(state.currentNoteId);
+        if (!note) return;
+        const mins = (v) => { const [h, m] = v.split(':').map(Number); return h * 60 + (m || 0); };
+        const end = $('scheduleEndTime').value;
+        if (!end) delete note.durationMin;
+        else {
+            let d = mins(end) - mins($('scheduleTime').value || '09:00');
+            if (d <= 0) d += 1440;
+            note.durationMin = d;
+        }
+        scheduleChanged();
+    });
     $('alarmEnabled').addEventListener('change', scheduleChanged);
     // what the alarm of a note plays: its own sound, the default custom sound, or the standard sound
     const noteOwnSound = (note) => !!(note && note.alarmSound && (!isMediaRef(note.alarmSound) || mediaData(note.alarmSound)));
@@ -6253,7 +6333,8 @@ RemminStore.ready.then(() => {
     const hm = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
     // notes close in time stand next to each other instead of on top of each other
     function ctLanes(events) {
-        const DUR = 30 * 60000; // a note takes the room of half an hour
+        // a note takes the room of its time (at least half an hour, so short ones stay readable)
+        const dur = (e) => Math.max(30, noteDurationMin(e.n)) * 60000;
         events.sort((x, y) => x.occ - y.occ);
         let group = [], groupEnd = 0, ends = [];
         const flush = () => {
@@ -6266,10 +6347,10 @@ RemminStore.ready.then(() => {
             if (group.length && t >= groupEnd) flush();
             let lane = ends.findIndex((end) => end <= t);
             if (lane < 0) { lane = ends.length; ends.push(0); }
-            ends[lane] = t + DUR;
+            ends[lane] = t + dur(e);
             e.lane = lane;
             group.push(e);
-            groupEnd = Math.max(groupEnd, t + DUR);
+            groupEnd = Math.max(groupEnd, t + dur(e));
         });
         if (group.length) flush();
     }
@@ -6308,7 +6389,7 @@ RemminStore.ready.then(() => {
         });
 
         const title = (n) => escapeHtml(n.title.trim() || 'Untitled');
-        const tip = (n, occ) => escapeHtml(`${n.title.trim() || 'Untitled'} · ${hm(occ)}${isRecurring(n) ? ` · ${repeatSummary(n)}` : ''} – click to open, drag to another time or day`);
+        const tip = (n, occ) => escapeHtml(`${n.title.trim() || 'Untitled'} · ${hm(occ)}${n.memo ? '' : endText(n, occ)}${isRecurring(n) ? ` · ${repeatSummary(n)}` : ''} – click to open, drag to another time or day`);
         const topCells = wins.map((w) => {
             const holidays = holidaysOn(w.d).map((h) => `<div class="holiday-chip" title="${escapeHtml(holidayTitle(h))}">${escapeHtml(h.name)}</div>`);
             const chips = w.top.map(({ n, occ, key }) =>
@@ -6327,8 +6408,9 @@ RemminStore.ready.then(() => {
             ctLanes(w.events);
             const ev = w.events.map((e) => {
                 const width = 100 / e.lanes;
+                const tall = Math.min(noteDurationMin(e.n) * 60000, w.we - e.occ) / 3600000 * H;
                 return `<div class="ct-event${isRecurring(e.n) ? ' recurring' : ''}" draggable="true" data-note-id="${e.n.id}" data-date="${e.key}" ` +
-                    `style="top:${(e.occ - w.ws) / 3600000 * H}px;left:calc(${e.lane * width}% + 2px);width:calc(${width}% - 4px);${noteChipStyle(e.n)}" title="${tip(e.n, e.occ)}">` +
+                    `style="top:${(e.occ - w.ws) / 3600000 * H}px;height:${Math.max(18, tall - 2)}px;left:calc(${e.lane * width}% + 2px);width:calc(${width}% - 4px);${noteChipStyle(e.n)}" title="${tip(e.n, e.occ)}">` +
                     `<span class="ct-time">${hm(e.occ)}</span> <span class="ct-title">${title(e.n)}</span></div>`;
             }).join('');
             const line = now >= w.ws && now < w.we ? `<div class="ct-now" style="top:${(now - w.ws) / 3600000 * H}px"></div>` : '';
@@ -13029,6 +13111,7 @@ RemminStore.ready.then(() => {
     function closeModals() {
         if (dialogResolve) { finishDialog(false); return; }
         if ($('voiceModal').classList.contains('active')) resetVoiceModal();
+        stopAlarmLibPreview();
         if ($('emailHelpModal').classList.contains('active')) { $('emailHelpModal').classList.remove('active'); return; }
         if ($('emailModal').classList.contains('active')) { closeEmailModal(); return; }
         document.querySelectorAll('.modal.active').forEach((m) => m.classList.remove('active'));
@@ -13810,7 +13893,7 @@ RemminStore.ready.then(() => {
         // video files: from both sides (a compressed, smaller version wins), only the ones still used
         const allMedia = { ...(remote.media || {}) };
         Object.entries(local.media || {}).forEach(([k, v]) => { if (!allMedia[k] || v.length < allMedia[k].length) allMedia[k] = v; });
-        const media = pickMedia(allMedia, notes, trash);
+        const media = pickMedia(allMedia, notes, trash, [...(state.prefs.alarmSounds || []), ...((settings && settings.alarmSounds) || [])]);
 
         return { notes, folders, deleted, privatePass: pass, settings, trash, trashGone: trashGoneAll, updatedAt: laterIso(local.updatedAt, remote.updatedAt), media };
     }
@@ -13823,6 +13906,10 @@ RemminStore.ready.then(() => {
         if (set.imgSize) state.prefs.imgSize = set.imgSize;
         if (set.collageColors) state.prefs.collageColors = { ...set.collageColors };
         if (typeof set.email === 'string') { if (set.email) RemminStore.set(EMAIL_ADDRESS_KEY, set.email); else RemminStore.remove(EMAIL_ADDRESS_KEY); }
+        if (Array.isArray(set.alarmSounds)) {
+            state.prefs.alarmSounds = set.alarmSounds.map((x) => ({ src: x.src, name: x.name }));
+            if ($('alarmSoundModal').classList.contains('active')) refreshAlarmSoundModal();
+        }
         if (typeof set.alarmSound === 'string' && set.alarmSound !== (RemminStore.get(ALARM_SOUND_KEY) || '')) {
             if (set.alarmSound) RemminStore.set(ALARM_SOUND_KEY, set.alarmSound); else RemminStore.remove(ALARM_SOUND_KEY);
             if (typeof refreshAlarmSoundModal === 'function') refreshAlarmSoundModal();
@@ -14814,8 +14901,72 @@ RemminStore.ready.then(() => {
         const custom = !!RemminStore.get(ALARM_SOUND_KEY);
         $('alarmDefaultStatus').textContent = custom ? 'Custom sound' : 'Standard sound';
         $('alarmDefaultReset').hidden = !custom;
+        renderAlarmLib(note);
         updateAlarmSoundLabel(note);
     }
+    function renderAlarmLib(note) {
+        const def = RemminStore.get(ALARM_SOUND_KEY) || '';
+        const list = alarmLib();
+        $('alarmLibKeep').hidden = !(noteOwnSound(note) && !alarmLibHas(note.alarmSound));
+        $('alarmLibList').innerHTML = list.length ? list.map((x, i) => {
+            const data = isMediaRef(x.src) ? mediaData(x.src) : x.src;
+            const missing = !data;
+            const mine = !!(note && note.alarmSound === x.src);
+            const all = !!(def && data && def === data);
+            return `<div class="alarm-lib-item${mine ? ' on' : ''}" data-i="${i}">` +
+                `<button type="button" class="alarm-lib-play" title="Listen" aria-label="Listen"${missing ? ' disabled' : ''}>${alarmLibPlaying === x.src ? '⏸' : '▶'}</button>` +
+                `<span class="alarm-lib-name" title="${escapeHtml(x.name)}">${escapeHtml(x.name)}${missing ? ' <span class="dim">(not on this device yet)</span>' : ''}</span>` +
+                `<button type="button" class="btn alarm-lib-use${mine ? ' active' : ''}" title="${mine ? 'Click: this note plays the standard sound again' : 'The alarm of this note plays this sound'}"${note && !missing ? '' : ' disabled'}>${mine ? '✓ This note' : 'This note'}</button>` +
+                `<button type="button" class="btn alarm-lib-all${all ? ' active' : ''}" title="${all ? 'Click: notes without their own sound play the standard sound again' : 'Notes without their own sound play this sound'}"${missing ? ' disabled' : ''}>${all ? '✓ All notes' : 'All notes'}</button>` +
+                '<button type="button" class="alarm-lib-del" title="Remove from this list (an audio file or video in a note stays there)" aria-label="Remove">✕</button></div>';
+        }).join('') : '<div class="alarm-lib-empty">No saved sounds yet. Click an audio file or video in a note and choose 📌, or choose a sound file above.</div>';
+    }
+    // ▶ listen to a saved sound
+    let alarmLibAudio = null, alarmLibPlaying = '';
+    function stopAlarmLibPreview() {
+        if (alarmLibAudio) { alarmLibAudio.pause(); alarmLibAudio.removeAttribute('src'); }
+        alarmLibAudio = null;
+        alarmLibPlaying = '';
+    }
+    $('alarmLibList').addEventListener('click', (e) => {
+        const row = e.target.closest('.alarm-lib-item');
+        const x = row && alarmLib()[Number(row.dataset.i)];
+        if (!x) return;
+        const note = noteById(state.currentNoteId);
+        const data = isMediaRef(x.src) ? mediaData(x.src) : x.src;
+        if (e.target.closest('.alarm-lib-play')) {
+            const again = alarmLibPlaying === x.src;
+            stopAlarmLibPreview();
+            if (!again && data) {
+                alarmLibAudio = new Audio(data);
+                alarmLibPlaying = x.src;
+                const audio = alarmLibAudio;
+                audio.addEventListener('ended', () => { if (alarmLibAudio === audio) { stopAlarmLibPreview(); refreshAlarmSoundModal(); } });
+                audio.play().catch(() => { toast('This sound cannot be played in this browser'); stopAlarmLibPreview(); refreshAlarmSoundModal(); });
+            }
+        } else if (e.target.closest('.alarm-lib-use')) {
+            if (!note) return;
+            setNoteAlarmSound(note, note.alarmSound === x.src ? '' : x.src, x.name);
+        } else if (e.target.closest('.alarm-lib-all')) {
+            if (!data) return;
+            if (RemminStore.get(ALARM_SOUND_KEY) === data) {
+                RemminStore.remove(ALARM_SOUND_KEY);
+                toast('Notes without their own sound play the standard sound again');
+            } else {
+                try { RemminStore.set(ALARM_SOUND_KEY, data); } catch (_) { toast('This sound file is too large to store'); return; }
+                toast(`"${x.name}" is now the alarm sound of notes without their own sound`);
+            }
+            settingsChanged();
+        } else if (e.target.closest('.alarm-lib-del')) {
+            alarmLibRemove(x.src);
+            return;
+        } else return;
+        refreshAlarmSoundModal();
+    });
+    $('alarmLibKeep').addEventListener('click', () => {
+        const note = noteById(state.currentNoteId);
+        if (noteOwnSound(note)) alarmLibAdd(note.alarmSound, note.alarmSoundName);
+    });
     function openAlarmSoundSettings() {
         refreshAlarmSoundModal();
         $('testAlarmSoundBtn').textContent = 'Test sound';
@@ -14839,6 +14990,7 @@ RemminStore.ready.then(() => {
         const f = await readAlarmFile(e.target);
         if (!f || !note) return;
         setNoteAlarmSound(note, mediaIdFor(f.src), f.name);
+        alarmLibAdd(f.src, f.name, true); // and kept in the list, to pick it again for other notes
         refreshAlarmSoundModal();
     });
     $('standardAlarmSoundBtn').addEventListener('click', () => {
@@ -14853,6 +15005,7 @@ RemminStore.ready.then(() => {
         if (!f) return;
         try {
             RemminStore.set(ALARM_SOUND_KEY, f.src);
+            alarmLibAdd(f.src, f.name, true);
             settingsChanged();
             toast(`"${f.name}" is now the alarm sound of notes without their own sound`);
         } catch (_) { toast('This sound file is too large to store'); }

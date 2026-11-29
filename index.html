@@ -142,7 +142,9 @@
                         <div class="schedule-body" id="scheduleBody">
                             <div class="schedule-row">
                                 <input type="date" id="scheduleDate" aria-label="Date">
-                                <input type="time" id="scheduleTime" step="1" aria-label="Time">
+                                <input type="time" id="scheduleTime" step="1" aria-label="Start time" title="Start time">
+                                <span class="schedule-dash" aria-hidden="true">–</span>
+                                <input type="time" id="scheduleEndTime" aria-label="End time" title="End time (standard: 1 hour after the start)">
                             </div>
                             <div class="check-row-group">
                                 <label class="check-row"><input type="checkbox" id="alarmEnabled"> Alarm</label>
@@ -505,7 +507,11 @@
                 <input type="file" id="alarmSoundFile" accept="audio/*,.mp3,.mp4,.m4a,.wav,.ogg" hidden>
                 <button class="btn" id="standardAlarmSoundBtn" type="button">Use standard sound</button>
             </div>
-            <p class="alarm-sound-description">Tip: you can also click an audio file or video in this note and choose ⏰ to use its sound.</p>
+            <p class="alarm-sound-description">Tip: you can also click an audio file or video in this note and choose ⏰ to use its sound, or 📌 to keep it in the list below.</p>
+            <div class="alarm-lib">
+                <div class="alarm-lib-head"><span class="advanced-label">Saved sounds</span><button class="btn alarm-lib-keep" id="alarmLibKeep" type="button" title="Keep the sound of this note in this list" hidden>📌 Keep this note's sound</button></div>
+                <div class="alarm-lib-list" id="alarmLibList"></div>
+            </div>
             <div class="alarm-sound-default">
                 <div class="advanced-label">For notes without their own sound</div>
                 <div class="alarm-sound-row">

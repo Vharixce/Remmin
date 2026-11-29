@@ -2721,3 +2721,39 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
 .cal-month-mode .calendar-day-notes { order: 1; padding: 8px 12px; min-height: 0; }
 .cal-month-mode .cal-time { order: 2; }
 .cal-month-mode .ct-scroll { max-height: max(320px, calc(100dvh - 300px)); }
+
+/* Scheduled: date, start time – end time on one line */
+.schedule-row { align-items: center; }
+.schedule-row input[type="date"] { flex: 1.4 1 0; }
+.schedule-row input[type="time"] { flex: 1 1 0; }
+.schedule-dash { color: var(--text-dim); flex: none; }
+.schedule-summary .summary-line .dim { white-space: nowrap; }
+
+/* Alarm Sound Settings: the saved sounds */
+.alarm-lib { margin-top: 6px; display: flex; flex-direction: column; gap: 6px; }
+.alarm-lib-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 30px; }
+.alarm-lib-keep { font-size: 12px; padding: 4px 9px; }
+.alarm-lib-keep[hidden] { display: none; }
+.alarm-lib-list { display: flex; flex-direction: column; gap: 4px; max-height: 240px; overflow-y: auto; }
+.alarm-lib-item {
+    display: flex; align-items: center; gap: 6px; padding: 5px 6px; border: 1px solid var(--border); border-radius: 7px; background: var(--card);
+}
+.alarm-lib-item.on { border-color: var(--primary); background: rgba(124, 111, 240, .12); }
+.alarm-lib-play {
+    flex: none; width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--border); background: var(--panel);
+    color: var(--text); cursor: pointer; font-size: 11px; line-height: 1;
+}
+.alarm-lib-play:hover:not(:disabled) { border-color: var(--primary); }
+.alarm-lib-play:disabled { opacity: .4; cursor: default; }
+.alarm-lib-name { flex: 1; min-width: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.alarm-lib-name .dim { color: var(--text-dim); font-size: 11px; }
+.alarm-lib-item .btn { flex: none; font-size: 12px; padding: 4px 8px; }
+.alarm-lib-item .btn.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+.alarm-lib-del { flex: none; background: none; border: 0; color: var(--text-dim); cursor: pointer; font-size: 12px; padding: 4px 5px; border-radius: 5px; }
+.alarm-lib-del:hover { color: #ef4444; background: var(--hover); }
+.alarm-lib-empty { font-size: 12px; color: var(--text-dim); padding: 8px 10px; border: 1px dashed var(--border); border-radius: 7px; }
+@media (max-width: 760px) {
+    .alarm-lib-item { flex-wrap: wrap; }
+    .alarm-lib-name { flex-basis: calc(100% - 40px); }
+    .alarm-lib-item .btn { flex: 1; }
+}

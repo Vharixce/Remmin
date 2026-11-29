@@ -2868,12 +2868,15 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
 @container (min-width: 700px) {
     .schedule-body {
         display: grid;
-        grid-template-columns: auto minmax(min-content, 1fr);
+        grid-template-columns: max-content minmax(0, 1fr);
         grid-template-areas: "times snooze" "line2 line2" "colour colour";
         column-gap: 18px; row-gap: 4px; align-items: center;
     }
     .schedule-body > .schedule-row { grid-area: times; }
-    .schedule-body .schedule-row input[type="time"] { flex: 0 0 118px; }
+    /* fixed sizes: the times take exactly their room, Snooze always starts right of them */
+    .schedule-body > .schedule-row { width: max-content; }
+    .schedule-body .schedule-row input[type="time"] { flex: none; width: 122px; box-sizing: border-box; }
+    .schedule-body > .step-row input[type="range"] { flex: none; width: 160px; min-width: 0; }
     .schedule-body > .step-row { grid-area: snooze; }
     .schedule-body > .note-color-row { grid-area: colour; }
     /* Repeat, then its settings to the right of it, then Alarm / email */
@@ -2884,7 +2887,7 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
 }
 @container (min-width: 1250px) {
     .schedule-body {
-        grid-template-columns: auto minmax(min-content, 1fr) minmax(0, auto);
+        grid-template-columns: max-content max-content minmax(0, 1fr);
         grid-template-areas: "times snooze colour" "line2 line2 line2";
         padding-top: 8px;
     }
@@ -2912,3 +2915,7 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
 .schedule-body > .step-row input[type="range"] { flex: 1 1 auto; width: 60px; min-width: 60px; max-width: 200px; }
 .schedule-body > .step-row .step-value { min-width: 18px; }
 .schedule-body .note-colors { flex-wrap: wrap; }
+@container (min-width: 700px) {
+    /* next to the times: a fixed 160px slider (the rule above is for phones) */
+    .schedule-body > .step-row input[type="range"] { flex: none; width: 160px; min-width: 0; max-width: none; }
+}

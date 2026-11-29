@@ -5712,7 +5712,7 @@ RemminStore.ready.then(() => {
         $('scheduleTime').value = d
             ? `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}` : '';
         const end = d && noteEnd(note, d);
-        $('scheduleEndTime').value = end ? `${pad(end.getHours())}:${pad(end.getMinutes())}` : '';
+        $('scheduleEndTime').value = end ? `${pad(end.getHours())}:${pad(end.getMinutes())}:${pad(end.getSeconds())}` : ''; // like the start: with seconds
         $('alarmEnabled').checked = note.alarmEnabled;
         updateAlarmSoundLabel(note);
         $('emailEnabled').disabled = false;
@@ -7980,9 +7980,9 @@ RemminStore.ready.then(() => {
     // the end time follows the start time (it keeps the length); a new end time changes the length
     function planSetEnd() {
         if (!pendingPlan) return;
-        const [h, m] = ($('planFromTreeTime').value || '09:00').split(':').map(Number);
+        const [h, m, sec] = ($('planFromTreeTime').value || '09:00').split(':').map(Number);
         const t = (h * 60 + (m || 0) + pendingPlan.dur) % 1440;
-        $('planFromTreeEndTime').value = `${pad(Math.floor(t / 60))}:${pad(t % 60)}`;
+        $('planFromTreeEndTime').value = `${pad(Math.floor(t / 60))}:${pad(t % 60)}:${pad(sec || 0)}`; // like the start: with seconds
     }
     $('planFromTreeTime').addEventListener('change', planSetEnd);
     $('planFromTreeEndTime').addEventListener('change', () => {

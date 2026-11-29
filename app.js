@@ -5662,9 +5662,10 @@ RemminStore.ready.then(() => {
         // the header says when the note is planned, so it is useful while folded too
         const note = noteById(state.currentNoteId);
         const d = note && parseDate(note.scheduledAt);
-        $('scheduleHeader').firstElementChild.textContent = !d ? 'Scheduled'
-            : `Scheduled · ${d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' })} ${formatTime(note.scheduledAt)}` +
-              `${note.alarmEnabled ? ' · ⏰' : ''}${note.emailEnabled ? ' · ✉' : ''}${isRecurring(note) ? ' · ↻' : ''}`;
+        // no date yet: the hint stands next to "Scheduled"
+        $('scheduleHeader').firstElementChild.innerHTML = !d ? `Scheduled${note ? ' <span class="schedule-hint">· Not in the calendar yet. Pick a date to schedule this note.</span>' : ''}`
+            : escapeHtml(`Scheduled · ${d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' })} ${formatTime(note.scheduledAt)}` +
+              `${note.alarmEnabled ? ' · ⏰' : ''}${note.emailEnabled ? ' · ✉' : ''}${isRecurring(note) ? ' · ↻' : ''}`);
         $('scheduleBody').style.display = collapsed ? 'none' : ''; // open: the layout of style.css (one column, or two rows on a wide screen)
         $('scheduleChevron').textContent = String.fromCharCode(collapsed ? 9656 : 9662);
     }
@@ -5867,7 +5868,7 @@ RemminStore.ready.then(() => {
     function scheduleSummaryHtml(note) {
         if (!note) return '';
         const base = parseDate(note.scheduledAt);
-        if (!base) return '<div class="summary-line dim">Not in the calendar yet. Pick a date to schedule this note.</div>';
+        if (!base) return ''; // the hint is in the header ("Scheduled · Not in the calendar yet…")
         const alarm = (note.alarmEnabled
             ? '🔔 Alarm on (rings every minute until you stop it)'
             : '🔕 No alarm') + (note.emailEnabled && note.emailTo ? ` · ✉️ Email to ${escapeHtml(note.emailTo)}` : '');

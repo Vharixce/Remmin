@@ -2897,3 +2897,13 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
 .schedule-line2 .advanced-label, .schedule-line2 .plan-row label { font-size: 12px; line-height: 1.3; }
 .schedule-line2 .skipped-row { display: flex; flex-direction: column; gap: 2px; }
 .schedule-line2 .skipped-hint { font-size: 11px; }
+/* the date of the note and the End date: exactly the same size (fixed, so the whole date stays visible) */
+.schedule-body .schedule-row input[type="date"],
+.schedule-body .schedule-section input[type="date"] {
+    flex: none; width: 150px; max-width: none; box-sizing: border-box; padding: 3px 8px; font-size: 13px; font-family: inherit;
+}
+@media (max-width: 760px) {
+    /* phones: bigger letters (16px), so the date fields are a bit wider */
+    .schedule-body .schedule-row input[type="date"],
+    .schedule-body .schedule-section input[type="date"] { width: 175px; }
+}

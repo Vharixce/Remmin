@@ -211,6 +211,8 @@
                             <span class="pick-actions" id="pickActions" hidden>
                                 <span class="pick-count" id="pickCount"></span>
                                 <button class="tool-btn pick-btn" id="pickCopy" type="button" title="Make a copy (Ctrl+D)" hidden>⧉ Copy</button>
+                                <button class="tool-btn pick-btn" id="pickClip" type="button" title="Copy the selection as a picture (Ctrl+C): paste it in Text, Collage or Draw">📋 Copy</button>
+                                <button class="tool-btn pick-btn pick-bg" id="pickCopyBg" type="button" aria-pressed="true" title="Copy with the background of the drawing, or without it (transparent)">▦ With background</button>
                                 <button class="tool-btn pick-btn danger" id="pickDelete" type="button" title="Delete (Delete key)">🗑 Delete</button>
                             </span>
                         </div>
@@ -237,10 +239,10 @@
                             <button class="tool-btn add-src" id="insertVoiceBtn" title="Record a voice note" hidden>🎤 Voice</button>
                             <span class="image-tools" id="imageTools" hidden>
                                 <span class="tool-label">Image size</span>
-                                <button class="tool-btn" data-img-size="12.5" title="Small: 1/8 of the width (8 fit on a line)">S</button>
-                                <button class="tool-btn" data-img-size="25" title="Medium: 1/4 of the width (4 fit on a line)">M</button>
-                                <button class="tool-btn" data-img-size="50" title="Large: 1/2 of the width (2 fit on a line)">L</button>
-                                <button class="tool-btn" data-img-size="100" title="Full width">Full</button>
+                                <button class="tool-btn" data-img-size="12.5" title="1/8 of the width (8 fit on a line)">1/8</button>
+                                <button class="tool-btn" data-img-size="25" title="1/4 of the width (4 fit on a line)">1/4</button>
+                                <button class="tool-btn" data-img-size="50" title="1/2 of the width (2 fit on a line)">1/2</button>
+                                <button class="tool-btn" data-img-size="100" title="The full width">Full</button>
                                 <button class="tool-btn" id="imageSideBySide" title="Put this picture next to the picture on the line above">⇥ Next to above</button>
                                 <button class="tool-btn" id="imageOwnLine" title="Put this picture on a line of its own">↵ Own line</button>
                                 <button class="tool-btn" id="imageDownload" title="Download picture">⬇ Download</button>

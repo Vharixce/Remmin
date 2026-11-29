@@ -2085,6 +2085,8 @@ RemminStore.ready.then(() => {
             v.removeAttribute('src'); v.load(); hydrateLocalVideos(v);
         });
         if (typeof dropDrawVideo === 'function') dropDrawVideo(`media:${id}`);
+        // the File Drive shows the new size
+        if (state.prefs.mode === 'files' && typeof renderDrive === 'function') renderDrive();
     }
 
     /* ---- compressing a video: played once (muted) into a smaller recording ---- */
@@ -2888,9 +2890,10 @@ RemminStore.ready.then(() => {
         });
     }
     // the same video options in Text, Collage and Draw
-    function videoMenuActions(src, { remove, sizes, sizeNow, sound, playing, loop, title } = {}) {
+    function videoMenuActions(src, { remove, sizes, sizeNow, sound, playing, loop, title, edit } = {}) {
         const items = [
             ...(title ? [mediaTitleAction(title, 'video')] : []),
+            ...(edit && isMediaRef(src) ? [{ label: 'Edit video… (trim, crop, rotate, speed)', icon: '✂️', run: edit }] : []),
             { label: 'Keep playing in mini-player', icon: '🪟', run: () => {
                 openMiniPlayer('video', src, { loop: !!(loop && loop.on) }); // first: it takes over the moment the video is at
                 if (playing && playing.on) playing.toggle(); // a video in the drawing stops there
@@ -2899,8 +2902,10 @@ RemminStore.ready.then(() => {
         ];
         if (isMediaRef(src)) {
             items.push({ label: 'Download video', icon: '⬇', run: () => downloadVideo(src) });
-            items.push(alarmSoundAction(src, 'Sound of a video', true));
-            items.push(alarmLibAction(src, 'Sound of a video'));
+            // the alarm sound is called after the title of the video
+            const soundName = (title && title.value) || 'Sound of a video';
+            items.push(alarmSoundAction(src, soundName, true));
+            items.push(alarmLibAction(src, soundName));
             const data = mediaData(src);
             items.push({
                 label: `Compress video…${data ? ` (now ${mbOf(data).toFixed(1)} MB)` : ''}`, icon: '🗜',
@@ -3860,6 +3865,7 @@ RemminStore.ready.then(() => {
         selectedImgs.forEach((i) => i.classList.add('selected'));
         selectedImg = selectedImgs[selectedImgs.length - 1] || null;
         $('imageTools').hidden = !selectedImg;
+        markImgSize();
         placeImgHandle();
         $('imageTools').dataset.count = selectedImgs.length > 1 ? `${selectedImgs.length} pictures` : '';
         updateTextCtx();
@@ -3932,10 +3938,10 @@ RemminStore.ready.then(() => {
                 let el = picTitleLayer.children[i];
                 if (!el) { el = document.createElement('div'); el.className = 'pic-title'; el.title = 'Click to change the title'; picTitleLayer.appendChild(el); }
                 const r = img.getBoundingClientRect();
-                const pb = parseFloat(getComputedStyle(img).paddingBottom) || 0;
+                const pb = parseFloat(getComputedStyle(img).paddingTop) || 0; // the strip above the picture
                 el._img = img;
                 el.style.left = `${r.left - base.left}px`;
-                el.style.top = `${r.bottom - base.top - pb}px`;
+                el.style.top = `${r.top - base.top}px`;
                 el.style.width = `${r.width}px`;
                 el.style.height = `${pb}px`;
                 el.style.lineHeight = `${pb}px`;
@@ -3952,8 +3958,8 @@ RemminStore.ready.then(() => {
         const el = e.target.closest('.pic-title');
         if (el && el._img && editorEl.contains(el._img) && editorEl.isContentEditable) mediaTitleAction(textPicTitle(el._img), 'picture').run();
     });
-    // a click on the title under a video: change it
-    editorEl.addEventListener('click', (e) => {
+    // a double-click on the title above a video: change it (drag the title to move the video)
+    editorEl.addEventListener('dblclick', (e) => {
         const t = e.target.closest && e.target.closest('.ve-title');
         const box = t && t.closest('.video-embed');
         if (!box || !editorEl.contains(box) || !editorEl.isContentEditable) return;
@@ -3978,6 +3984,17 @@ RemminStore.ready.then(() => {
                 }
             },
             remove: () => { recordText(); video.remove(); markTextChanged(); },
+            edit: () => openMediaEditor({
+                kind: 'video', src, name: video.getAttribute('data-title') || 'Video',
+                onSave: (out) => {
+                    if (!editorEl.contains(video)) return;
+                    recordText();
+                    const box = videoBlock(document, mediaIdFor(out), Number(video.getAttribute('data-w')), video.getAttribute('data-loop') === '1', video.getAttribute('data-title') || '');
+                    video.replaceWith(box);
+                    hydrateLocalVideos(box);
+                    markTextChanged();
+                }
+            }),
             title: {
                 value: video.getAttribute('data-title') || '',
                 set: (t) => { recordText(); setVideoBlockTitle(video, t); markTextChanged(); updateTextCtx(); }
@@ -4132,8 +4149,14 @@ RemminStore.ready.then(() => {
             state.prefs.imgSize = Number(size.dataset.imgSize);
             settingsChanged();
             markTextChanged();
+            markImgSize();
         }
     });
+    // the size the selected picture has now (1/8, 1/4, 1/2 or Full) is lit up
+    function markImgSize() {
+        const pct = selectedImg ? parseFloat(selectedImg.style.width) || 100 : 0;
+        document.querySelectorAll('[data-img-size]').forEach((b) => b.classList.toggle('active', !!selectedImg && Math.abs(pct - Number(b.dataset.imgSize)) < 0.6));
+    }
 
     /* ---------------- download the text as PDF or Word ---------------- */
     // the text part, cleaned up for exporting (voice notes become a short line)
@@ -4423,8 +4446,8 @@ RemminStore.ready.then(() => {
         if (!el) {
             el = box.ownerDocument.createElement('div');
             el.className = 've-title';
-            el.title = 'Click to change the title';
-            box.insertBefore(el, box.querySelector(':scope > .ve-handle'));
+            el.title = 'Drag to move · double-click to change the title';
+            box.insertBefore(el, box.firstChild);
         }
         el.textContent = t;
     }
@@ -4717,6 +4740,7 @@ RemminStore.ready.then(() => {
     const endImgScale = () => {
         if (!imgScale) return;
         imgScale = null;
+        markImgSize();
         markTextChanged();
         placeImgHandle();
     };
@@ -5228,6 +5252,7 @@ RemminStore.ready.then(() => {
         return [
             { label: playing ? 'Pause' : 'Play', icon: playing ? '⏸' : '▶', run: () => toggleVoicePlayback(chip) },
             { label: 'Keep playing in mini-player', icon: '🪟', run: () => openMiniPlayer('audio', a.src, { name: a.name, loop: o.loop, volume: a.vol / 100 }) },
+            ...(o.edit && isMediaRef(a.src) ? [{ label: 'Edit audio… (trim, speed, volume, fade)', icon: '✂️', run: o.edit }] : []),
             { label: o.loop ? 'Loop off' : 'Loop on (play again and again)', icon: '🔁', run: o.setLoop },
             { label: 'Copy audio', icon: '⧉', run: () => copyAudio(a) },
             { label: 'Download audio', icon: '⬇', run: () => downloadAudio(a.src, a.name) },
@@ -5499,6 +5524,19 @@ RemminStore.ready.then(() => {
     function textAudioActions(chip, x, y) {
         return audioMenuActions(chip, {
             x, y,
+            edit: () => openMediaEditor({
+                kind: 'audio', src: chip.getAttribute('data-voice'), name: chip.getAttribute('data-name') || 'Audio',
+                onSave: (out, info) => {
+                    if (!editorEl.contains(chip)) return;
+                    if (voicePlayingChip === chip) stopVoicePlayback();
+                    recordText();
+                    chip.setAttribute('data-voice', mediaIdFor(out));
+                    chip.setAttribute('data-duration', String(Math.round(info.dur)));
+                    const t = chip.querySelector('.voice-time');
+                    if (t) t.textContent = formatSeconds(info.dur);
+                    markTextChanged();
+                }
+            }),
             loop: chip.getAttribute('data-loop') === '1',
             setLoop: () => textChipSetLoop(chip, chip.getAttribute('data-loop') !== '1'),
             rename: async () => {
@@ -8574,9 +8612,30 @@ RemminStore.ready.then(() => {
         return null;
     }
 
+    // copying a selection: with the background of the drawing (standard) or transparent
+    const drawCopyBg = () => state.prefs.drawCopyBg !== false;
+    function updatePickBgBtn() {
+        const b = $('pickCopyBg'), on = drawCopyBg();
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-pressed', String(on));
+        b.textContent = on ? '▦ With background' : '▢ Transparent';
+    }
+    $('pickCopyBg').addEventListener('click', () => {
+        state.prefs.drawCopyBg = !drawCopyBg();
+        savePrefs();
+        updatePickBgBtn();
+        toast(drawCopyBg() ? 'Copies get the background of the drawing' : 'Copies get a transparent background');
+    });
+    // 📋 Copy: the same as Ctrl+C
+    $('pickClip').addEventListener('click', () => {
+        let ok = false;
+        try { ok = document.execCommand('copy'); } catch (_) { /* not allowed */ }
+        if (!ok) toast('Press Ctrl+C to copy the selection');
+    });
     function updatePickBar() {
         const show = state.draw.tool === 'select' && drawPick.length > 0;
         $('pickActions').hidden = !show;
+        updatePickBgBtn();
         if (show) $('pickCount').textContent = drawPick.length === 1 ? '1 selected' : `${drawPick.length} selected`;
         updateDrawCtx();
     }
@@ -8791,8 +8850,11 @@ RemminStore.ready.then(() => {
         const out = document.createElement('canvas');
         out.width = Math.max(1, Math.round(bw * scale)); out.height = Math.max(1, Math.round(bh * scale));
         const g = out.getContext('2d');
-        g.fillStyle = (note && note.canvasBackground) || DEFAULT_CANVAS_BG;
-        g.fillRect(0, 0, out.width, out.height);
+        // with the background of the drawing, or transparent (the toggle next to the selection)
+        if (drawCopyBg()) {
+            g.fillStyle = (note && note.canvasBackground) || DEFAULT_CANVAS_BG;
+            g.fillRect(0, 0, out.width, out.height);
+        }
         drawPick.forEach((s) => drawStroke(s, g, W * scale, H * scale, -x0 * scale, -y0 * scale));
         return out.toDataURL('image/png');
     }
@@ -8824,7 +8886,7 @@ RemminStore.ready.then(() => {
             }
         }
         if (type === 'cut') deletePick();
-        else toast('Copied — Ctrl+V pastes it here, or as a picture in the text');
+        else toast(`Copied${drawPick.every((st) => st.image) ? '' : drawCopyBg() ? ' (with background)' : ' (transparent background)'} — Ctrl+V pastes it here, or as a picture in the text`);
     }));
 
     function pointerPos(e, unclamped) {
@@ -9830,7 +9892,10 @@ RemminStore.ready.then(() => {
         const ids = new Set([top, ...folders.map((f) => f.id)]);
         return { folders, files: d.files.filter((f) => ids.has(f.parent || null)) };
     }
-    const drvMime = (f) => f.type || ((mediaData(f.src) || '').match(/^data:([^;,]+)/) || [])[1] || '';
+    // the type of what is stored now (a compressed video can have become an MP4)
+    const drvMime = (f) => ((mediaData(f.src) || '').match(/^data:([^;,]+)/) || [])[1] || f.type || '';
+    // the size of what is stored now (also after compressing)
+    const drvSize = (f) => { const d = mediaData(f.src); return d ? Math.round((d.length - d.indexOf(',') - 1) * 0.75) : f.size || 0; };
     function drvIcon(f) {
         const m = drvMime(f), ext = (f.name.match(/\.([a-z0-9]+)$/i) || [])[1] || '';
         if (m.startsWith('image/')) return '🖼';
@@ -9858,10 +9923,10 @@ RemminStore.ready.then(() => {
         return { key: DRV_SORTS[v.key] ? v.key : 'name', dir: v.dir === -1 ? -1 : 1 };
     }
     // the size of a folder: everything in it
-    const drvFolderSize = (d, id) => drvTree(d, id).files.reduce((t, x) => t + (x.size || 0), 0);
+    const drvFolderSize = (d, id) => drvTree(d, id).files.reduce((t, x) => t + drvSize(x), 0);
     function drvSorted(list, d, kind) {
         const { key, dir } = drvSort();
-        const val = (x) => (key === 'size' ? (kind === 'folder' ? drvFolderSize(d, x.id) : x.size || 0)
+        const val = (x) => (key === 'size' ? (kind === 'folder' ? drvFolderSize(d, x.id) : drvSize(x))
             : key === 'added' ? Date.parse(x.at) || 0 : 0);
         return list.slice().sort((x, y) => (key === 'name' ? drvByName(x, y) : val(x) - val(y) || drvByName(x, y)) * dir);
     }
@@ -10001,7 +10066,7 @@ RemminStore.ready.then(() => {
                 const n = d.folders.filter((x) => x.parent === f.id).length + d.files.filter((x) => x.parent === f.id).length;
                 return `<div class="drive-item is-folder${sel(f.id)}" draggable="true" data-kind="folder" data-id="${f.id}" title="${openTip} – drag to move">` +
                     `<span class="drive-icon">📁</span><span class="drive-name">${escapeHtml(f.name)}</span>` +
-                    `<span class="drive-size">${n === 1 ? '1 item' : `${n} items`}${t.files.length ? ` · ${fmtSize(t.files.reduce((s, x) => s + (x.size || 0), 0))}` : ''}</span>` +
+                    `<span class="drive-size">${n === 1 ? '1 item' : `${n} items`}${t.files.length ? ` · ${fmtSize(t.files.reduce((s, x) => s + drvSize(x), 0))}` : ''}</span>` +
                     `<span class="drive-date">${drvDate(f.at)}</span>${acts(false)}</div>`;
             }),
             ...files.map((f) => {
@@ -10015,10 +10080,10 @@ RemminStore.ready.then(() => {
                 return `<div class="drive-item is-file${here ? '' : ' missing'}${sel(f.id)}" draggable="true" data-kind="file" data-id="${f.id}" data-ref="${escapeHtml(f.src)}" title="${here ? `${openTip} – drag to move` : 'This file is not on this device yet (sync to get it)'}">` +
                     `<span class="drive-icon">${icon}</span>` +
                     `<span class="drive-name"><span class="drive-fname">${escapeHtml(f.name)}</span>${kind ? `<span class="drive-len"${len ? '' : ' hidden'}>${len}</span>` : ''}${here ? '' : ' <span class="drive-dim">(not on this device yet)</span>'}</span>` +
-                    `<span class="drive-size">${fmtSize(f.size || 0)}</span><span class="drive-date">${drvDate(f.at)}</span>${acts(true)}</div>`;
+                    `<span class="drive-size">${fmtSize(drvSize(f))}</span><span class="drive-date">${drvDate(f.at)}</span>${acts(true)}</div>`;
             })
         ];
-        const all = d.files.reduce((s, x) => s + (x.size || 0), 0);
+        const all = d.files.reduce((s, x) => s + drvSize(x), 0);
         $('driveInfo').textContent = d.files.length ? `${d.files.length} file${d.files.length === 1 ? '' : 's'} · ${fmtSize(all)}` : '';
         $('driveDownloadAll').disabled = !d.files.length && !d.folders.length;
         const { key, dir } = drvSort();
@@ -10256,6 +10321,38 @@ RemminStore.ready.then(() => {
         driveZip(null, `${(note && note.title.trim()) || 'Note'} - File Drive`);
     }
 
+    // a file changed (compressed / edited): stored again; copy: as a new file next to it
+    function drvPutEdited(id, out, copy = false) {
+        const note = drvNote();
+        if (!note || !out) return;
+        const d = driveOf(note);
+        const f = drvFile(d, id);
+        if (!f) return;
+        const mime = (/^data:([^;,]+)/.exec(out) || [])[1] || '';
+        const ext = { 'video/mp4': 'mp4', 'video/webm': 'webm', 'audio/aac': 'aac', 'audio/ogg': 'ogg', 'audio/wav': 'wav', 'audio/mp4': 'm4a', 'audio/webm': 'weba',
+            'image/webp': 'webp', 'image/jpeg': 'jpg', 'image/png': 'png' }[mime];
+        const base = f.name.replace(/\.[a-z0-9]{2,5}$/i, '');
+        const name = ext ? `${base}${copy ? ' (edited)' : ''}.${ext}` : (copy ? `${base} (edited)` : f.name);
+        const at = new Date().toISOString();
+        if (copy) d.files.push({ id: uid(), name: drvUniqueName(d, f.parent || null, name), parent: f.parent || null, src: mediaIdFor(out), size: sizeOfData(out), type: mime, at });
+        else Object.assign(f, { src: mediaIdFor(out), size: sizeOfData(out), type: mime, name: drvUniqueName(d, f.parent || null, name, f.id) });
+        touch(note);
+        renderDrive();
+    }
+    // the same compression options as in Text / Collage, and ✂️ Edit for videos and audio
+    function drvFileExtras(f) {
+        const data = mediaData(f.src);
+        if (!data) return [];
+        const m = drvMime(f);
+        if (m.startsWith('image/')) return pictureMenuActions(data, { place: (out) => drvPutEdited(f.id, out) }).filter((a) => ['🗜', '↺', '✔', 'ℹ'].includes(a.icon));
+        const edit = (kind) => ({
+            label: `Edit ${kind}… (${kind === 'video' ? 'trim, crop, rotate, speed' : 'trim, speed, volume, fade'})`, icon: '✂️',
+            run: () => openMediaEditor({ kind, src: f.src, name: f.name, onSave: (out) => drvPutEdited(f.id, out), onCopy: (out) => drvPutEdited(f.id, out, true) })
+        });
+        if (m.startsWith('video/')) return [edit('video'), ...videoMenuActions(f.src).filter((a) => ['🗜', '📱', '↺', '✔'].includes(a.icon))];
+        if (m.startsWith('audio/')) return [edit('audio'), ...audioCompressActions(f.src)];
+        return [];
+    }
     function driveActions(kind, id) {
         const d = driveRead(noteById(drv.noteId));
         const item = kind === 'folder' ? drvFolder(d, id) : drvFile(d, id);
@@ -10271,6 +10368,7 @@ RemminStore.ready.then(() => {
             kind === 'folder'
                 ? { label: 'Download (.zip)', icon: '⬇', run: () => driveZip(id, item.name) }
                 : { label: 'Download', icon: '⬇', run: () => driveDownload(item) },
+            ...(kind === 'file' ? drvFileExtras(item) : []),
             { label: 'Rename', icon: '✎', run: () => driveRename(kind, id) },
             ...(moveTargets.length ? [{ label: 'Move to…', icon: '➜', run: () => setTimeout(() => menuAt(parseFloat(pointAnchor.style.left) || 200, parseFloat(pointAnchor.style.top) || 200, 'Move to',
                 moveTargets.map((x) => ({ label: x.name, run: () => driveMove(kind, id, x.id) }))), 0) }] : []),
@@ -10428,6 +10526,655 @@ RemminStore.ready.then(() => {
         driveUpload(files.map((file) => ({ file, dirs: [] })));
     });
 
+
+    /* ---------------- ✂️ Edit video / Edit audio: a nearly full-screen editor ----------------
+     * Trim (keep the selected part, or cut it out), crop (free or a fixed shape), rotate, flip, speed, volume and
+     * fade in / out. A video is made by playing the chosen part(s) into a recording (that takes about as long as the
+     * result); audio is made at once.
+     * opts: { kind: 'video' | 'audio', src: 'media:…', name, onSave(dataUrl, { dur }), onCopy?(dataUrl, { dur }) } */
+    const MED_TOOLS = {
+        video: [['trim', '✂', 'Trim'], ['crop', '⛶', 'Crop'], ['rotate', '⟳', 'Rotate'], ['flip', '⇋', 'Flip'], ['speed', '⏩', 'Speed'], ['volume', '🔊', 'Volume'], ['fade', '◢', 'Fade']],
+        audio: [['trim', '✂', 'Trim'], ['speed', '⏩', 'Speed'], ['volume', '🔊', 'Volume'], ['fade', '◢', 'Fade']]
+    };
+    const MED_ASPECTS = [['free', 'Free'], ['1:1', '1:1'], ['16:9', '16:9'], ['9:16', '9:16'], ['4:3', '4:3'], ['3:4', '3:4']];
+    let med = null; // the open editor
+    const medFmt = (t) => {
+        if (!Number.isFinite(t) || t < 0) t = 0;
+        const m = Math.floor(t / 60), s = t - m * 60;
+        return `${m}:${s < 10 ? '0' : ''}${s.toFixed(1)}`;
+    };
+    const medParse = (v) => {
+        const p = String(v).trim().replace(',', '.').split(':').map(Number);
+        if (p.some((x) => !Number.isFinite(x))) return NaN;
+        return p.length === 1 ? p[0] : p.length === 2 ? p[0] * 60 + p[1] : p[0] * 3600 + p[1] * 60 + p[2];
+    };
+    // the parts of the original that end up in the result
+    const medSegments = (e) => {
+        const [a, b] = e.sel;
+        return (e.mode === 'keep' ? [[a, b]] : [[0, a], [b, e.dur]]).filter(([x, y]) => y - x > 0.05);
+    };
+    const medOutLen = (e) => medSegments(e).reduce((t, [a, b]) => t + b - a, 0) / e.speed;
+    const medChanged = (e) => e.sel[0] > 0.05 || e.sel[1] < e.dur - 0.05 || e.mode !== 'keep' || !!e.crop || e.rot || e.flipH || e.flipV ||
+        e.speed !== 1 || e.vol !== 1 || e.fadeIn || e.fadeOut;
+
+    async function openMediaEditor(opts) {
+        const data = mediaData(opts.src);
+        if (!data) { toast(`This ${opts.kind} is not on this device yet (sync to get it)`); return; }
+        if (med) closeMediaEditor(true);
+        const url = await mediaUrl(opts.src);
+        const kind = opts.kind;
+        const root = document.createElement('div');
+        root.className = `med med-${kind}`;
+        const tools = MED_TOOLS[kind];
+        root.innerHTML = `
+            <div class="med-backdrop"></div>
+            <div class="med-window" role="dialog" aria-label="Edit ${kind}">
+                <div class="med-head"><span class="med-title"></span><button type="button" class="icon-btn med-close" title="Close (Esc)">✕</button></div>
+                <div class="med-stage-wrap">
+                    <div class="med-stage">
+                        ${kind === 'video' ? '<video class="med-video" playsinline preload="auto"></video>' : '<div class="med-audio-face"><div class="med-audio-icon">🎵</div><div class="med-audio-name"></div></div><audio class="med-video" preload="auto"></audio>'}
+                        <div class="med-crop" hidden><div class="med-crop-box"><span class="med-ch nw"></span><span class="med-ch ne"></span><span class="med-ch sw"></span><span class="med-ch se"></span></div></div>
+                    </div>
+                </div>
+                <div class="med-transport">
+                    <button type="button" class="btn med-play" title="Play (Space)">▶</button>
+                    <span class="med-now">0:00.0</span>
+                    <span class="med-range">
+                        <label>Start <input class="med-start" type="text" inputmode="decimal" spellcheck="false"></label>
+                        <label>End <input class="med-end" type="text" inputmode="decimal" spellcheck="false"></label>
+                    </span>
+                    <span class="med-modes" role="group" aria-label="What to do with the selection">
+                        <button type="button" class="med-mode" data-mode="keep" title="Keep only the selected part">Keep selection</button>
+                        <button type="button" class="med-mode" data-mode="cut" title="Remove the selected part, keep the rest">Cut out selection</button>
+                    </span>
+                </div>
+                <div class="med-timeline" title="Drag the handles to choose a part · click to go to a moment">
+                    <canvas class="med-strip"></canvas>
+                    <div class="med-sel"><span class="med-h med-h-start" title="Start"></span><span class="med-h med-h-end" title="End"></span></div>
+                    <div class="med-playhead"></div>
+                </div>
+                <div class="med-tools">${tools.map(([k, ic, label]) => `<button type="button" class="med-tool" data-tool="${k}"><span class="med-tool-ic">${ic}</span>${label}</button>`).join('')}</div>
+                <div class="med-panel"></div>
+                <div class="med-foot">
+                    <span class="med-info"></span>
+                    <button type="button" class="btn med-reset" title="Undo all changes">Reset</button>
+                    <button type="button" class="btn med-download" title="Make it and download it">⬇ Download</button>
+                    ${opts.onCopy ? '<button type="button" class="btn med-copy" title="Keep the original and add the edited one as a new file">Save as copy</button>' : ''}
+                    <button type="button" class="btn med-cancel">Cancel</button>
+                    <button type="button" class="btn btn-primary med-save">Save</button>
+                </div>
+            </div>`;
+        document.body.appendChild(root);
+        const q = (s) => root.querySelector(s);
+        const el = q('.med-video');
+        el.src = url;
+        el.preload = 'auto';
+        if (kind === 'audio') el.preservesPitch = false; // the result changes the pitch with the speed, so the preview does too
+        q('.med-title').textContent = `✂️ Edit ${kind} · ${opts.name || (kind === 'video' ? 'Video' : 'Audio')}`;
+        if (kind === 'audio') q('.med-audio-name').textContent = opts.name || 'Audio';
+        med = {
+            opts, kind, root, q, el, url, dur: 0, vw: 0, vh: 0,
+            sel: [0, 0], mode: 'keep', crop: null, aspect: 'free', rot: 0, flipH: false, flipV: false, speed: 1, vol: 1, fadeIn: 0, fadeOut: 0,
+            tool: 'trim', peaks: null, strip: null, busy: false, alive: true
+        };
+        const e = med;
+        // the length (a WebM recorded in a browser only tells its length after a jump to the end)
+        await new Promise((resolve) => {
+            const ok = () => { e.vw = el.videoWidth || 0; e.vh = el.videoHeight || 0; resolve(); };
+            el.addEventListener('loadedmetadata', () => {
+                if (Number.isFinite(el.duration)) { e.dur = el.duration; ok(); return; }
+                el.addEventListener('seeked', function once() {
+                    if (!Number.isFinite(el.duration)) return;
+                    el.removeEventListener('seeked', once);
+                    e.dur = el.duration; el.currentTime = 0; ok();
+                });
+                el.currentTime = 1e101;
+            }, { once: true });
+            el.addEventListener('error', () => resolve(), { once: true });
+        });
+        if (!e.alive) return;
+        if (!e.dur) { toast(`This ${kind} cannot be opened in this browser`); closeMediaEditor(true); return; }
+        e.sel = [0, e.dur];
+        medBind(e);
+        medRender(e);
+        medDrawTimeline(e);
+        if (kind === 'video') medMakeStrip(e); else medMakeWave(e);
+    }
+
+    function closeMediaEditor(force = false) {
+        const e = med;
+        if (!e) return;
+        if (!force && e.busy) return;
+        if (!force && medChanged(e)) {
+            askDialog({ title: 'Close without saving?', message: 'Your changes to this ' + e.kind + ' are not saved.', okLabel: 'Close', danger: true })
+                .then((ok) => { if (ok) closeMediaEditor(true); });
+            return;
+        }
+        e.alive = false;
+        e.el.pause();
+        e.el.removeAttribute('src');
+        e.root.remove();
+        document.removeEventListener('keydown', e.onKey, true);
+        window.removeEventListener('resize', e.onResize);
+        med = null;
+    }
+
+    // the panel of the chosen tool, the selection, the info line
+    function medRender(e) {
+        const { q } = e;
+        q('.med-start').value = medFmt(e.sel[0]);
+        q('.med-end').value = medFmt(e.sel[1]);
+        e.root.querySelectorAll('.med-mode').forEach((b) => b.classList.toggle('on', b.dataset.mode === e.mode));
+        e.root.querySelectorAll('.med-tool').forEach((b) => {
+            b.classList.toggle('on', b.dataset.tool === e.tool);
+            const k = b.dataset.tool;
+            const used = (k === 'crop' && e.crop) || (k === 'rotate' && e.rot) || (k === 'flip' && (e.flipH || e.flipV)) || (k === 'speed' && e.speed !== 1) ||
+                (k === 'volume' && e.vol !== 1) || (k === 'fade' && (e.fadeIn || e.fadeOut)) || (k === 'trim' && (e.mode === 'cut' || e.sel[0] > 0.05 || e.sel[1] < e.dur - 0.05));
+            b.classList.toggle('used', !!used);
+        });
+        const p = q('.med-panel');
+        const pct = (v) => `${Math.round(v * 100)}%`;
+        if (e.tool === 'trim') {
+            p.innerHTML = '<div class="med-hint">Drag the handles under the picture (or type a Start / End) to choose a part. ' +
+                '<b>Keep selection</b>: only that part stays · <b>Cut out selection</b>: that part goes, the rest stays.</div>';
+        } else if (e.tool === 'crop') {
+            p.innerHTML = '<div class="med-row">' + MED_ASPECTS.map(([k, l]) => `<button type="button" class="med-chip${e.crop && e.aspect === k ? ' on' : ''}" data-aspect="${k}">${l}</button>`).join('') +
+                `<button type="button" class="med-chip${e.crop ? '' : ' on'}" data-aspect="none">No crop</button></div>` +
+                '<div class="med-hint">Drag the box on the picture, or its corners, to choose what stays.</div>';
+        } else if (e.tool === 'rotate') {
+            p.innerHTML = '<div class="med-row"><button type="button" class="med-chip" data-rot="-90">⟲ Left</button><button type="button" class="med-chip" data-rot="90">⟳ Right</button>' +
+                `<button type="button" class="med-chip" data-rot="180">↻ 180°</button><span class="med-val">${e.rot}°</span></div>`;
+        } else if (e.tool === 'flip') {
+            p.innerHTML = `<div class="med-row"><button type="button" class="med-chip${e.flipH ? ' on' : ''}" data-flip="h">⇋ Mirror left / right</button>` +
+                `<button type="button" class="med-chip${e.flipV ? ' on' : ''}" data-flip="v">⇵ Upside down</button></div>`;
+        } else if (e.tool === 'speed') {
+            p.innerHTML = '<div class="med-row">' + [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3].map((s) => `<button type="button" class="med-chip${e.speed === s ? ' on' : ''}" data-speed="${s}">${s}×</button>`).join('') + '</div>' +
+                (e.kind === 'audio' ? '<div class="med-hint">Faster sounds higher, slower sounds lower.</div>' : '');
+        } else if (e.tool === 'volume') {
+            p.innerHTML = `<div class="med-row"><span class="med-lbl">Volume</span><input class="med-slider" data-k="vol" type="range" min="0" max="2" step="0.05" value="${e.vol}">` +
+                `<span class="med-val">${pct(e.vol)}</span><button type="button" class="med-chip${e.vol === 0 ? ' on' : ''}" data-mute="1">🔇 Mute</button></div>` +
+                (e.vol > 1 ? '<div class="med-hint">Above 100% only the result is louder (the preview plays at 100%).</div>' : '');
+        } else if (e.tool === 'fade') {
+            const max = Math.max(0.5, Math.min(10, Math.floor(medOutLen(e) / 2 * 2) / 2));
+            p.innerHTML = `<div class="med-row"><span class="med-lbl">Fade in</span><input class="med-slider" data-k="fadeIn" type="range" min="0" max="${max}" step="0.5" value="${Math.min(max, e.fadeIn)}"><span class="med-val">${e.fadeIn ? `${e.fadeIn} s` : 'off'}</span></div>` +
+                `<div class="med-row"><span class="med-lbl">Fade out</span><input class="med-slider" data-k="fadeOut" type="range" min="0" max="${max}" step="0.5" value="${Math.min(max, e.fadeOut)}"><span class="med-val">${e.fadeOut ? `${e.fadeOut} s` : 'off'}</span></div>` +
+                '<div class="med-hint">The sound gets louder at the start / softer at the end.</div>';
+        }
+        // what comes out
+        const len = medOutLen(e);
+        let dims = '';
+        if (e.kind === 'video' && e.vw) {
+            let w = Math.round((e.crop ? e.crop.w : 1) * e.vw), h = Math.round((e.crop ? e.crop.h : 1) * e.vh);
+            if (e.rot % 180) [w, h] = [h, w];
+            const k = Math.min(1, 1920 / Math.max(w, h));
+            dims = ` · ${Math.round(w * k / 2) * 2}×${Math.round(h * k / 2) * 2}`;
+        }
+        q('.med-info').textContent = `Result: ${medFmt(len)}${dims}${medChanged(e) ? '' : ' (nothing changed yet)'}`;
+        q('.med-save').disabled = !medChanged(e) || len < 0.1;
+        if (q('.med-copy')) q('.med-copy').disabled = q('.med-save').disabled;
+        q('.med-download').disabled = len < 0.1;
+        medPlaceSel(e);
+        medPreviewLook(e);
+    }
+    // the selection on the timeline
+    function medPlaceSel(e) {
+        const sel = e.q('.med-sel');
+        sel.style.left = `${e.sel[0] / e.dur * 100}%`;
+        sel.style.width = `${(e.sel[1] - e.sel[0]) / e.dur * 100}%`;
+        e.q('.med-timeline').classList.toggle('cut', e.mode === 'cut');
+    }
+    // rotate / flip / speed / volume in the preview; the crop box while cropping
+    function medPreviewLook(e) {
+        const el = e.el;
+        el.playbackRate = e.speed;
+        el.volume = Math.min(1, e.vol);
+        el.muted = e.vol === 0;
+        if (e.kind !== 'video') return;
+        const stage = e.q('.med-stage');
+        const cropping = e.tool === 'crop';
+        // while cropping the picture stands straight (the box is easier to drag)
+        const r = cropping ? 0 : e.rot, sx = !cropping && e.flipH ? -1 : 1, sy = !cropping && e.flipV ? -1 : 1;
+        let fit = 1;
+        if (r % 180) {
+            const wrap = e.q('.med-stage-wrap').getBoundingClientRect();
+            const shown = medShownRect(e);
+            if (shown.w && shown.h) fit = Math.min(wrap.width / shown.h, wrap.height / shown.w, 1);
+        }
+        stage.style.transform = `rotate(${r}deg) scale(${sx * fit}, ${sy * fit})`;
+        const crop = e.q('.med-crop');
+        crop.hidden = !cropping || !e.crop;
+        if (!crop.hidden) {
+            const s = medShownRect(e);
+            Object.assign(crop.style, { left: `${s.x}px`, top: `${s.y}px`, width: `${s.w}px`, height: `${s.h}px` });
+            const box = e.q('.med-crop-box');
+            Object.assign(box.style, { left: `${e.crop.x * 100}%`, top: `${e.crop.y * 100}%`, width: `${e.crop.w * 100}%`, height: `${e.crop.h * 100}%` });
+        }
+        // the crop outside the crop tool: shown by cutting the picture
+        el.style.clipPath = !cropping && e.crop ? `inset(${e.crop.y * 100}% ${(1 - e.crop.x - e.crop.w) * 100}% ${(1 - e.crop.y - e.crop.h) * 100}% ${e.crop.x * 100}%)` : '';
+    }
+    // where the picture is inside the video element (object-fit: contain)
+    function medShownRect(e) {
+        const el = e.el;
+        const W = el.clientWidth, H = el.clientHeight;
+        if (!e.vw || !e.vh || !W || !H) return { x: 0, y: 0, w: W, h: H };
+        const k = Math.min(W / e.vw, H / e.vh);
+        const w = e.vw * k, h = e.vh * k;
+        return { x: el.offsetLeft + (W - w) / 2, y: el.offsetTop + (H - h) / 2, w, h };
+    }
+    // a crop box of one shape (as big as possible, in the middle)
+    function medAspectBox(e, aspect) {
+        if (aspect === 'free') return { x: 0.1, y: 0.1, w: 0.8, h: 0.8 };
+        const [a, b] = aspect.split(':').map(Number);
+        const want = (a / b) * (e.vh / e.vw); // width / height in parts of the frame
+        let w = 1, h = w / want;
+        if (h > 1) { h = 1; w = want; }
+        return { x: (1 - w) / 2, y: (1 - h) / 2, w, h };
+    }
+
+    function medBind(e) {
+        const { q, el, root } = e;
+        q('.med-close').addEventListener('click', () => closeMediaEditor());
+        q('.med-cancel').addEventListener('click', () => closeMediaEditor());
+        q('.med-backdrop').addEventListener('click', () => closeMediaEditor());
+        q('.med-reset').addEventListener('click', () => {
+            Object.assign(e, { sel: [0, e.dur], mode: 'keep', crop: null, aspect: 'free', rot: 0, flipH: false, flipV: false, speed: 1, vol: 1, fadeIn: 0, fadeOut: 0 });
+            medRender(e);
+        });
+        root.querySelectorAll('.med-tool').forEach((b) => b.addEventListener('click', () => {
+            e.tool = b.dataset.tool;
+            if (e.tool === 'crop' && !e.crop) { e.crop = medAspectBox(e, 'free'); e.aspect = 'free'; }
+            medRender(e);
+        }));
+        root.querySelectorAll('.med-mode').forEach((b) => b.addEventListener('click', () => { e.mode = b.dataset.mode; medRender(e); }));
+        // the panel of a tool
+        q('.med-panel').addEventListener('click', (ev) => {
+            const b = ev.target.closest('button');
+            if (!b) return;
+            if (b.dataset.aspect) {
+                if (b.dataset.aspect === 'none') e.crop = null;
+                else { e.aspect = b.dataset.aspect; e.crop = medAspectBox(e, e.aspect); }
+            } else if (b.dataset.rot) e.rot = ((e.rot + Number(b.dataset.rot)) % 360 + 360) % 360;
+            else if (b.dataset.flip) { if (b.dataset.flip === 'h') e.flipH = !e.flipH; else e.flipV = !e.flipV; }
+            else if (b.dataset.speed) e.speed = Number(b.dataset.speed);
+            else if (b.dataset.mute) e.vol = e.vol === 0 ? 1 : 0;
+            else return;
+            medRender(e);
+        });
+        q('.med-panel').addEventListener('input', (ev) => {
+            const s = ev.target.closest('.med-slider');
+            if (!s) return;
+            e[s.dataset.k] = Number(s.value);
+            const val = s.parentNode.querySelector('.med-val');
+            if (val) val.textContent = s.dataset.k === 'vol' ? `${Math.round(e.vol * 100)}%` : (e[s.dataset.k] ? `${e[s.dataset.k]} s` : 'off');
+            medPreviewLook(e);
+        });
+        q('.med-panel').addEventListener('change', () => medRender(e));
+        // Start / End typed in
+        const typed = (i) => (ev) => {
+            const t = medParse(ev.target.value);
+            if (Number.isFinite(t)) {
+                const v = Math.max(0, Math.min(e.dur, t));
+                if (i === 0) e.sel[0] = Math.min(v, e.sel[1] - 0.1); else e.sel[1] = Math.max(v, e.sel[0] + 0.1);
+            }
+            medRender(e);
+        };
+        q('.med-start').addEventListener('change', typed(0));
+        q('.med-end').addEventListener('change', typed(1));
+        // play / pause (the preview skips what is cut away)
+        const playBtn = q('.med-play');
+        const startPlay = () => {
+            const t = el.currentTime;
+            if (e.mode === 'keep' && (t < e.sel[0] || t >= e.sel[1] - 0.05)) el.currentTime = e.sel[0];
+            if (e.mode === 'cut' && t >= e.dur - 0.05) el.currentTime = 0;
+            el.play().catch(() => {});
+        };
+        playBtn.addEventListener('click', () => { if (el.paused) startPlay(); else el.pause(); });
+        el.addEventListener('play', () => { playBtn.textContent = '⏸'; });
+        el.addEventListener('pause', () => { playBtn.textContent = '▶'; });
+        if (e.kind === 'video') el.addEventListener('click', () => { if (e.tool !== 'crop') playBtn.click(); });
+        const tick = () => {
+            if (!e.alive) return;
+            const t = el.currentTime;
+            if (!el.paused) {
+                if (e.mode === 'keep' && t >= e.sel[1]) { el.pause(); el.currentTime = e.sel[1]; }
+                else if (e.mode === 'cut' && t >= e.sel[0] && t < e.sel[1] - 0.02) el.currentTime = e.sel[1];
+            }
+            q('.med-now').textContent = medFmt(el.currentTime);
+            q('.med-playhead').style.left = `${el.currentTime / e.dur * 100}%`;
+            requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+        // the timeline: drag the handles / the selection, click to go to a moment
+        const tl = q('.med-timeline');
+        const timeAt = (x) => { const r = tl.getBoundingClientRect(); return Math.max(0, Math.min(e.dur, (x - r.left) / r.width * e.dur)); };
+        tl.addEventListener('pointerdown', (ev) => {
+            if (ev.button > 0) return;
+            const h = ev.target.closest('.med-h');
+            const onSel = ev.target.closest('.med-sel');
+            const t0 = timeAt(ev.clientX), s0 = e.sel.slice();
+            const what = h ? (h.classList.contains('med-h-start') ? 'start' : 'end') : onSel ? 'move' : 'seek';
+            if (what === 'seek') { el.currentTime = t0; }
+            ev.preventDefault();
+            try { tl.setPointerCapture(ev.pointerId); } catch (_) { /* ignore */ }
+            let moved = false;
+            const move = (mv) => {
+                const t = timeAt(mv.clientX);
+                if (Math.abs(t - t0) > e.dur / 400) moved = true;
+                if (what === 'start') e.sel[0] = Math.max(0, Math.min(t, e.sel[1] - 0.1));
+                else if (what === 'end') e.sel[1] = Math.min(e.dur, Math.max(t, e.sel[0] + 0.1));
+                else if (what === 'move') {
+                    const len = s0[1] - s0[0];
+                    const a = Math.max(0, Math.min(e.dur - len, s0[0] + t - t0));
+                    e.sel = [a, a + len];
+                } else el.currentTime = t;
+                if (what === 'start' || (what === 'move' && moved)) el.currentTime = e.sel[0];
+                if (what === 'end') el.currentTime = e.sel[1];
+                medPlaceSel(e);
+                q('.med-start').value = medFmt(e.sel[0]);
+                q('.med-end').value = medFmt(e.sel[1]);
+            };
+            const up = () => {
+                tl.removeEventListener('pointermove', move);
+                tl.removeEventListener('pointerup', up);
+                tl.removeEventListener('pointercancel', up);
+                if (what === 'move' && !moved) el.currentTime = t0; // a click on the selection: go there
+                medRender(e);
+            };
+            tl.addEventListener('pointermove', move);
+            tl.addEventListener('pointerup', up);
+            tl.addEventListener('pointercancel', up);
+        });
+        // the crop box: drag it, or its corners
+        const crop = q('.med-crop');
+        crop.addEventListener('pointerdown', (ev) => {
+            const box = ev.target.closest('.med-crop-box');
+            if (!box || !e.crop) return;
+            ev.preventDefault();
+            const corner = (ev.target.closest('.med-ch') || {}).className || '';
+            const r = crop.getBoundingClientRect();
+            const c0 = { ...e.crop }, x0 = ev.clientX, y0 = ev.clientY;
+            const ratio = e.aspect === 'free' ? 0 : c0.w / c0.h; // keep the shape
+            try { crop.setPointerCapture(ev.pointerId); } catch (_) { /* ignore */ }
+            const move = (mv) => {
+                const dx = (mv.clientX - x0) / r.width, dy = (mv.clientY - y0) / r.height;
+                let { x, y, w, h } = c0;
+                if (!corner) { x = Math.max(0, Math.min(1 - w, x + dx)); y = Math.max(0, Math.min(1 - h, y + dy)); }
+                else {
+                    const left = corner.includes('w'), top = corner.includes('n');
+                    w = Math.max(0.05, left ? c0.w - dx : c0.w + dx);
+                    h = ratio ? w / ratio : Math.max(0.05, top ? c0.h - dy : c0.h + dy);
+                    // stay inside the picture
+                    const maxW = left ? c0.x + c0.w : 1 - c0.x, maxH = top ? c0.y + c0.h : 1 - c0.y;
+                    if (w > maxW) { w = maxW; if (ratio) h = w / ratio; }
+                    if (h > maxH) { h = maxH; if (ratio) w = h * ratio; }
+                    x = left ? c0.x + c0.w - w : c0.x;
+                    y = top ? c0.y + c0.h - h : c0.y;
+                }
+                e.crop = { x, y, w, h };
+                medPreviewLook(e);
+            };
+            const up = () => {
+                crop.removeEventListener('pointermove', move);
+                crop.removeEventListener('pointerup', up);
+                crop.removeEventListener('pointercancel', up);
+                medRender(e);
+            };
+            crop.addEventListener('pointermove', move);
+            crop.addEventListener('pointerup', up);
+            crop.addEventListener('pointercancel', up);
+        });
+        // keys: Space plays, Esc closes
+        e.onKey = (ev) => {
+            if (med !== e || document.querySelector('.modal.active')) return;
+            if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closeMediaEditor(); return; }
+            if (ev.key === ' ' && !(ev.target.closest && ev.target.closest('input'))) { ev.preventDefault(); playBtn.click(); }
+        };
+        document.addEventListener('keydown', e.onKey, true);
+        e.onResize = () => { medDrawTimeline(e); medPreviewLook(e); };
+        window.addEventListener('resize', e.onResize);
+        el.addEventListener('loadeddata', () => medPreviewLook(e));
+        // make it
+        const make = async (then) => {
+            if (e.busy) return;
+            e.busy = true;
+            el.pause();
+            root.classList.add('busy');
+            let out = null;
+            try { out = e.kind === 'video' ? await medExportVideo(e) : await medExportAudio(e); }
+            catch (err) { toast(err && err.message === 'cancelled' ? 'Stopped' : `Could not make the ${e.kind}${err && err.message === 'unsupported' ? ' in this browser' : ''}`); }
+            e.busy = false;
+            root.classList.remove('busy');
+            if (out && e.alive) then(out);
+        };
+        q('.med-save').addEventListener('click', () => make((out) => { e.opts.onSave(out, { dur: medOutLen(e) }); closeMediaEditor(true); toast(`${e.kind === 'video' ? 'Video' : 'Audio'} saved (${mbOf(out).toFixed(2)} MB)`); }));
+        if (q('.med-copy')) q('.med-copy').addEventListener('click', () => make((out) => { e.opts.onCopy(out, { dur: medOutLen(e) }); closeMediaEditor(true); toast('Saved as a new file'); }));
+        q('.med-download').addEventListener('click', () => make((out) => {
+            const mime = (/^data:([^;,]+)/.exec(out) || [])[1] || '';
+            const ext = { 'video/mp4': 'mp4', 'video/webm': 'webm', 'audio/aac': 'aac', 'audio/ogg': 'ogg', 'audio/wav': 'wav', 'audio/mp4': 'm4a', 'audio/webm': 'weba' }[mime] || (e.kind === 'video' ? 'mp4' : 'm4a');
+            const blob = dataUrlToBlob(out);
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = `${(e.opts.name || e.kind).replace(/\.[a-z0-9]{2,4}$/i, '').replace(/[\\/:*?"<>|]+/g, '_')} (edited).${ext}`;
+            document.body.appendChild(a); a.click(); a.remove();
+            setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+        }));
+    }
+
+    // the timeline: pictures of the video, or the sound wave of the audio
+    function medDrawTimeline(e) {
+        const c = e.q('.med-strip');
+        const W = Math.max(1, Math.round(c.clientWidth * (window.devicePixelRatio || 1))), H = Math.max(1, Math.round(c.clientHeight * (window.devicePixelRatio || 1)));
+        if (c.width !== W) c.width = W;
+        if (c.height !== H) c.height = H;
+        const g = c.getContext('2d');
+        g.fillStyle = '#15151c';
+        g.fillRect(0, 0, W, H);
+        if (e.kind === 'video' && e.strip) {
+            e.strip.forEach((f, i) => { if (f) g.drawImage(f, i * W / e.strip.length, 0, W / e.strip.length + 1, H); });
+        } else if (e.peaks) {
+            g.fillStyle = '#8b7cf6';
+            const n = e.peaks.length;
+            for (let x = 0; x < W; x++) {
+                const p = e.peaks[Math.min(n - 1, Math.floor(x / W * n))];
+                const h = Math.max(1, p * H * 0.92);
+                g.fillRect(x, (H - h) / 2, 1, h);
+            }
+        }
+    }
+    // small pictures of the video along the timeline
+    async function medMakeStrip(e) {
+        const n = Math.max(4, Math.min(24, Math.round(e.q('.med-strip').clientWidth / 90)));
+        e.strip = new Array(n).fill(null);
+        const v = document.createElement('video');
+        v.muted = true; v.playsInline = true; v.preload = 'auto';
+        v.src = e.url;
+        await new Promise((r) => { v.onloadeddata = r; v.onerror = r; setTimeout(r, 8000); });
+        const h = 72, w = Math.max(1, Math.round(h * (e.vw || 16) / (e.vh || 9)));
+        for (let i = 0; i < n && e.alive; i++) {
+            await new Promise((r) => { v.onseeked = r; setTimeout(r, 3000); v.currentTime = Math.min(e.dur - 0.05, (i + 0.5) / n * e.dur); });
+            const c = document.createElement('canvas');
+            c.width = w; c.height = h;
+            try { c.getContext('2d').drawImage(v, 0, 0, w, h); e.strip[i] = c; } catch (_) { /* skip */ }
+            medDrawTimeline(e);
+        }
+        v.removeAttribute('src');
+    }
+    // the sound wave
+    async function medMakeWave(e) {
+        try {
+            const raw = await (await fetch(e.url)).arrayBuffer();
+            const ac = new (window.AudioContext || window.webkitAudioContext)();
+            const buf = await ac.decodeAudioData(raw);
+            ac.close().catch(() => {});
+            const d = buf.getChannelData(0), n = 1200, step = Math.max(1, Math.floor(d.length / n));
+            const peaks = new Float32Array(n);
+            let max = 0.0001;
+            for (let i = 0; i < n; i++) {
+                let m = 0;
+                for (let j = i * step, end = Math.min(d.length, j + step); j < end; j += 4) { const v = Math.abs(d[j]); if (v > m) m = v; }
+                peaks[i] = m; if (m > max) max = m;
+            }
+            for (let i = 0; i < n; i++) peaks[i] /= max;
+            e.peaks = peaks;
+            e.buffer = buf;
+            if (e.alive) medDrawTimeline(e);
+        } catch (_) { /* no wave: the timeline still works */ }
+    }
+
+    // the video: the chosen parts played into a recording, with crop / rotation / flip / speed / volume / fades
+    async function medExportVideo(e) {
+        const mime = ['video/mp4;codecs=avc1.42E01F,mp4a.40.2', 'video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
+            .find((t) => window.MediaRecorder && MediaRecorder.isTypeSupported(t));
+        if (!mime || !HTMLCanvasElement.prototype.captureStream) throw new Error('unsupported');
+        const v = document.createElement('video');
+        v.playsInline = true; v.preload = 'auto';
+        v.src = e.url;
+        await new Promise((resolve, reject) => { v.onloadeddata = resolve; v.onerror = () => reject(new Error('cannot play')); });
+        const vw = v.videoWidth || e.vw, vh = v.videoHeight || e.vh;
+        const cr = e.crop || { x: 0, y: 0, w: 1, h: 1 };
+        const sx = Math.round(cr.x * vw), sy = Math.round(cr.y * vh), sw = Math.max(2, Math.round(cr.w * vw)), sh = Math.max(2, Math.round(cr.h * vh));
+        const k = Math.min(1, 1920 / Math.max(sw, sh));
+        const dw = Math.max(2, Math.round(sw * k / 2) * 2), dh = Math.max(2, Math.round(sh * k / 2) * 2);
+        const turned = e.rot % 180 !== 0;
+        const c = document.createElement('canvas');
+        c.width = turned ? dh : dw; c.height = turned ? dw : dh;
+        const g = c.getContext('2d');
+        const stream = c.captureStream(30);
+        let ac = null, gain = null;
+        try {
+            ac = new (window.AudioContext || window.webkitAudioContext)();
+            const node = ac.createMediaElementSource(v);
+            gain = ac.createGain();
+            const dest = ac.createMediaStreamDestination();
+            node.connect(gain); gain.connect(dest);
+            dest.stream.getAudioTracks().forEach((t) => stream.addTrack(t));
+            await ac.resume();
+        } catch (_) { v.muted = true; }
+        // about the quality of the original
+        const bytes = (mediaData(e.opts.src) || '').length * 0.75;
+        const rate = Math.round(Math.max(1000000, Math.min(6000000, bytes * 8 / e.dur)) * Math.min(1, (dw * dh) / ((vw * vh) || 1) + 0.2));
+        const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: rate, audioBitsPerSecond: 128000 });
+        const chunks = [];
+        rec.ondataavailable = (ev) => { if (ev.data && ev.data.size) chunks.push(ev.data); };
+        const stopped = new Promise((resolve) => { rec.onstop = resolve; });
+        let cancelled = false;
+        const total = medOutLen(e);
+        const ui = compressProgress('Making the video…', () => { cancelled = true; v.pause(); if (rec.state !== 'inactive') rec.stop(); });
+        const draw = () => {
+            g.fillStyle = '#000';
+            g.fillRect(0, 0, c.width, c.height);
+            g.save();
+            g.translate(c.width / 2, c.height / 2);
+            g.rotate(e.rot * Math.PI / 180);
+            g.scale(e.flipH ? -1 : 1, e.flipV ? -1 : 1);
+            g.drawImage(v, sx, sy, sw, sh, -dw / 2, -dh / 2, dw, dh);
+            g.restore();
+        };
+        // the volume at a moment of the result (with the fades)
+        const level = (t) => {
+            let f = 1;
+            if (e.fadeIn) f = Math.min(f, t / e.fadeIn);
+            if (e.fadeOut) f = Math.min(f, (total - t) / e.fadeOut);
+            return e.vol * Math.max(0, Math.min(1, f));
+        };
+        v.playbackRate = e.speed;
+        v.defaultPlaybackRate = e.speed;
+        let doneBefore = 0; // seconds of the result made in the parts before
+        try {
+            const segs = medSegments(e);
+            for (let i = 0; i < segs.length && !cancelled; i++) {
+                const [a, b] = segs[i];
+                await new Promise((r) => { v.onseeked = r; setTimeout(r, 4000); v.currentTime = a; });
+                draw();
+                if (gain) gain.gain.value = level(doneBefore);
+                if (rec.state === 'inactive') rec.start(1000); else rec.resume();
+                await v.play();
+                v.playbackRate = e.speed;
+                await new Promise((resolve) => {
+                    const frame = () => {
+                        if (cancelled) { resolve(); return; }
+                        const t = v.currentTime;
+                        draw();
+                        const outT = doneBefore + (t - a) / e.speed;
+                        if (gain && ac) gain.gain.setTargetAtTime(level(outT), ac.currentTime, 0.015);
+                        ui.set(outT / total, `Making the video… ${Math.round(outT / total * 100)}% (keep this tab open)`);
+                        if (t >= b - 0.02 || v.ended) { resolve(); return; }
+                        if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(frame); else requestAnimationFrame(frame);
+                    };
+                    // the end of a part is checked often (a frame callback can come late)
+                    const guard = setInterval(() => { if (v.currentTime >= b - 0.02 || v.ended || cancelled) { clearInterval(guard); resolve(); } }, 20);
+                    frame();
+                });
+                v.pause();
+                doneBefore += (b - a) / e.speed;
+                if (i < segs.length - 1 && rec.state === 'recording') rec.pause();
+            }
+            if (rec.state !== 'inactive') rec.stop();
+            await stopped;
+        } finally {
+            ui.close();
+            if (ac) ac.close().catch(() => {});
+            stream.getTracks().forEach((t) => t.stop());
+            v.removeAttribute('src');
+        }
+        if (cancelled) throw new Error('cancelled');
+        const out = await blobToDataUrl(new Blob(chunks, { type: mime.split(';')[0] }));
+        if (!/^data:video\//.test(out)) throw new Error('failed');
+        return out;
+    }
+
+    // a PCM WAV file of a piece of sound
+    function wavBlob(buf) {
+        const ch = buf.numberOfChannels, sr = buf.sampleRate, n = buf.length;
+        const dv = new DataView(new ArrayBuffer(44 + n * ch * 2));
+        const str = (o, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(o + i, s.charCodeAt(i)); };
+        str(0, 'RIFF'); dv.setUint32(4, 36 + n * ch * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
+        dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, ch, true); dv.setUint32(24, sr, true);
+        dv.setUint32(28, sr * ch * 2, true); dv.setUint16(32, ch * 2, true); dv.setUint16(34, 16, true); str(36, 'data'); dv.setUint32(40, n * ch * 2, true);
+        const chans = Array.from({ length: ch }, (_, i) => buf.getChannelData(i));
+        let o = 44;
+        for (let i = 0; i < n; i++) for (let j = 0; j < ch; j++) { const s = Math.max(-1, Math.min(1, chans[j][i])); dv.setInt16(o, s < 0 ? s * 0x8000 : s * 0x7fff, true); o += 2; }
+        return new Blob([dv.buffer], { type: 'audio/wav' });
+    }
+    // the audio: made at once (not played), then stored small (AAC / Opus) when the browser can, otherwise as WAV
+    async function medExportAudio(e) {
+        const ui = compressProgress('Making the audio…', () => {});
+        try {
+            let buf = e.buffer;
+            if (!buf) {
+                const raw = await (await fetch(e.url)).arrayBuffer();
+                const ac = new (window.AudioContext || window.webkitAudioContext)();
+                buf = await ac.decodeAudioData(raw);
+                ac.close().catch(() => {});
+            }
+            ui.set(0.2);
+            const total = medOutLen(e);
+            const sr = buf.sampleRate;
+            const off = new OfflineAudioContext(buf.numberOfChannels, Math.max(1, Math.ceil(total * sr)), sr);
+            const gain = off.createGain();
+            gain.connect(off.destination);
+            const fi = Math.min(e.fadeIn, total / 2), fo = Math.min(e.fadeOut, total / 2);
+            gain.gain.setValueAtTime(fi ? 0 : e.vol, 0);
+            if (fi) gain.gain.linearRampToValueAtTime(e.vol, fi);
+            if (fo) { gain.gain.setValueAtTime(e.vol, Math.max(fi, total - fo)); gain.gain.linearRampToValueAtTime(0, total); }
+            let at = 0;
+            medSegments(e).forEach(([a, b]) => {
+                const s = off.createBufferSource();
+                s.buffer = buf;
+                s.playbackRate.value = e.speed;
+                s.connect(gain);
+                s.start(at, a, b - a);
+                at += (b - a) / e.speed;
+            });
+            const rendered = await off.startRendering();
+            ui.set(0.6, 'Making the audio… (storing it small)');
+            const wav = wavBlob(rendered);
+            const url = URL.createObjectURL(wav);
+            let out = null;
+            try { out = await compressAudioFast(url, 0, 'audio', 128000); } finally { URL.revokeObjectURL(url); }
+            return out || await blobToDataUrl(wav);
+        } finally { ui.close(); }
+    }
 
     /* ---------------- Project mode: a board like GitHub Projects ----------------
      * note.project = { columns: [{ id, name, cards: [{ id, text, people: [ids], depts: [ids], fields: { dropdownId: optionId } }] }],
@@ -11908,7 +12655,13 @@ RemminStore.ready.then(() => {
             if (it.type === 'text') el.style.color = it.color || '';
             if (it.type === 'image') { const img = el.firstChild; if (img.getAttribute('src') !== it.src) img.src = it.src; }
             if (it.type === 'video') { const pl = el.querySelector('video'); if (pl) pl.loop = !!it.loop; }
-            if (it.type === 'image' || it.type === 'video') {
+            if (it.type === 'video') {
+                // the title in the bar above the video (drag it to move the video)
+                const bar = el.querySelector('.cb-video-bar');
+                const txt = it.title ? `▶ ${it.title}` : '▶ Video';
+                if (bar && bar.textContent !== txt) { bar.textContent = txt; bar.title = it.title ? 'Drag here to move · double-click to change the title' : 'Drag here to move · double-click to give it a title'; }
+            }
+            if (it.type === 'image') {
                 let cap = el.querySelector(':scope > .cb-caption');
                 if (it.title) {
                     if (!cap) { cap = document.createElement('div'); cap.className = 'cb-caption'; cap.title = 'Double-click to change the title'; el.appendChild(cap); }
@@ -12040,7 +12793,7 @@ RemminStore.ready.then(() => {
     });
     // double-click a title on the board: change it
     cbBoard.addEventListener('dblclick', (e) => {
-        const cap = e.target.closest && e.target.closest('.cb-caption');
+        const cap = e.target.closest && e.target.closest('.cb-caption, .cb-video-bar');
         const el = cap && cap.closest('.cb-item');
         const it = el && cbById(el.dataset.id);
         if (!it) return;
@@ -12059,6 +12812,17 @@ RemminStore.ready.then(() => {
     function cbVidActions(it) {
         return videoMenuActions(it.src, {
             title: cbTitle(it),
+            edit: () => openMediaEditor({
+                kind: 'video', src: it.src, name: it.title || 'Video',
+                onSave: (out) => {
+                    if (!cb.items.includes(it)) return;
+                    cbRecord();
+                    it.src = mediaIdFor(out);
+                    const old = cbEls.get(it.id);
+                    if (old) { old.remove(); cbEls.delete(it.id); } // a new player for the new video
+                    cbRender(); cbSave();
+                }
+            }),
             loop: { on: !!it.loop, toggle: () => { cbRecord(); it.loop = !it.loop; if (!it.loop) delete it.loop; cbRender(); cbSave(); toast(it.loop ? 'Loop on: the video plays again and again' : 'Loop off'); } },
             remove: () => { cb.sel = new Set([it.id]); cbDelete(); }
         });
@@ -12091,6 +12855,17 @@ RemminStore.ready.then(() => {
     function cbAudioActions(it, chip, x, y) {
         return audioMenuActions(chip, {
             x, y,
+            edit: () => openMediaEditor({
+                kind: 'audio', src: it.src, name: it.name || 'Audio',
+                onSave: (out, info) => {
+                    if (!cb.items.includes(it)) return;
+                    if (voicePlayingChip === chip) stopVoicePlayback();
+                    cbRecord();
+                    it.src = mediaIdFor(out);
+                    it.duration = Math.round(info.dur);
+                    cbRender(); cbSave();
+                }
+            }),
             loop: !!it.loop,
             setLoop: () => { cbRecord(); it.loop = !it.loop; if (voicePlayingChip === chip && voiceAudio) voiceAudio.loop = it.loop; cbRender(); cbSave(); },
             rename: async () => {

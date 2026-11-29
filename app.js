@@ -226,6 +226,7 @@ RemminStore.ready.then(() => {
             sidebarWidth: 260,
             sidebarSide: 'left',
             sidebarCollapsed: false,
+            hubsCollapsed: true, // the Hubs bar starts collapsed (‹ shows it)
             activeTab: 'note',
             expandedFolders: [],
             scheduleCollapsed: true,
@@ -5090,23 +5091,23 @@ RemminStore.ready.then(() => {
     /* ---------------- 🪟 mini-player ----------------
      * A picture, audio or video from a note in a small window that stays on screen: drag it by
      * its bar, resize it with the corner (1/20 to 1/2 of the screen width), close it with ✕.
-     * It is not part of a note, so it keeps playing when you open another note or the Calendar.
+     * There can be several at once. They are not part of a note, so they keep playing when you
+     * open another note or the Calendar. Click one to get its options above it, like in a note.
      */
-    const MINI_KEY = 'remmin-mini-player'; // where the window was and how wide (this device only)
-    let miniPlayer = null; // { box, media }
+    const MINI_KEY = 'remmin-mini-player'; // where the last window was and how wide (this device only)
+    const minis = []; // { box, media, kind, src, name }
+    let miniActive = null; // the window whose options are shown
     const miniBounds = () => ({ min: Math.max(64, window.innerWidth / 20), max: Math.max(120, window.innerWidth / 2) });
     function miniSaved() {
         try { return JSON.parse(localStorage.getItem(MINI_KEY)) || {}; } catch (_) { return {}; }
     }
-    function miniSave() {
-        if (!miniPlayer) return;
-        const b = miniPlayer.box;
+    function miniSave(m) {
+        const b = m.box;
         try { localStorage.setItem(MINI_KEY, JSON.stringify({ x: parseFloat(b.style.left) || 0, y: parseFloat(b.style.top) || 0, w: b.offsetWidth })); } catch (_) { /* full */ }
     }
     // keep the size within 1/20 – 1/2 of the screen and the window on the screen
-    function miniFit() {
-        if (!miniPlayer) return;
-        const box = miniPlayer.box;
+    function miniFit(m) {
+        const box = m.box;
         const { min, max } = miniBounds();
         const w = Math.round(Math.min(max, Math.max(min, parseFloat(box.style.width) || box.offsetWidth)));
         box.style.width = `${w}px`;
@@ -5114,35 +5115,88 @@ RemminStore.ready.then(() => {
         box.style.left = `${Math.min(window.innerWidth - w, Math.max(0, parseFloat(box.style.left) || 0))}px`;
         box.style.top = `${Math.min(window.innerHeight - bar, Math.max(0, parseFloat(box.style.top) || 0))}px`;
     }
-    function closeMiniPlayer() {
-        if (!miniPlayer) return;
-        if (miniPlayer.media) { miniPlayer.media.pause(); miniPlayer.media.removeAttribute('src'); }
-        miniSave();
-        miniPlayer.box.remove();
-        miniPlayer = null;
+    function closeMiniPlayer(m) {
+        const i = minis.indexOf(m);
+        if (i < 0) return;
+        if (m.media) { m.media.pause(); m.media.removeAttribute('src'); }
+        miniSave(m);
+        m.box.remove();
+        minis.splice(i, 1);
+        if (miniActive === m) hideMiniCtx();
     }
-    // drag a part of the window: move(dx, dy, start) is called while the finger / mouse moves
-    function miniDrag(handle, move) {
+    // drag a part of a window: move(dx, dy, start, box) is called while the finger / mouse moves
+    function miniDrag(m, handle, move) {
         handle.addEventListener('pointerdown', (e) => {
             if (e.button > 0 || e.target.closest('.mini-close')) return;
             e.preventDefault();
-            const box = handle.closest('.mini-player');
+            const box = m.box;
             const s = { px: e.clientX, py: e.clientY, x: parseFloat(box.style.left) || 0, y: parseFloat(box.style.top) || 0, w: box.offsetWidth };
             try { handle.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
             box.classList.add('mini-moving');
-            const onMove = (ev) => { move(ev.clientX - s.px, ev.clientY - s.py, s, box); miniFit(); };
+            const onMove = (ev) => { move(ev.clientX - s.px, ev.clientY - s.py, s, box); miniFit(m); };
             const onUp = () => {
                 handle.removeEventListener('pointermove', onMove);
                 handle.removeEventListener('pointerup', onUp);
                 handle.removeEventListener('pointercancel', onUp);
                 box.classList.remove('mini-moving');
-                miniSave();
+                miniSave(m);
             };
             handle.addEventListener('pointermove', onMove);
             handle.addEventListener('pointerup', onUp);
             handle.addEventListener('pointercancel', onUp);
         });
     }
+
+    /* the options of a window, in a bar right above it (the same options as in a note; what only
+     * makes sense in the note itself, like Remove or Size, is left out) */
+    let miniCtx = null;
+    function miniActions(m) {
+        const md = m.media;
+        if (m.kind === 'picture') return pictureMenuActions(m.src, {}).filter((a) => ['⧉', '⬇'].includes(a.icon));
+        if (m.kind === 'video') {
+            return videoMenuActions(m.src, md ? {
+                playing: { on: !md.paused, toggle: () => { if (md.paused) md.play().catch(() => {}); else md.pause(); } },
+                loop: { on: md.loop, toggle: () => { md.loop = !md.loop; toast(md.loop ? 'Loop on: the video plays again and again' : 'Loop off'); } },
+                sound: { on: !md.muted, toggle: () => { md.muted = !md.muted; } }
+            } : {}).filter((a) => a.icon !== '🪟');
+        }
+        const name = m.name || 'Audio';
+        return [
+            { label: md.paused ? 'Play' : 'Pause', icon: md.paused ? '▶' : '⏸', run: () => { if (md.paused) md.play().catch(() => {}); else md.pause(); } },
+            { label: md.loop ? 'Loop off' : 'Loop on (play again and again)', icon: '🔁', run: () => { md.loop = !md.loop; toast(md.loop ? 'Loop on: the audio plays again and again' : 'Loop off'); } },
+            { label: 'Copy audio', icon: '⧉', run: () => copyAudio({ src: m.src, name, duration: md.duration || 0, loop: md.loop, vol: Math.round(md.volume * 100) }) },
+            { label: 'Download audio', icon: '⬇', run: () => downloadAudio(m.src, name) },
+            alarmSoundAction(m.src, name),
+            ...audioCompressActions(m.src)
+        ];
+    }
+    function showMiniCtx(m) {
+        if (!miniCtx) {
+            const host = document.createElement('div');
+            host.className = 'mini-ctx-host';
+            document.body.prepend(host); // at the top: the bar may go up to the top of the screen
+            miniCtx = makeCtxBar(host);
+        }
+        miniActive = m;
+        minis.forEach((x) => x.box.classList.toggle('mini-active', x === m));
+        const md = m.media;
+        miniCtx.show({
+            key: `${minis.indexOf(m)}:${m.src.length}:${md ? `${md.paused}:${md.loop}:${md.muted}` : ''}`,
+            anchor: () => (minis.includes(m) ? m.box.getBoundingClientRect() : null),
+            after: () => { if (miniActive === m && minis.includes(m)) showMiniCtx(m); },
+            actions: () => miniActions(m)
+        });
+    }
+    function hideMiniCtx() {
+        miniActive = null;
+        minis.forEach((x) => x.box.classList.remove('mini-active'));
+        if (miniCtx) miniCtx.hide();
+    }
+    // a click outside the windows and their options hides the options
+    document.addEventListener('pointerdown', (e) => {
+        if (miniActive && !e.target.closest('.mini-player, .mini-ctx-host, .tree-menu, .modal')) hideMiniCtx();
+    }, true);
+
     // kind: 'picture' | 'audio' | 'video'; src: as the note keeps it; opts: { name, loop, volume }
     async function openMiniPlayer(kind, src, opts = {}) {
         if (!src) return;
@@ -5155,16 +5209,15 @@ RemminStore.ready.then(() => {
         if (kind === 'video') {
             if (isMediaRef(src)) {
                 document.querySelectorAll('video[data-media]').forEach((v) => {
-                    if (v.getAttribute('data-media') !== src || v.paused) return;
+                    if (v.getAttribute('data-media') !== src || v.paused || v.closest('.mini-player')) return;
                     from = Math.max(from, v.currentTime || 0);
                     v.pause();
                 });
             } else {
                 // YouTube / Vimeo in the note: reload it so it stops (the window plays it)
-                document.querySelectorAll('iframe').forEach((f) => { if (f.getAttribute('src') === src) f.setAttribute('src', src); });
+                document.querySelectorAll('iframe').forEach((f) => { if (f.getAttribute('src') === src && !f.closest('.mini-player')) f.setAttribute('src', src); });
             }
         }
-        closeMiniPlayer();
         const names = { picture: ['🖼', 'Picture'], audio: ['🎵', 'Audio'], video: ['🎬', 'Video'] }[kind];
         const box = document.createElement('div');
         box.className = `mini-player mini-${kind}`;
@@ -5190,6 +5243,7 @@ RemminStore.ready.then(() => {
             const f = body.querySelector('iframe');
             if (f) { f.removeAttribute('loading'); f.setAttribute('allow', `${f.getAttribute('allow')}; autoplay`); }
         }
+        const m = { box, media, kind, src, name: opts.name || '' };
         if (media) {
             media.controls = true;
             media.loop = !!opts.loop;
@@ -5198,25 +5252,36 @@ RemminStore.ready.then(() => {
             const start = () => {
                 if (from) { try { media.currentTime = from; } catch (_) { /* ignore */ } }
                 media.play().catch(() => { /* the ▶ in the window still works */ });
-                miniFit();
+                miniFit(m);
             };
             if (media.readyState >= 1) start(); else media.addEventListener('loadedmetadata', start, { once: true });
             media.addEventListener('error', () => toast(`This ${kind} cannot be played in this browser`), { once: true });
+            // the options show Play or Pause, Sound on or off: keep them right
+            ['play', 'pause', 'volumechange'].forEach((t) => media.addEventListener(t, () => { if (miniActive === m) showMiniCtx(m); }));
         }
+        // the first window where the last one was; more windows a bit further, so they don't cover each other
         const saved = miniSaved();
         const w = saved.w || window.innerWidth / (isMobile() ? 2 : 4);
+        const step = minis.length * 28;
         box.style.width = `${w}px`;
-        box.style.left = `${saved.x != null ? saved.x : window.innerWidth - w - (isMobile() ? 64 : 90)}px`;
-        box.style.top = `${saved.y != null ? saved.y : window.innerHeight - 280}px`;
+        box.style.left = `${(saved.x != null ? saved.x : window.innerWidth - w - (isMobile() ? 64 : 90)) - step}px`;
+        box.style.top = `${(saved.y != null ? saved.y : window.innerHeight - 280) - step}px`;
         document.body.appendChild(box);
-        miniPlayer = { box, media };
-        miniFit();
-        box.querySelector('.mini-close').addEventListener('click', closeMiniPlayer);
-        miniDrag(box.querySelector('.mini-bar'), (dx, dy, s, b) => { b.style.left = `${s.x + dx}px`; b.style.top = `${s.y + dy}px`; });
-        miniDrag(box.querySelector('.mini-resize'), (dx, dy, s, b) => { b.style.width = `${Math.max(1, s.w + dx)}px`; });
-        box.querySelectorAll('img').forEach((img) => img.addEventListener('load', miniFit, { once: true }));
+        minis.push(m);
+        miniFit(m);
+        box.querySelector('.mini-close').addEventListener('click', () => closeMiniPlayer(m));
+        miniDrag(m, box.querySelector('.mini-bar'), (dx, dy, s, b) => { b.style.left = `${s.x + dx}px`; b.style.top = `${s.y + dy}px`; });
+        miniDrag(m, box.querySelector('.mini-resize'), (dx, dy, s, b) => { b.style.width = `${Math.max(1, s.w + dx)}px`; });
+        box.querySelectorAll('img').forEach((img) => img.addEventListener('load', () => miniFit(m), { once: true }));
+        // a click on a window: it comes to the front and its options show above it
+        box.addEventListener('pointerdown', (e) => {
+            if (e.target.closest('.mini-close')) return;
+            if (box.nextElementSibling) document.body.appendChild(box);
+            showMiniCtx(m);
+        });
+        showMiniCtx(m);
     }
-    window.addEventListener('resize', miniFit);
+    window.addEventListener('resize', () => minis.forEach(miniFit));
     /* ---- compressing audio that is already in a note (all its places get the smaller version) ---- */
     const AUDIO_PRESETS = [
         { label: 'Good quality (96 kbps)', bps: 96000 },

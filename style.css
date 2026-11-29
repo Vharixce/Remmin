@@ -443,8 +443,8 @@ button:disabled {
     padding: 8px 12px;
     border-bottom: 1px solid var(--border);
     flex-shrink: 0;
-    /* the site background, 10% whiter */
-    background: color-mix(in srgb, var(--bg) 90%, #fff);
+    /* a bit lighter than the site background */
+    background: #232329;
 }
 
 .tabs {
@@ -2566,3 +2566,35 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
     background: linear-gradient(135deg, transparent 50%, var(--text-dim) 50%, var(--text-dim) 60%, transparent 60%, transparent 70%, var(--text-dim) 70%, var(--text-dim) 80%, transparent 80%);
 }
 @media (hover: none) { .mini-resize { width: 26px; height: 26px; } .mini-close { width: 32px; height: 32px; } }
+
+/* the options of a mini-player, right above it; the window whose options show gets a ring */
+.mini-ctx-host .ctx-bar { z-index: 96; }
+.mini-player.mini-active { border-color: var(--primary); }
+
+/* ---------- collapse / expand buttons of the Explorer and the Hubs: big and wide, all at the same height ---------- */
+#collapseSidebar, .hub-collapse, .expand-sidebar, .expand-hubs {
+    width: 44px; height: 32px; padding: 0; flex-shrink: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 24px; font-weight: 700; line-height: 1;
+    background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 8px; cursor: pointer;
+}
+#collapseSidebar:hover, .hub-collapse:hover, .expand-sidebar:hover, .expand-hubs:hover { border-color: var(--primary); background: var(--hover); color: var(--text); }
+.sidebar-actions { align-items: center; gap: 4px; }
+.hubs-bar { padding-top: 10px; }
+/* the expand buttons sit where the collapse buttons were: at the top, at the same height */
+.expand-sidebar, .expand-hubs { position: fixed; top: 10px; transform: none; z-index: 20; }
+.expand-hubs { right: 14px; }
+.expand-hubs.left { right: auto; left: 14px; }
+.expand-hubs[hidden] { display: none; }
+/* make room in the top bar for them */
+.app.sidebar-collapsed:not(.sidebar-right) .topbar { padding-left: 62px; }
+.app.sidebar-collapsed.sidebar-right .topbar { padding-right: 62px; }
+.app.hubs-collapsed:not(.sidebar-right) .topbar { padding-right: 66px; }
+.app.hubs-collapsed.sidebar-right .topbar { padding-left: 66px; }
+@media (max-width: 760px) {
+    .hubs-bar .hub-collapse { width: 44px; height: 32px; }
+    .expand-hubs { top: 10px; bottom: auto; padding: 0; right: 8px; }
+    .expand-hubs.left { right: auto; left: 8px; }
+    .app.hubs-collapsed:not(.sidebar-right) .topbar { padding-right: 58px; }
+    .app.hubs-collapsed.sidebar-right .topbar { padding-left: 58px; }
+}

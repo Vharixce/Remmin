@@ -443,30 +443,35 @@ button:disabled {
     padding: 8px 12px;
     border-bottom: 1px solid var(--border);
     flex-shrink: 0;
+    /* the site background, 10% whiter */
+    background: color-mix(in srgb, var(--bg) 90%, #fff);
 }
 
 .tabs {
     display: flex;
-    gap: 4px;
+    gap: 6px;
 }
 
 .tab {
-    background: transparent;
-    border: none;
+    background: rgba(255, 255, 255, .04);
+    border: 1px solid var(--border);
     color: var(--text-dim);
     cursor: pointer;
-    padding: 6px 12px;
+    padding: 6px 14px;
     border-radius: 6px;
-    font-size: 13px;
+    font-size: 14px;
+    font-weight: 700;
 }
 
 .tab:hover {
     color: var(--text);
+    border-color: var(--text-dim);
 }
 
 .tab.active {
-    background: var(--hover);
-    color: var(--text);
+    background: var(--primary);
+    border-color: var(--primary);
+    color: #fff;
 }
 
 .content {

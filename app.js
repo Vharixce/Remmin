@@ -2681,7 +2681,10 @@ RemminStore.ready.then(() => {
     const pastedPictureSrcs = (html) => [...String(html || '').matchAll(/<img[^>]+src="(data:image\/[^"]+)"/gi)].map((m) => m[1].replace(/&quot;/g, '"'));
     // the options of a picture: compress / undo, download, remove
     function pictureMenuActions(src, { place, remove, x, y }) {
-        const items = [{ label: 'Copy picture', icon: '⧉', run: () => copyPictureSrc(src) }];
+        const items = [
+            { label: 'Keep in mini-player', icon: '🪟', run: () => openMiniPlayer('picture', src) },
+            { label: 'Copy picture', icon: '⧉', run: () => copyPictureSrc(src) }
+        ];
         const now = fmtSize(sizeOfData(src));
         if (isPictureData(src)) {
             items.push({
@@ -2859,7 +2862,13 @@ RemminStore.ready.then(() => {
     }
     // the same video options in Text, Collage and Draw
     function videoMenuActions(src, { remove, sizes, sizeNow, sound, playing, loop } = {}) {
-        const items = [{ label: 'Copy video', icon: '⧉', run: () => copyVideo(src) }];
+        const items = [
+            { label: 'Keep playing in mini-player', icon: '🪟', run: () => {
+                openMiniPlayer('video', src, { loop: !!(loop && loop.on) }); // first: it takes over the moment the video is at
+                if (playing && playing.on) playing.toggle(); // a video in the drawing stops there
+            } },
+            { label: 'Copy video', icon: '⧉', run: () => copyVideo(src) }
+        ];
         if (isMediaRef(src)) {
             items.push({ label: 'Download video', icon: '⬇', run: () => downloadVideo(src) });
             items.push(alarmSoundAction(src, 'Sound of a video', true));
@@ -5067,6 +5076,7 @@ RemminStore.ready.then(() => {
         const a = { src: chip.getAttribute('data-voice'), name: chip.getAttribute('data-name'), duration: Number(chip.getAttribute('data-duration')) || 0, loop: o.loop, vol: chipVolume(chip) };
         return [
             { label: playing ? 'Pause' : 'Play', icon: playing ? '⏸' : '▶', run: () => toggleVoicePlayback(chip) },
+            { label: 'Keep playing in mini-player', icon: '🪟', run: () => openMiniPlayer('audio', a.src, { name: a.name, loop: o.loop, volume: a.vol / 100 }) },
             { label: o.loop ? 'Loop off' : 'Loop on (play again and again)', icon: '🔁', run: o.setLoop },
             { label: 'Copy audio', icon: '⧉', run: () => copyAudio(a) },
             { label: 'Download audio', icon: '⬇', run: () => downloadAudio(a.src, a.name) },
@@ -5076,6 +5086,137 @@ RemminStore.ready.then(() => {
             { label: 'Remove audio', icon: '🗑', danger: true, run: o.remove }
         ];
     }
+
+    /* ---------------- 🪟 mini-player ----------------
+     * A picture, audio or video from a note in a small window that stays on screen: drag it by
+     * its bar, resize it with the corner (1/20 to 1/2 of the screen width), close it with ✕.
+     * It is not part of a note, so it keeps playing when you open another note or the Calendar.
+     */
+    const MINI_KEY = 'remmin-mini-player'; // where the window was and how wide (this device only)
+    let miniPlayer = null; // { box, media }
+    const miniBounds = () => ({ min: Math.max(64, window.innerWidth / 20), max: Math.max(120, window.innerWidth / 2) });
+    function miniSaved() {
+        try { return JSON.parse(localStorage.getItem(MINI_KEY)) || {}; } catch (_) { return {}; }
+    }
+    function miniSave() {
+        if (!miniPlayer) return;
+        const b = miniPlayer.box;
+        try { localStorage.setItem(MINI_KEY, JSON.stringify({ x: parseFloat(b.style.left) || 0, y: parseFloat(b.style.top) || 0, w: b.offsetWidth })); } catch (_) { /* full */ }
+    }
+    // keep the size within 1/20 – 1/2 of the screen and the window on the screen
+    function miniFit() {
+        if (!miniPlayer) return;
+        const box = miniPlayer.box;
+        const { min, max } = miniBounds();
+        const w = Math.round(Math.min(max, Math.max(min, parseFloat(box.style.width) || box.offsetWidth)));
+        box.style.width = `${w}px`;
+        const bar = box.querySelector('.mini-bar').offsetHeight || 28;
+        box.style.left = `${Math.min(window.innerWidth - w, Math.max(0, parseFloat(box.style.left) || 0))}px`;
+        box.style.top = `${Math.min(window.innerHeight - bar, Math.max(0, parseFloat(box.style.top) || 0))}px`;
+    }
+    function closeMiniPlayer() {
+        if (!miniPlayer) return;
+        if (miniPlayer.media) { miniPlayer.media.pause(); miniPlayer.media.removeAttribute('src'); }
+        miniSave();
+        miniPlayer.box.remove();
+        miniPlayer = null;
+    }
+    // drag a part of the window: move(dx, dy, start) is called while the finger / mouse moves
+    function miniDrag(handle, move) {
+        handle.addEventListener('pointerdown', (e) => {
+            if (e.button > 0 || e.target.closest('.mini-close')) return;
+            e.preventDefault();
+            const box = handle.closest('.mini-player');
+            const s = { px: e.clientX, py: e.clientY, x: parseFloat(box.style.left) || 0, y: parseFloat(box.style.top) || 0, w: box.offsetWidth };
+            try { handle.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+            box.classList.add('mini-moving');
+            const onMove = (ev) => { move(ev.clientX - s.px, ev.clientY - s.py, s, box); miniFit(); };
+            const onUp = () => {
+                handle.removeEventListener('pointermove', onMove);
+                handle.removeEventListener('pointerup', onUp);
+                handle.removeEventListener('pointercancel', onUp);
+                box.classList.remove('mini-moving');
+                miniSave();
+            };
+            handle.addEventListener('pointermove', onMove);
+            handle.addEventListener('pointerup', onUp);
+            handle.addEventListener('pointercancel', onUp);
+        });
+    }
+    // kind: 'picture' | 'audio' | 'video'; src: as the note keeps it; opts: { name, loop, volume }
+    async function openMiniPlayer(kind, src, opts = {}) {
+        if (!src) return;
+        // what is playing in the note goes on in the window, from the same moment
+        let from = 0;
+        if (kind === 'audio' && voicePlayingChip && voiceAudio && voicePlayingChip.getAttribute('data-voice') === src) {
+            from = voiceAudio.currentTime || 0;
+            stopVoicePlayback();
+        }
+        if (kind === 'video') {
+            if (isMediaRef(src)) {
+                document.querySelectorAll('video[data-media]').forEach((v) => {
+                    if (v.getAttribute('data-media') !== src || v.paused) return;
+                    from = Math.max(from, v.currentTime || 0);
+                    v.pause();
+                });
+            } else {
+                // YouTube / Vimeo in the note: reload it so it stops (the window plays it)
+                document.querySelectorAll('iframe').forEach((f) => { if (f.getAttribute('src') === src) f.setAttribute('src', src); });
+            }
+        }
+        closeMiniPlayer();
+        const names = { picture: ['🖼', 'Picture'], audio: ['🎵', 'Audio'], video: ['🎬', 'Video'] }[kind];
+        const box = document.createElement('div');
+        box.className = `mini-player mini-${kind}`;
+        box.innerHTML = '<div class="mini-bar" title="Drag to move"><span class="mini-title"></span>' +
+            '<button type="button" class="mini-close" title="Close" aria-label="Close mini-player">✕</button></div>' +
+            '<div class="mini-body"></div><span class="mini-resize" title="Drag to resize"></span>';
+        box.querySelector('.mini-title').textContent = `${names[0]} ${opts.name || names[1]}`;
+        const body = box.querySelector('.mini-body');
+        let media = null;
+        if (kind === 'picture') {
+            const img = document.createElement('img');
+            img.src = src; img.alt = ''; img.draggable = false;
+            body.appendChild(img);
+        } else if (kind === 'audio') {
+            media = document.createElement('audio');
+            media.src = resolveAudio(src);
+        } else if (isMediaRef(src)) {
+            media = document.createElement('video');
+            media.playsInline = true;
+            try { media.src = await mediaUrl(src); } catch (_) { toast('This video is not on this device yet (sync to get it)'); return; }
+        } else {
+            body.innerHTML = videoFrameHtml(`${src}${src.includes('?') ? '&' : '?'}autoplay=1`);
+            const f = body.querySelector('iframe');
+            if (f) { f.removeAttribute('loading'); f.setAttribute('allow', `${f.getAttribute('allow')}; autoplay`); }
+        }
+        if (media) {
+            media.controls = true;
+            media.loop = !!opts.loop;
+            if (opts.volume != null && Number.isFinite(opts.volume)) media.volume = Math.max(0, Math.min(1, opts.volume));
+            body.appendChild(media);
+            const start = () => {
+                if (from) { try { media.currentTime = from; } catch (_) { /* ignore */ } }
+                media.play().catch(() => { /* the ▶ in the window still works */ });
+                miniFit();
+            };
+            if (media.readyState >= 1) start(); else media.addEventListener('loadedmetadata', start, { once: true });
+            media.addEventListener('error', () => toast(`This ${kind} cannot be played in this browser`), { once: true });
+        }
+        const saved = miniSaved();
+        const w = saved.w || window.innerWidth / (isMobile() ? 2 : 4);
+        box.style.width = `${w}px`;
+        box.style.left = `${saved.x != null ? saved.x : window.innerWidth - w - (isMobile() ? 64 : 90)}px`;
+        box.style.top = `${saved.y != null ? saved.y : window.innerHeight - 280}px`;
+        document.body.appendChild(box);
+        miniPlayer = { box, media };
+        miniFit();
+        box.querySelector('.mini-close').addEventListener('click', closeMiniPlayer);
+        miniDrag(box.querySelector('.mini-bar'), (dx, dy, s, b) => { b.style.left = `${s.x + dx}px`; b.style.top = `${s.y + dy}px`; });
+        miniDrag(box.querySelector('.mini-resize'), (dx, dy, s, b) => { b.style.width = `${Math.max(1, s.w + dx)}px`; });
+        box.querySelectorAll('img').forEach((img) => img.addEventListener('load', miniFit, { once: true }));
+    }
+    window.addEventListener('resize', miniFit);
     /* ---- compressing audio that is already in a note (all its places get the smaller version) ---- */
     const AUDIO_PRESETS = [
         { label: 'Good quality (96 kbps)', bps: 96000 },

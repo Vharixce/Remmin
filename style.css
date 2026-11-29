@@ -2835,3 +2835,35 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
     .drive-btns { flex: 1 1 100%; }
     .drive-btns .tool-btn { flex: 1; font-size: 12px; padding: 6px 4px; }
 }
+
+/* Scheduled on a wide note: two rows
+ *   date, start – end   | Snooze              | Colour in calendar
+ *   Repeat              | Alarm, sound, email | overview
+ * (a bit narrower: two columns, three rows; small: everything under each other) */
+.schedule-card { container-type: inline-size; }
+.schedule-body > .step-row > span:first-child { white-space: nowrap; }
+@container (min-width: 700px) {
+    .schedule-body {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        grid-template-areas: "times snooze" "repeat checks" "colour summary";
+        column-gap: 28px; row-gap: 12px; align-items: center;
+    }
+    .schedule-body > .schedule-row { grid-area: times; }
+    .schedule-body > .step-row { grid-area: snooze; }
+    .schedule-body > .note-color-row { grid-area: colour; align-self: start; }
+    .schedule-body > .schedule-section { grid-area: repeat; align-self: start; border-top: 0; padding-top: 0; }
+    .schedule-body > .schedule-section .repeat-select { max-width: 340px; }
+    /* level with the Repeat dropdown (under its label) */
+    .schedule-body > .check-row-group { grid-area: checks; align-self: start; margin-top: 24px; gap: 8px 18px; }
+    .schedule-body > .schedule-summary { grid-area: summary; align-self: start; }
+}
+@container (min-width: 1250px) {
+    .schedule-body {
+        grid-template-columns: minmax(330px, 1.15fr) minmax(330px, 1fr) minmax(0, auto);
+        grid-template-areas: "times snooze colour" "repeat checks summary";
+    }
+    .schedule-body > .note-color-row { align-self: center; padding-left: 24px; border-left: 1px solid var(--border); }
+    .schedule-body > .check-row-group { flex-wrap: nowrap; }
+    .schedule-body > .schedule-summary { margin-top: 16px; }
+}

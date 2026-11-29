@@ -5665,7 +5665,7 @@ RemminStore.ready.then(() => {
         $('scheduleHeader').firstElementChild.textContent = !d ? 'Scheduled'
             : `Scheduled · ${d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' })} ${formatTime(note.scheduledAt)}` +
               `${note.alarmEnabled ? ' · ⏰' : ''}${note.emailEnabled ? ' · ✉' : ''}${isRecurring(note) ? ' · ↻' : ''}`;
-        $('scheduleBody').style.display = collapsed ? 'none' : 'flex';
+        $('scheduleBody').style.display = collapsed ? 'none' : ''; // open: the layout of style.css (one column, or two rows on a wide screen)
         $('scheduleChevron').textContent = String.fromCharCode(collapsed ? 9656 : 9662);
     }
 

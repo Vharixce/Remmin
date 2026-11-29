@@ -2694,8 +2694,21 @@ RemminStore.ready.then(() => {
     // all data: pictures in pasted html
     const pastedPictureSrcs = (html) => [...String(html || '').matchAll(/<img[^>]+src="(data:image\/[^"]+)"/gi)].map((m) => m[1].replace(/&quot;/g, '"'));
     // the options of a picture: compress / undo, download, remove
-    function pictureMenuActions(src, { place, remove, x, y }) {
+    // 🏷 a title for a picture / video in Text or Collage: title = { value, set(text) } ('' = no title)
+    function mediaTitleAction(title, what) {
+        return {
+            label: title.value ? `Change title… ("${title.value.length > 30 ? `${title.value.slice(0, 30)}…` : title.value}")` : 'Add title…',
+            icon: '🏷',
+            run: async () => {
+                const t = await askDialog({ title: `Title of the ${what}`, message: 'Shown under it. Leave empty for no title.', input: title.value || '', okLabel: 'Save' });
+                if (t === null || t === false) return;
+                title.set(String(t).replace(/\s+/g, ' ').trim().slice(0, 200));
+            }
+        };
+    }
+    function pictureMenuActions(src, { place, remove, x, y, title }) {
         const items = [
+            ...(title ? [mediaTitleAction(title, 'picture')] : []),
             { label: 'Keep in mini-player', icon: '🪟', run: () => openMiniPlayer('picture', src) },
             { label: 'Copy picture', icon: '⧉', run: () => copyPictureSrc(src) }
         ];
@@ -2875,8 +2888,9 @@ RemminStore.ready.then(() => {
         });
     }
     // the same video options in Text, Collage and Draw
-    function videoMenuActions(src, { remove, sizes, sizeNow, sound, playing, loop } = {}) {
+    function videoMenuActions(src, { remove, sizes, sizeNow, sound, playing, loop, title } = {}) {
         const items = [
+            ...(title ? [mediaTitleAction(title, 'video')] : []),
             { label: 'Keep playing in mini-player', icon: '🪟', run: () => {
                 openMiniPlayer('video', src, { loop: !!(loop && loop.on) }); // first: it takes over the moment the video is at
                 if (playing && playing.on) playing.toggle(); // a video in the drawing stops there
@@ -2935,7 +2949,7 @@ RemminStore.ready.then(() => {
                 // an embedded YouTube / Vimeo video (only these two players are allowed)
                 if (child.tagName === 'DIV' && child.hasAttribute('data-video')) {
                     const src = child.getAttribute('data-video') || '';
-                    if (isVideoSrc(src)) child.replaceWith(videoBlock(doc, src, Number(child.getAttribute('data-w')), child.getAttribute('data-loop') === '1')); else child.remove();
+                    if (isVideoSrc(src)) child.replaceWith(videoBlock(doc, src, Number(child.getAttribute('data-w')), child.getAttribute('data-loop') === '1', child.getAttribute('data-title') || '')); else child.remove();
                     return;
                 }
                 clean(child);
@@ -2986,12 +3000,15 @@ RemminStore.ready.then(() => {
                     return;
                 }
                 [...child.attributes].forEach((attr) => {
-                    const keep = child.tagName === 'IMG' && (attr.name === 'style' || attr.name === 'alt' ||
+                    const keep = child.tagName === 'IMG' && (attr.name === 'style' || attr.name === 'alt' || attr.name === 'data-title' ||
                         (attr.name === 'src' && (/^data:image\/(png|jpe?g|gif|webp);base64,/i.test(attr.value) || KLIPY_SRC_RE.test(attr.value))));
                     if (!keep) child.removeAttribute(attr.name);
                 });
                 if (child.tagName === 'IMG') {
                     if (!child.getAttribute('src')) { child.remove(); return; }
+                    // 🏷 the title shown under the picture
+                    const ttl = (child.getAttribute('data-title') || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+                    if (ttl) child.setAttribute('data-title', ttl); else child.removeAttribute('data-title');
                     const m = /width:\s*(\d{1,3}(?:\.\d+)?)%/.exec(child.getAttribute('style') || '');
                     if (m) child.setAttribute('style', `width:${Math.min(100, Number(m[1]))}%`);
                     else child.removeAttribute('style');
@@ -3865,6 +3882,7 @@ RemminStore.ready.then(() => {
                 after: updateTextCtx,
                 actions: () => (one ? pictureMenuActions(src, {
                     x: null, y: null,
+                    title: textPicTitle(one),
                     place: (nsrc) => { if (!editorEl.contains(one)) return; recordText(); one.src = nsrc; markTextChanged(); updateTextCtx(); },
                     remove: () => { recordText(); selectImage(null); one.remove(); markTextChanged(); }
                 }) : [])
@@ -3880,6 +3898,68 @@ RemminStore.ready.then(() => {
             });
         } else textCtx.hide();
     }
+
+    // 🏷 the title of a picture in the text
+    function textPicTitle(img) {
+        return {
+            value: img.getAttribute('data-title') || '',
+            set: (t) => {
+                if (!editorEl.contains(img)) return;
+                recordText();
+                if (t) img.setAttribute('data-title', t); else img.removeAttribute('data-title');
+                markTextChanged();
+                updateTextCtx();
+                placePicTitles();
+            }
+        };
+    }
+    /* The titles of the pictures in the text: drawn in the strip under each picture (a layer over the text, so the
+     * pictures themselves stay as they are: next to each other, resizable, movable). Click a title to change it. */
+    const picTitleLayer = document.createElement('div');
+    picTitleLayer.className = 'pic-title-layer';
+    editorEl.parentNode.insertBefore(picTitleLayer, editorEl.nextSibling);
+    let picTitlesQueued = false;
+    function placePicTitles() {
+        if (picTitlesQueued) return;
+        picTitlesQueued = true;
+        requestAnimationFrame(() => {
+            picTitlesQueued = false;
+            const imgs = state.prefs.mode === 'text' && editorEl.offsetParent ? [...editorEl.querySelectorAll('img[data-title]')] : [];
+            while (picTitleLayer.children.length > imgs.length) picTitleLayer.lastChild.remove();
+            if (!imgs.length) return;
+            const base = picTitleLayer.getBoundingClientRect();
+            imgs.forEach((img, i) => {
+                let el = picTitleLayer.children[i];
+                if (!el) { el = document.createElement('div'); el.className = 'pic-title'; el.title = 'Click to change the title'; picTitleLayer.appendChild(el); }
+                const r = img.getBoundingClientRect();
+                const pb = parseFloat(getComputedStyle(img).paddingBottom) || 0;
+                el._img = img;
+                el.style.left = `${r.left - base.left}px`;
+                el.style.top = `${r.bottom - base.top - pb}px`;
+                el.style.width = `${r.width}px`;
+                el.style.height = `${pb}px`;
+                el.style.lineHeight = `${pb}px`;
+                const t = img.getAttribute('data-title');
+                if (el.textContent !== t) el.textContent = t;
+            });
+        });
+    }
+    new MutationObserver(placePicTitles).observe(editorEl, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['style', 'src', 'data-title', 'class'] });
+    if (window.ResizeObserver) new ResizeObserver(placePicTitles).observe(editorEl);
+    editorEl.addEventListener('load', placePicTitles, true); // a picture that finished loading
+    window.addEventListener('resize', placePicTitles);
+    picTitleLayer.addEventListener('click', (e) => {
+        const el = e.target.closest('.pic-title');
+        if (el && el._img && editorEl.contains(el._img) && editorEl.isContentEditable) mediaTitleAction(textPicTitle(el._img), 'picture').run();
+    });
+    // a click on the title under a video: change it
+    editorEl.addEventListener('click', (e) => {
+        const t = e.target.closest && e.target.closest('.ve-title');
+        const box = t && t.closest('.video-embed');
+        if (!box || !editorEl.contains(box) || !editorEl.isContentEditable) return;
+        e.preventDefault();
+        mediaTitleAction({ value: box.getAttribute('data-title') || '', set: (v) => { recordText(); setVideoBlockTitle(box, v); markTextChanged(); } }, 'video').run();
+    });
 
     // the options of a video in the text
     function textVideoActions(video) {
@@ -3898,6 +3978,10 @@ RemminStore.ready.then(() => {
                 }
             },
             remove: () => { recordText(); video.remove(); markTextChanged(); },
+            title: {
+                value: video.getAttribute('data-title') || '',
+                set: (t) => { recordText(); setVideoBlockTitle(video, t); markTextChanged(); updateTextCtx(); }
+            },
             sizeNow: Number(video.getAttribute('data-w')) || 0,
             sizes: (w) => { recordText(); video.setAttribute('data-w', String(w)); video.style.width = `${w}%`; markTextChanged(); }
         });
@@ -3908,6 +3992,7 @@ RemminStore.ready.then(() => {
             e.preventDefault();
             menuAt(e.clientX, e.clientY, 'Picture', pictureMenuActions(img.getAttribute('src') || '', {
                 x: e.clientX, y: e.clientY,
+                title: textPicTitle(img),
                 place: (src) => { if (!editorEl.contains(img)) return; recordText(); img.src = src; markTextChanged(); },
                 remove: () => { recordText(); selectImage(null); img.remove(); markTextChanged(); }
             }));
@@ -4317,7 +4402,7 @@ RemminStore.ready.then(() => {
             'allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen" referrerpolicy="strict-origin-when-cross-origin"></iframe>';
     }
     // w: width in % of the note (empty = the normal size)
-    function videoBlock(doc, src, w, loop = false) {
+    function videoBlock(doc, src, w, loop = false, title = '') {
         const box = doc.createElement('div');
         box.className = `video-embed${isMediaRef(src) ? ' local' : ''}`;
         box.setAttribute('data-video', src);
@@ -4326,7 +4411,22 @@ RemminStore.ready.then(() => {
         if (pct >= 10 && pct <= 100) { box.setAttribute('data-w', String(pct)); box.style.width = `${pct}%`; }
         if (loop && isMediaRef(src)) box.setAttribute('data-loop', '1');
         box.innerHTML = `${videoFrameHtml(src, loop)}<span class="ve-handle" title="Drag to resize"></span>`;
+        setVideoBlockTitle(box, title);
         return box;
+    }
+    // 🏷 the title under a video in the text
+    function setVideoBlockTitle(box, title) {
+        const t = String(title || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+        let el = box.querySelector(':scope > .ve-title');
+        if (!t) { box.removeAttribute('data-title'); if (el) el.remove(); return; }
+        box.setAttribute('data-title', t);
+        if (!el) {
+            el = box.ownerDocument.createElement('div');
+            el.className = 've-title';
+            el.title = 'Click to change the title';
+            box.insertBefore(el, box.querySelector(':scope > .ve-handle'));
+        }
+        el.textContent = t;
     }
     // players of video files get their video when they are shown
     function hydrateLocalVideos(root) {
@@ -11808,6 +11908,13 @@ RemminStore.ready.then(() => {
             if (it.type === 'text') el.style.color = it.color || '';
             if (it.type === 'image') { const img = el.firstChild; if (img.getAttribute('src') !== it.src) img.src = it.src; }
             if (it.type === 'video') { const pl = el.querySelector('video'); if (pl) pl.loop = !!it.loop; }
+            if (it.type === 'image' || it.type === 'video') {
+                let cap = el.querySelector(':scope > .cb-caption');
+                if (it.title) {
+                    if (!cap) { cap = document.createElement('div'); cap.className = 'cb-caption'; cap.title = 'Double-click to change the title'; el.appendChild(cap); }
+                    if (cap.textContent !== it.title) cap.textContent = it.title;
+                } else if (cap) cap.remove();
+            }
             const t = el.querySelector('.cb-text');
             if (t && cb.editing !== it.id && el._html !== it.html) { t.innerHTML = sanitizeHtml(it.html || ''); el._html = it.html; }
             el.classList.toggle('selected', cb.sel.has(it.id));
@@ -11926,15 +12033,32 @@ RemminStore.ready.then(() => {
     cbBoard.addEventListener('change', (e) => {
         if (e.target.classList && e.target.classList.contains('voice-vol')) cbSave();
     });
+    // 🏷 the title of a picture / video on the board (shown under it)
+    const cbTitle = (it) => ({
+        value: it.title || '',
+        set: (t) => { if (!cb.items.includes(it)) return; cbRecord(); if (t) it.title = t; else delete it.title; cbRender(); cbSave(); updateCbCtx(); }
+    });
+    // double-click a title on the board: change it
+    cbBoard.addEventListener('dblclick', (e) => {
+        const cap = e.target.closest && e.target.closest('.cb-caption');
+        const el = cap && cap.closest('.cb-item');
+        const it = el && cbById(el.dataset.id);
+        if (!it) return;
+        e.preventDefault();
+        e.stopPropagation();
+        mediaTitleAction(cbTitle(it), it.type === 'video' ? 'video' : 'picture').run();
+    }, true);
     function cbPicActions(it, x, y) {
         return pictureMenuActions(it.src, {
             x, y,
+            title: cbTitle(it),
             place: (src) => { if (!cb.items.includes(it)) return; cbRecord(); it.src = src; cbRender(); cbSave(); },
             remove: () => { cb.sel = new Set([it.id]); cbDelete(); }
         });
     }
     function cbVidActions(it) {
         return videoMenuActions(it.src, {
+            title: cbTitle(it),
             loop: { on: !!it.loop, toggle: () => { cbRecord(); it.loop = !it.loop; if (!it.loop) delete it.loop; cbRender(); cbSave(); toast(it.loop ? 'Loop on: the video plays again and again' : 'Loop off'); } },
             remove: () => { cb.sel = new Set([it.id]); cbDelete(); }
         });

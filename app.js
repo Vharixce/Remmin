@@ -9692,7 +9692,7 @@ RemminStore.ready.then(() => {
      *   so it is saved and synced with the note. Upload with the button, by dropping files or folders on the
      *   window, or with Ctrl+V; drag an item onto a folder (or a folder in the path above) to move it. */
     const FILE_MAX_MB = 50;
-    const drv = { noteId: null, cwd: null, drag: null };
+    const drv = { noteId: null, cwd: null, drag: null, sel: null }; // sel: the selected item (one click on a PC)
     const driveRead = (note) => ({
         folders: note && note.drive && Array.isArray(note.drive.folders) ? note.drive.folders : [],
         files: note && note.drive && Array.isArray(note.drive.files) ? note.drive.files : []
@@ -9751,6 +9751,134 @@ RemminStore.ready.then(() => {
         drv.noteId = note ? note.id : null;
         renderDrive();
     }
+    // sorting: by name, size or the date added (remembered); folders stay above the files
+    const DRV_SORTS = { name: 'Name', size: 'Size', added: 'Added' };
+    function drvSort() {
+        const v = state.prefs.driveSort || {};
+        return { key: DRV_SORTS[v.key] ? v.key : 'name', dir: v.dir === -1 ? -1 : 1 };
+    }
+    // the size of a folder: everything in it
+    const drvFolderSize = (d, id) => drvTree(d, id).files.reduce((t, x) => t + (x.size || 0), 0);
+    function drvSorted(list, d, kind) {
+        const { key, dir } = drvSort();
+        const val = (x) => (key === 'size' ? (kind === 'folder' ? drvFolderSize(d, x.id) : x.size || 0)
+            : key === 'added' ? Date.parse(x.at) || 0 : 0);
+        return list.slice().sort((x, y) => (key === 'name' ? drvByName(x, y) : val(x) - val(y) || drvByName(x, y)) * dir);
+    }
+    // a PC opens with a double click; a phone / tablet with one tap
+    const drvTouch = (e) => (e && e.pointerType === 'touch') || window.matchMedia('(hover: none)').matches;
+
+    /* video / audio / GIF: how long it is, and for a video a small picture of it (made once per visit) */
+    const drvMeta = new Map(); // media ref → { dur, thumb }
+    const drvMetaBusy = new Set();
+    const drvMetaKind = (f) => {
+        const m = drvMime(f);
+        return m.startsWith('video/') ? 'video' : m.startsWith('audio/') ? 'audio' : m === 'image/gif' ? 'gif' : '';
+    };
+    function fmtDur(sec) {
+        if (!Number.isFinite(sec) || sec <= 0) return '';
+        if (sec < 10) return `${(Math.round(sec * 10) / 10).toFixed(1)} s`;
+        const t = Math.round(sec), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, ss = t % 60;
+        return h ? `${h}:${pad(m)}:${pad(ss)}` : `${m}:${pad(ss)}`;
+    }
+    // the length of a GIF: the delays of its frames added up
+    function gifSeconds(u8) {
+        if (u8.length < 13 || String.fromCharCode(u8[0], u8[1], u8[2]) !== 'GIF') return 0;
+        let i = 13, total = 0, frames = 0;
+        if (u8[10] & 0x80) i += 3 * (1 << ((u8[10] & 7) + 1));
+        const skipBlocks = () => { while (i < u8.length && u8[i] !== 0) i += u8[i] + 1; i++; };
+        while (i < u8.length) {
+            const b = u8[i];
+            if (b === 0x21) {
+                if (u8[i + 1] === 0xf9 && u8[i + 2] === 4) { const delay = u8[i + 4] | (u8[i + 5] << 8); total += delay || 10; frames++; }
+                i += 2;
+                skipBlocks();
+            } else if (b === 0x2c) {
+                const flags = u8[i + 9];
+                i += 10;
+                if (flags & 0x80) i += 3 * (1 << ((flags & 7) + 1));
+                i++; // LZW code size
+                skipBlocks();
+            } else break; // 0x3b: the end
+        }
+        return frames > 1 ? total / 100 : 0;
+    }
+    function drvLoadMeta(ref, kind) {
+        return new Promise((resolve) => {
+            const done = (v) => resolve(v || {});
+            if (kind === 'gif') {
+                const data = mediaData(ref);
+                if (!data) { done(); return; }
+                dataUrlToBlob(data).arrayBuffer().then((buf) => done({ dur: gifSeconds(new Uint8Array(buf)) })).catch(() => done());
+                return;
+            }
+            mediaUrl(ref).then((url) => {
+                const el = document.createElement(kind === 'video' ? 'video' : 'audio');
+                el.muted = true;
+                el.preload = 'metadata';
+                if (kind === 'video') el.playsInline = true;
+                let stop = null, known = NaN; // known: the length, once it is known (kept if the picture fails)
+                const finish = (v) => { clearTimeout(stop); el.removeAttribute('src'); try { el.load(); } catch (_) { /* ignore */ } done(v); };
+                stop = setTimeout(() => finish({ dur: known }), 15000);
+                el.addEventListener('error', () => finish({ dur: known }), { once: true });
+                const measured = (go) => {
+                    if (Number.isFinite(el.duration)) { go(el.duration); return; }
+                    // recorded in a browser (WebM): the length is only known after a jump to the end
+                    el.addEventListener('seeked', function once() {
+                        if (!Number.isFinite(el.duration)) return;
+                        el.removeEventListener('seeked', once);
+                        go(el.duration);
+                    });
+                    el.currentTime = 1e101;
+                };
+                el.addEventListener('loadedmetadata', () => measured((dur) => {
+                    known = dur;
+                    if (kind !== 'video' || !el.videoWidth) { finish({ dur }); return; }
+                    // a picture from a moment in the beginning (not the very first frame: that is often black)
+                    el.addEventListener('seeked', () => {
+                        let thumb = '';
+                        try {
+                            const k = 96 / Math.max(el.videoWidth, el.videoHeight);
+                            const c = document.createElement('canvas');
+                            c.width = Math.max(1, Math.round(el.videoWidth * k));
+                            c.height = Math.max(1, Math.round(el.videoHeight * k));
+                            c.getContext('2d').drawImage(el, 0, 0, c.width, c.height);
+                            thumb = c.toDataURL('image/jpeg', 0.75);
+                        } catch (_) { /* no picture: the 🎬 icon stays */ }
+                        finish({ dur, thumb });
+                    }, { once: true });
+                    try { el.currentTime = Number.isFinite(dur) && dur > 0 ? Math.min(1, dur / 10) : 0.1; } catch (_) { finish({ dur }); }
+                }), { once: true });
+                el.src = url;
+            }).catch(() => done());
+        });
+    }
+    // fill in what is known on the rows on screen
+    function drvShowMeta(ref) {
+        const meta = drvMeta.get(ref);
+        if (!meta) return;
+        $('driveList').querySelectorAll(`.drive-item[data-ref="${CSS.escape(ref)}"]`).forEach((row) => {
+            const len = row.querySelector('.drive-len');
+            if (len) { len.textContent = fmtDur(meta.dur); len.hidden = !len.textContent; }
+            const icon = row.querySelector('.drive-icon');
+            if (meta.thumb && icon && !icon.querySelector('img')) {
+                icon.innerHTML = `<img class="drive-thumb" src="${meta.thumb}" alt=""><span class="drive-play">▶</span>`;
+            }
+        });
+    }
+    let drvMetaQueue = Promise.resolve();
+    function drvWantMeta(ref, kind) {
+        if (drvMeta.has(ref)) { drvShowMeta(ref); return; }
+        if (drvMetaBusy.has(ref)) return;
+        drvMetaBusy.add(ref);
+        // one at a time, so a folder with many videos does not slow the app down
+        drvMetaQueue = drvMetaQueue.then(() => drvLoadMeta(ref, kind)).then((meta) => {
+            drvMetaBusy.delete(ref);
+            drvMeta.set(ref, meta);
+            drvShowMeta(ref);
+        });
+    }
+
     function renderDrive() {
         const note = noteById(drv.noteId);
         const d = driveRead(note);
@@ -9758,41 +9886,53 @@ RemminStore.ready.then(() => {
         const path = drvPath(d, drv.cwd);
         $('drivePath').innerHTML = '<button type="button" class="drive-crumb" data-folder="" title="The top of the File Drive">🗂 File Drive</button>' +
             path.map((f) => `<span class="drive-sep">›</span><button type="button" class="drive-crumb" data-folder="${f.id}">${escapeHtml(f.name)}</button>`).join('');
-        const folders = d.folders.filter((f) => (f.parent || null) === drv.cwd).sort(drvByName);
-        const files = d.files.filter((f) => (f.parent || null) === drv.cwd).sort(drvByName);
+        const folders = drvSorted(d.folders.filter((f) => (f.parent || null) === drv.cwd), d, 'folder');
+        const files = drvSorted(d.files.filter((f) => (f.parent || null) === drv.cwd), d, 'file');
+        const openTip = window.matchMedia('(hover: none)').matches ? 'Tap to open' : 'Double-click to open';
         const acts = (file) => '<span class="drive-acts">' +
             '<button type="button" class="drive-act" data-act="rename" title="Rename" aria-label="Rename">✎</button>' +
             `<button type="button" class="drive-act" data-act="download" title="${file ? 'Download' : 'Download this folder (.zip)'}" aria-label="Download">⬇</button>` +
             '<button type="button" class="drive-act danger" data-act="delete" title="Delete" aria-label="Delete">🗑</button>' +
             '<button type="button" class="drive-act" data-act="more" title="More" aria-label="More">⋯</button></span>';
+        const sel = (id) => (drv.sel === id ? ' selected' : '');
         const rows = [
             ...folders.map((f) => {
                 const t = drvTree(d, f.id);
                 const n = d.folders.filter((x) => x.parent === f.id).length + d.files.filter((x) => x.parent === f.id).length;
-                return `<div class="drive-item is-folder" draggable="true" data-kind="folder" data-id="${f.id}" title="Open – drag to move">` +
+                return `<div class="drive-item is-folder${sel(f.id)}" draggable="true" data-kind="folder" data-id="${f.id}" title="${openTip} – drag to move">` +
                     `<span class="drive-icon">📁</span><span class="drive-name">${escapeHtml(f.name)}</span>` +
                     `<span class="drive-size">${n === 1 ? '1 item' : `${n} items`}${t.files.length ? ` · ${fmtSize(t.files.reduce((s, x) => s + (x.size || 0), 0))}` : ''}</span>` +
                     `<span class="drive-date">${drvDate(f.at)}</span>${acts(false)}</div>`;
             }),
             ...files.map((f) => {
                 const here = !!mediaData(f.src);
+                const kind = here ? drvMetaKind(f) : '';
+                const meta = drvMeta.get(f.src);
                 const isPic = drvMime(f).startsWith('image/') && here;
-                return `<div class="drive-item is-file${here ? '' : ' missing'}" draggable="true" data-kind="file" data-id="${f.id}" title="${here ? 'Open – drag to move' : 'This file is not on this device yet (sync to get it)'}">` +
-                    `<span class="drive-icon">${isPic ? `<img class="drive-thumb" data-ref="${escapeHtml(f.src)}" alt="">` : drvIcon(f)}</span>` +
-                    `<span class="drive-name">${escapeHtml(f.name)}${here ? '' : ' <span class="drive-dim">(not on this device yet)</span>'}</span>` +
+                const icon = isPic ? `<img class="drive-thumb" data-ref="${escapeHtml(f.src)}" alt="">`
+                    : meta && meta.thumb ? `<img class="drive-thumb" src="${meta.thumb}" alt=""><span class="drive-play">▶</span>` : drvIcon(f);
+                const len = meta ? fmtDur(meta.dur) : '';
+                return `<div class="drive-item is-file${here ? '' : ' missing'}${sel(f.id)}" draggable="true" data-kind="file" data-id="${f.id}" data-ref="${escapeHtml(f.src)}" title="${here ? `${openTip} – drag to move` : 'This file is not on this device yet (sync to get it)'}">` +
+                    `<span class="drive-icon">${icon}</span>` +
+                    `<span class="drive-name"><span class="drive-fname">${escapeHtml(f.name)}</span>${kind ? `<span class="drive-len"${len ? '' : ' hidden'}>${len}</span>` : ''}${here ? '' : ' <span class="drive-dim">(not on this device yet)</span>'}</span>` +
                     `<span class="drive-size">${fmtSize(f.size || 0)}</span><span class="drive-date">${drvDate(f.at)}</span>${acts(true)}</div>`;
             })
         ];
         const all = d.files.reduce((s, x) => s + (x.size || 0), 0);
         $('driveInfo').textContent = d.files.length ? `${d.files.length} file${d.files.length === 1 ? '' : 's'} · ${fmtSize(all)}` : '';
         $('driveDownloadAll').disabled = !d.files.length && !d.folders.length;
+        const { key, dir } = drvSort();
+        const headBtn = (k, cls = '') => `<button type="button" class="drive-sort${cls}${key === k ? ' on' : ''}" data-sort="${k}" title="Sort by ${DRV_SORTS[k].toLowerCase()}">` +
+            `${DRV_SORTS[k]}<span class="drive-arrow">${key === k ? (dir === 1 ? '▲' : '▼') : ''}</span></button>`;
         $('driveList').innerHTML = rows.length
-            ? `<div class="drive-head"><span></span><span>Name</span><span class="drive-size">Size</span><span class="drive-date">Added</span><span></span></div>${rows.join('')}`
+            ? `<div class="drive-head"><span></span>${headBtn('name')}${headBtn('size', ' drive-size')}${headBtn('added', ' drive-date')}<span></span></div>${rows.join('')}`
             : `<div class="drive-empty"><div class="drive-empty-icon">${drv.cwd ? '📂' : '🗂'}</div>${drv.cwd ? 'This folder is empty.' : 'No files yet.'}<br>Drop files or folders here, or use ⬆ Upload.</div>`;
         // small pictures of the pictures
-        $('driveList').querySelectorAll('img.drive-thumb').forEach((img) => {
+        $('driveList').querySelectorAll('img.drive-thumb[data-ref]').forEach((img) => {
             mediaUrl(img.dataset.ref).then((u) => { img.src = u; }).catch(() => {});
         });
+        // how long the videos / GIFs / audio are, and pictures of the videos
+        files.forEach((f) => { const k = mediaData(f.src) ? drvMetaKind(f) : ''; if (k && !drvMeta.has(f.src)) drvWantMeta(f.src, k); });
     }
 
     // files: [{ file, dirs: ['folder', 'sub folder'] }] (file null: only make the folders)
@@ -10068,7 +10208,49 @@ RemminStore.ready.then(() => {
             else if (a === 'more') { const r = act.getBoundingClientRect(); menuAt(r.left, r.bottom, item.name, driveActions(kind, id)); }
             return;
         }
-        if (kind === 'folder') { drv.cwd = id; renderDrive(); } else driveOpen(item);
+        // one click: select it (a PC opens with a double click; a phone with one tap)
+        if (drvTouch(e)) { drvOpenItem(kind, item); return; }
+        drvSelect(id);
+    });
+    $('driveList').addEventListener('dblclick', (e) => {
+        const row = e.target.closest('.drive-item');
+        if (!row || e.target.closest('.drive-act')) return;
+        const d = driveRead(noteById(drv.noteId));
+        const item = row.dataset.kind === 'folder' ? drvFolder(d, row.dataset.id) : drvFile(d, row.dataset.id);
+        if (item) drvOpenItem(row.dataset.kind, item);
+    });
+    function drvOpenItem(kind, item) {
+        if (kind === 'folder') { drv.cwd = item.id; drv.sel = null; renderDrive(); } else driveOpen(item);
+    }
+    function drvSelect(id) {
+        drv.sel = id;
+        $('driveList').querySelectorAll('.drive-item').forEach((r) => r.classList.toggle('selected', r.dataset.id === id));
+    }
+    // the column names: sort (again: the other way round)
+    $('driveList').addEventListener('click', (e) => {
+        const b = e.target.closest('.drive-sort');
+        if (!b) return;
+        const { key, dir } = drvSort();
+        const k = b.dataset.sort;
+        state.prefs.driveSort = { key: k, dir: k === key ? -dir : k === 'name' ? 1 : -1 }; // size / date: biggest / newest first
+        savePrefs();
+        renderDrive();
+    });
+    // a click next to the items: nothing selected
+    $('driveBoard').addEventListener('click', (e) => {
+        if (drv.sel && !e.target.closest('.drive-item')) drvSelect(null);
+    });
+    // the selected item: Enter opens it, F2 renames it, Delete deletes it
+    document.addEventListener('keydown', (e) => {
+        if (!drv.sel || state.prefs.mode !== 'files' || state.prefs.activeTab === 'calendar' || document.querySelector('.modal.active')) return;
+        if (e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]')) return;
+        const d = driveRead(noteById(drv.noteId));
+        const folder = drvFolder(d, drv.sel), file = folder ? null : drvFile(d, drv.sel);
+        const kind = folder ? 'folder' : 'file', item = folder || file;
+        if (!item || (item.parent || null) !== drv.cwd) return;
+        if (e.key === 'Enter') { e.preventDefault(); drvOpenItem(kind, item); }
+        else if (e.key === 'F2') { e.preventDefault(); driveRename(kind, item.id); }
+        else if (e.key === 'Delete') { e.preventDefault(); driveDelete(kind, item.id); }
     });
     $('driveList').addEventListener('contextmenu', (e) => {
         const row = e.target.closest('.drive-item');

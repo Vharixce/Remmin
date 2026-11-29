@@ -6438,6 +6438,12 @@ RemminStore.ready.then(() => {
             .sort((a, b) => occurrenceOn(a, day) - occurrenceOn(b, day));
     }
 
+    // "10:00 – 11:30" on that day (a memo: only its time)
+    function quickTime(n, day) {
+        const o = occurrenceOn(n, day);
+        if (!o) return formatTime(n.scheduledAt);
+        return `${hm(o)}${n.memo ? '' : ` – ${hm(noteEnd(n, o))}`}`;
+    }
     function renderCalendarDay() {
         const host = $('calendarDayNotes');
         const quick = $('calendarQuick'); // the "Quick overview": what is planned on the chosen day
@@ -6472,7 +6478,7 @@ RemminStore.ready.then(() => {
                         <button class="folder-action-btn folder-delete note-delete" data-note-id="${n.id}" title="Delete note">Delete</button>
                     </span>
                     <div>${escapeHtml(markTitle(n, n.title) || 'Untitled')}</div>
-                    <div class="calendar-note-time">${formatTime(n.scheduledAt)}${n.alarmEnabled ? ' · alarm' : ''}${n.emailEnabled ? ' · email' : ''}${isRecurring(n) ? ' · ' + repeatSummary(n) : ''}</div>
+                    <div class="calendar-note-time">${quickTime(n, day)}${n.alarmEnabled ? ' · alarm' : ''}${n.emailEnabled ? ' · email' : ''}${isRecurring(n) ? ' · ' + repeatSummary(n) : ''}</div>
                 </div>`).join('')
             : (holidays.length ? '' : '<div class="calendar-hint">No notes scheduled for this day.</div>'));
     }
@@ -6559,12 +6565,13 @@ RemminStore.ready.then(() => {
             });
         });
 
-        const title = (n) => escapeHtml(n.title.trim() || 'Untitled');
+        // the title with its marks (a memo's title already starts with its 📝)
+        const title = (n) => escapeHtml(markTitle(n, n.title) || 'Untitled');
         const tip = (n, occ) => escapeHtml(`${n.title.trim() || 'Untitled'} · ${hm(occ)}${n.memo ? '' : endText(n, occ)}${isRecurring(n) ? ` · ${repeatSummary(n)}` : ''} – click to open, drag to another time or day`);
         const topCells = wins.map((w) => {
             const holidays = holidaysOn(w.d).map((h) => `<div class="holiday-chip" title="${escapeHtml(holidayTitle(h))}">${escapeHtml(h.name)}</div>`);
             const chips = w.top.map(({ n, occ, key }) =>
-                `<div class="ct-chip${n.memo ? ' memo' : ''}" draggable="true" data-note-id="${n.id}" data-date="${key}" style="${n.memo ? '' : noteChipStyle(n)}" title="${tip(n, occ)}">${n.memo ? MEMO : hm(occ)} ${title(n)}</div>`);
+                `<div class="ct-chip${n.memo ? ' memo' : ''}" draggable="true" data-note-id="${n.id}" data-date="${key}" style="${n.memo ? '' : noteChipStyle(n)}" title="${tip(n, occ)}">${n.memo ? '' : `${hm(occ)} `}${title(n)}</div>`);
             return { w, html: [...holidays, ...chips].join('') };
         });
         const hasTop = topCells.some((c) => c.html);
@@ -6582,7 +6589,8 @@ RemminStore.ready.then(() => {
                 const tall = Math.min(noteDurationMin(e.n) * 60000, w.we - e.occ) / 3600000 * H;
                 return `<div class="ct-event${isRecurring(e.n) ? ' recurring' : ''}" draggable="true" data-note-id="${e.n.id}" data-date="${e.key}" ` +
                     `style="top:${(e.occ - w.ws) / 3600000 * H}px;height:${Math.max(18, tall - 2)}px;left:calc(${e.lane * width}% + 2px);width:calc(${width}% - 4px);${noteChipStyle(e.n)}" title="${tip(e.n, e.occ)}">` +
-                    `<span class="ct-time">${hm(e.occ)}</span> <span class="ct-title">${title(e.n)}</span></div>`;
+                    // the Day overview: start – end ("10:00 – 11:30"); the week columns are too narrow for that
+                    `<span class="ct-time">${hm(e.occ)}${view === 'day' && !e.n.memo ? ` – ${hm(noteEnd(e.n, e.occ))}` : ''}</span> <span class="ct-title">${title(e.n)}</span></div>`;
             }).join('');
             const line = now >= w.ws && now < w.we ? `<div class="ct-now" style="top:${(now - w.ws) / 3600000 * H}px"></div>` : '';
             return `<div class="ct-col${sameDay(w.d, sel) ? ' selected' : ''}${sameDay(w.d, now) ? ' today' : ''}" data-date="${w.key}">${ev}${line}</div>`;
@@ -6593,7 +6601,9 @@ RemminStore.ready.then(() => {
         host.style.setProperty('--ct-hour', `${H}px`);
         host.style.setProperty('--ct-cols', String(wins.length));
         host.className = `cal-time ct-${view}`;
-        host.innerHTML = `<div class="ct-scroll"><div class="ct-sticky"><div class="ct-row ct-head">${head}</div>${top}</div>` +
+        // one day (Day view, and the day under the month): the "Day overview"
+        const name = view === 'day' ? '<span class="ct-label">Day overview</span>' : '';
+        host.innerHTML = `<div class="ct-scroll"><div class="ct-sticky"><div class="ct-row ct-head">${head}${name}</div>${top}</div>` +
             `<div class="ct-row ct-body" style="height:${span * H}px"><div class="ct-axis">${axis}</div>${body}</div></div>`;
         host.querySelector('.ct-scroll').scrollTop = scroll;
     }

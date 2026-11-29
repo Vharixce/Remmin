@@ -3070,3 +3070,11 @@ body:has(> .med) .dialog-modal { z-index: 160; }
 .calendar-quick-count { font-size: 12px; color: var(--text-dim); }
 /* Week / Day: the date row is compact, like in Month */
 .calendar-pane:not(.cal-month-mode) #calendarDayNotes { padding: 8px 12px; min-height: 0; }
+
+/* the time grid of one day: "Day overview" in its header */
+.ct-head { position: relative; }
+.ct-label {
+    position: absolute; left: calc(var(--ct-axis) + 14px); top: 50%; transform: translateY(-50%); pointer-events: none;
+    font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; color: var(--text-dim);
+}
+@media (max-width: 760px) { .ct-label { font-size: 10px; left: calc(var(--ct-axis) + 6px); } }

@@ -6118,7 +6118,9 @@ RemminStore.ready.then(() => {
         });
         $('calendarWeekdays').hidden = view !== 'month';
         $('calendarGrid').hidden = view !== 'month';
-        $('calendarTime').hidden = view === 'month';
+        // Month: the chosen day below the month in the same time grid as the Day view
+        $('calendarTime').hidden = view === 'month' && !state.calendarDay;
+        $('calendarPane').classList.toggle('cal-month-mode', view === 'month');
         $('calPrev').title = `Previous ${view}`;
         $('calNext').title = `Next ${view}`;
         if (view !== 'month') {
@@ -6169,6 +6171,7 @@ RemminStore.ready.then(() => {
             grid.appendChild(cell);
         }
 
+        if (state.calendarDay) renderTimeView('day', false);
         renderCalendarDay();
     }
 
@@ -6199,15 +6202,17 @@ RemminStore.ready.then(() => {
         const notes = notesOnDay(day);
         const holidays = holidaysOn(day);
         const label = `${day.getDate()} ${MONTHS[day.getMonth()]} ${day.getFullYear()}`;
+        const head = `<div class="calendar-day-head"><div class="calendar-day-title">${label}</div>` +
+            `<div class="calendar-day-buttons">` +
+            `<button class="btn calendar-pick-note" id="calendarPickNote" type="button" title="Put an existing note on this day">Add existing</button>` +
+            `<button class="btn btn-primary calendar-add-note" id="calendarAddNote" type="button" title="New note on this day">+ Note</button></div></div>`;
+        // Month: only the date and the buttons; the notes show in the time grid below
+        if (calView() === 'month') { host.innerHTML = head; return; }
         const holidayHtml = holidays.map((h) => `<div class="holiday-item">
                     <div class="holiday-name">${escapeHtml(h.name)}${h.locals.length ? ` <span class="holiday-local">${escapeHtml(h.locals.join(' / '))}</span>` : ''}</div>
                     <div class="calendar-note-time">${escapeHtml(h.sets.join(', '))} ${h.obs ? 'observance (not a day off)' : 'holiday'}</div>
                 </div>`).join('');
-        host.innerHTML = `<div class="calendar-day-head"><div class="calendar-day-title">${label}</div>` +
-            `<div class="calendar-day-buttons">` +
-            `<button class="btn calendar-pick-note" id="calendarPickNote" type="button" title="Put an existing note on this day">Add existing</button>` +
-            `<button class="btn btn-primary calendar-add-note" id="calendarAddNote" type="button" title="New note on this day">+ Note</button></div></div>` +
-            holidayHtml + (notes.length
+        host.innerHTML = head + holidayHtml + (notes.length
             ? notes.map((n) => `<div class="calendar-note-item${n.color ? ' colored' : ''}" draggable="true" data-note-id="${n.id}" style="${n.color ? `border-left-color:${n.color}` : ''}" title="Click to open – drag to another day">
                     <button class="more-btn cal-more" data-note-id="${n.id}" type="button" title="More" aria-label="More">⋯</button>
                     <span class="item-actions">
@@ -6269,14 +6274,15 @@ RemminStore.ready.then(() => {
         if (group.length) flush();
     }
     let ctWins = []; // the shown days with their time window (for drag & drop and double-click)
-    function renderTimeView(view) {
+    // setTitle false: leave the title above the calendar alone (the day below the month)
+    function renderTimeView(view, setTitle = true) {
         const host = $('calendarTime');
         const cols = ctColumns(view);
         const { start, end, span } = ctRange();
         const now = new Date();
         const H = CT_HOUR;
         const first = cols[0], last = cols[cols.length - 1];
-        $('calendarMonth').textContent = view === 'day'
+        if (setTitle) $('calendarMonth').textContent = view === 'day'
             ? `${WEEKDAYS[(first.getDay() + 6) % 7]} ${first.getDate()} ${MONTHS[first.getMonth()]} ${first.getFullYear()}`
             : first.getMonth() === last.getMonth()
                 ? `${first.getDate()} – ${last.getDate()} ${MONTHS[first.getMonth()]} ${first.getFullYear()}`

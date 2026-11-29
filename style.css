@@ -2716,3 +2716,8 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
     .ct-wd { font-size: 9px; }
     .ct-chip { font-size: 9px; padding: 1px 2px; }
 }
+
+/* Month: the chosen day below the month, as in the Day view (date and buttons first, then the times) */
+.cal-month-mode .calendar-day-notes { order: 1; padding: 8px 12px; min-height: 0; }
+.cal-month-mode .cal-time { order: 2; }
+.cal-month-mode .ct-scroll { max-height: max(320px, calc(100dvh - 300px)); }

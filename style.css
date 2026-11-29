@@ -2836,46 +2836,64 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
     .drive-btns .tool-btn { flex: 1; font-size: 12px; padding: 6px 4px; }
 }
 
-/* Scheduled on a wide note: two rows, close together
- *   date, start – end      | Snooze | Colour in calendar
- *   Repeat | Alarm, sound, email   | overview
+/* Scheduled: the overview in one line in the header; on a wide note two rows, close together
+ *   date, start – end | Snooze | Colour in calendar (its label on top of the colours)
+ *   Repeat [its settings to the right] · Alarm, sound, email
  * (a bit narrower: three rows; small: everything under each other) */
 .schedule-card { container-type: inline-size; }
-.schedule-card .card-header { padding: 7px 10px; }
+.schedule-card .card-header { padding: 5px 10px; }
 .schedule-card .card-header > div:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .schedule-hint { color: var(--text-dim); opacity: .8; }
-.schedule-body { padding: 0 10px 8px; gap: 7px; }
-.schedule-body .schedule-row input { padding: 4px 7px; }
-.schedule-body .schedule-section { gap: 6px; padding-top: 6px; }
-.schedule-body .schedule-section .plan-row { gap: 3px; }
-.schedule-body .repeat-select { padding: 4px 8px; max-width: 240px; }
-.schedule-body .note-color-row { gap: 4px; }
-.schedule-body .schedule-summary { padding: 6px 10px; gap: 3px; }
+.schedule-line { color: var(--text); opacity: .9; }
+#scheduleSummary { display: none; }
+.schedule-body { padding: 0 10px 6px; gap: 5px; }
+.schedule-body .schedule-row input { padding: 3px 7px; }
+.schedule-body .schedule-row input[type="date"] { flex: 0 1 150px; }
+.schedule-body .schedule-section { gap: 5px; padding-top: 5px; }
+.schedule-body .schedule-section .plan-row { gap: 2px; }
+.schedule-body .schedule-section input[type="date"] { padding: 3px 8px; max-width: 150px; }
+.schedule-body .repeat-select { padding: 3px 8px; max-width: 240px; }
+.schedule-body .ed-weekly { gap: 2px; }
+.schedule-body .weekday-chip span { width: 26px; height: 26px; }
+.schedule-body .every-day-btn { height: 26px; }
+.schedule-body .note-color-row { gap: 3px; }
 .schedule-body > .step-row > span:first-child { white-space: nowrap; }
+/* small: Alarm / email under the times, then Snooze, Repeat, colours */
+.schedule-line2 { display: contents; }
+.schedule-body > .schedule-row { order: 1; }
+.schedule-line2 > .check-row-group { order: 2; }
+.schedule-body > .step-row { order: 3; }
+.schedule-line2 > .schedule-section { order: 4; }
+.schedule-body > .note-color-row { order: 5; }
 @container (min-width: 700px) {
     .schedule-body {
         display: grid;
-        /* Repeat in a narrow first column, so Alarm / email stand right next to it */
-        grid-template-columns: 240px minmax(0, 1fr) minmax(0, 1fr);
-        grid-template-areas: "times times snooze" "repeat checks checks" "colour colour summary";
-        column-gap: 16px; row-gap: 6px; align-items: center;
+        grid-template-columns: auto minmax(200px, 1fr);
+        grid-template-areas: "times snooze" "line2 line2" "colour colour";
+        column-gap: 18px; row-gap: 4px; align-items: center;
     }
     .schedule-body > .schedule-row { grid-area: times; }
+    .schedule-body .schedule-row input[type="time"] { flex: 0 0 118px; }
     .schedule-body > .step-row { grid-area: snooze; }
-    .schedule-body > .note-color-row { grid-area: colour; align-self: start; }
-    .schedule-body > .schedule-section { grid-area: repeat; align-self: start; border-top: 0; padding-top: 0; }
-    /* level with the Repeat dropdown (under its label) */
-    .schedule-body > .check-row-group { grid-area: checks; align-self: start; margin-top: 21px; gap: 6px 16px; }
-    /* the days (and Every day) on one line: they may reach under Alarm / email */
-    .schedule-body > .schedule-section .ed-weekly .weekday-options { width: max-content; flex-wrap: nowrap; }
-    .schedule-body > .schedule-summary { grid-area: summary; align-self: start; }
+    .schedule-body > .note-color-row { grid-area: colour; }
+    /* Repeat, then its settings to the right of it, then Alarm / email */
+    .schedule-line2 { grid-area: line2; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 4px 22px; }
+    .schedule-line2 > .schedule-section { order: 1; flex-direction: row; flex-wrap: wrap; align-items: flex-end; gap: 4px 16px; border-top: 0; padding-top: 0; }
+    .schedule-line2 > .check-row-group { order: 2; gap: 4px 16px; min-height: 28px; }
+    .schedule-line2 .weekday-options { flex-wrap: nowrap; }
 }
 @container (min-width: 1250px) {
     .schedule-body {
-        grid-template-columns: 240px minmax(200px, 1fr) minmax(280px, 1fr) minmax(0, auto);
-        grid-template-areas: "times times snooze colour" "repeat checks checks summary";
+        grid-template-columns: auto minmax(220px, 1fr) auto;
+        grid-template-areas: "times snooze colour" "line2 line2 line2";
+        padding-top: 8px;
     }
-    .schedule-body > .note-color-row { align-self: center; }
-    .schedule-body > .check-row-group { flex-wrap: nowrap; }
-    .schedule-body > .schedule-summary { margin-top: 14px; }
+    /* the colours level with the times; "Colour in calendar" on top of them */
+    .schedule-body > .note-color-row { position: relative; align-self: center; }
+    .schedule-body > .note-color-row > .advanced-label { position: absolute; left: 0; bottom: calc(100% + 1px); font-size: 11px; line-height: 1.2; white-space: nowrap; }
+    .schedule-line2 > .check-row-group { flex-wrap: nowrap; }
 }
+/* the labels of Repeat and its settings: all the same size, so the row lines up */
+.schedule-line2 .advanced-label, .schedule-line2 .plan-row label { font-size: 12px; line-height: 1.3; }
+.schedule-line2 .skipped-row { display: flex; flex-direction: column; gap: 2px; }
+.schedule-line2 .skipped-hint { font-size: 11px; }

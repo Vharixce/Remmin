@@ -147,36 +147,39 @@
                                 <span class="schedule-dash" aria-hidden="true">–</span>
                                 <input type="time" id="scheduleEndTime" aria-label="End time" title="End time (standard: 1 hour after the start)">
                             </div>
-                            <div class="check-row-group">
-                                <label class="check-row"><input type="checkbox" id="alarmEnabled"> Alarm</label>
-                                <span class="alarm-sound" id="edAlarmSound" role="button" tabindex="0" title="Alarm sound: click to change or test it"><span class="alarm-sound-name">🔔 Standard sound</span><button type="button" class="alarm-sound-del" title="Use the standard sound again" aria-label="Use the standard sound again" hidden>✕</button></span>
-                                <span class="check-row email-row">
-                                    <input type="checkbox" id="emailEnabled" aria-label="Send Email Notification">
-                                    <button type="button" class="link-btn" id="emailSettingsLink" title="Set the email address">Send Email Notification</button>
-                                    <span class="email-to" id="emailToLabel"></span>
-                                </span>
-                            </div>
                             <div class="step-row">
                                 <span title="How long “Snooze” waits before the alarm rings again">Snooze (min)</span>
                                 <input type="range" id="snoozeMinutes" min="1" max="60" value="5">
                                 <span class="step-value" id="snoozeMinutesLabel">5</span>
                             </div>
-                            <div class="schedule-section">
-                                <div class="plan-row">
-                                    <label for="edRepeatMode">Repeat</label>
-                                    <select id="edRepeatMode" class="repeat-select"></select>
+                            <!-- Alarm / email and Repeat: on one line on a wide note (the repeat settings right of Repeat) -->
+                            <div class="schedule-line2">
+                                <div class="check-row-group">
+                                    <label class="check-row"><input type="checkbox" id="alarmEnabled"> Alarm</label>
+                                    <span class="alarm-sound" id="edAlarmSound" role="button" tabindex="0" title="Alarm sound: click to change or test it"><span class="alarm-sound-name">🔔 Standard sound</span><button type="button" class="alarm-sound-del" title="Use the standard sound again" aria-label="Use the standard sound again" hidden>✕</button></span>
+                                    <span class="check-row email-row">
+                                        <input type="checkbox" id="emailEnabled" aria-label="Send Email Notification">
+                                        <button type="button" class="link-btn" id="emailSettingsLink" title="Set the email address">Send Email Notification</button>
+                                        <span class="email-to" id="emailToLabel"></span>
+                                    </span>
                                 </div>
-                                <div id="edWeeklyOptions" class="ed-weekly" hidden>
-                                    <div class="advanced-label">Repeat on</div>
-                                    <div class="weekday-options" id="edWeekdays"></div>
-                                </div>
-                                <div class="plan-row" id="edRepeatEndRow" hidden>
-                                    <label for="edRepeatEnd">End date (optional)</label>
-                                    <input type="date" id="edRepeatEnd">
-                                </div>
-                                <div class="skipped-row" id="edSkippedRow" hidden>
-                                    <div class="advanced-label">Skipped days <span class="skipped-hint">(click ✕ to bring a day back)</span></div>
-                                    <div class="skipped-list" id="edSkipped"></div>
+                                <div class="schedule-section">
+                                    <div class="plan-row">
+                                        <label for="edRepeatMode">Repeat</label>
+                                        <select id="edRepeatMode" class="repeat-select"></select>
+                                    </div>
+                                    <div id="edWeeklyOptions" class="ed-weekly" hidden>
+                                        <div class="advanced-label">Repeat on</div>
+                                        <div class="weekday-options" id="edWeekdays"></div>
+                                    </div>
+                                    <div class="plan-row" id="edRepeatEndRow" hidden>
+                                        <label for="edRepeatEnd">End date (optional)</label>
+                                        <input type="date" id="edRepeatEnd">
+                                    </div>
+                                    <div class="skipped-row" id="edSkippedRow" hidden>
+                                        <div class="advanced-label">Skipped days <span class="skipped-hint">(click ✕ to bring a day back)</span></div>
+                                        <div class="skipped-list" id="edSkipped"></div>
+                                    </div>
                                 </div>
                             </div>
                             <div class="note-color-row">

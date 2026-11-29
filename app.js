@@ -5662,10 +5662,11 @@ RemminStore.ready.then(() => {
         // the header says when the note is planned, so it is useful while folded too
         const note = noteById(state.currentNoteId);
         const d = note && parseDate(note.scheduledAt);
-        // no date yet: the hint stands next to "Scheduled"
-        $('scheduleHeader').firstElementChild.innerHTML = !d ? `Scheduled${note ? ' <span class="schedule-hint">· Not in the calendar yet. Pick a date to schedule this note.</span>' : ''}`
-            : escapeHtml(`Scheduled · ${d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' })} ${formatTime(note.scheduledAt)}` +
-              `${note.alarmEnabled ? ' · ⏰' : ''}${note.emailEnabled ? ' · ✉' : ''}${isRecurring(note) ? ' · ↻' : ''}`);
+        // next to "Scheduled", on one line: when, the repeat, alarm / email and the next dates (or a hint: no date yet)
+        const line = d ? scheduleLine(note) : note ? 'Not in the calendar yet. Pick a date to schedule this note.' : '';
+        const head = $('scheduleHeader').firstElementChild;
+        head.innerHTML = `Scheduled${line ? ` <span class="${d ? 'schedule-line' : 'schedule-hint'}">· ${escapeHtml(line)}</span>` : ''}`;
+        head.title = line;
         $('scheduleBody').style.display = collapsed ? 'none' : ''; // open: the layout of style.css (one column, or two rows on a wide screen)
         $('scheduleChevron').textContent = String.fromCharCode(collapsed ? 9656 : 9662);
     }
@@ -5809,7 +5810,7 @@ RemminStore.ready.then(() => {
                 `<button type="button" class="skipped-remove" data-key="${key}" title="Bring this day back">✕</button></span>`;
         }).join('');
 
-        $('scheduleSummary').innerHTML = scheduleSummaryHtml(note);
+        $('scheduleSummary').innerHTML = ''; // the overview is in the header now (one line)
         renderNoteColors(note);
     }
 
@@ -5864,20 +5865,12 @@ RemminStore.ready.then(() => {
         return `–${pad(e.getHours())}:${pad(e.getMinutes())}${next ? ' (next day)' : ''}`;
     }
 
-    // "When will this note show up?" overview
-    function scheduleSummaryHtml(note) {
-        if (!note) return '';
-        const base = parseDate(note.scheduledAt);
-        if (!base) return ''; // the hint is in the header ("Scheduled · Not in the calendar yet…")
-        const alarm = (note.alarmEnabled
-            ? '🔔 Alarm on (rings every minute until you stop it)'
-            : '🔕 No alarm') + (note.emailEnabled && note.emailTo ? ` · ✉️ Email to ${escapeHtml(note.emailTo)}` : '');
-        if (!isRecurring(note)) {
-            const passed = base.getTime() < Date.now();
-            // on one line: date, time, alarm
-            return `<div class="summary-line">📅 ${escapeHtml(formatOccurrence(base, true) + endText(note, base))}${passed ? ' <span class="dim">(passed)</span>' : ''}` +
-                ` <span class="dim">· ${alarm}</span></div>`;
-        }
+    // "When will this note show up?" in one line, for the header of Scheduled
+    function scheduleLine(note) {
+        const base = note && parseDate(note.scheduledAt);
+        if (!base) return '';
+        const alarm = (note.alarmEnabled ? '🔔 Alarm on' : '🔕 No alarm') + (note.emailEnabled && note.emailTo ? ` · ✉️ Email to ${note.emailTo}` : '');
+        if (!isRecurring(note)) return `📅 ${formatOccurrence(base, true)}${endText(note, base)}${base.getTime() < Date.now() ? ' (passed)' : ''} · ${alarm}`;
         const next = [];
         let t = Date.now();
         for (let i = 0; i < 4; i++) {
@@ -5887,11 +5880,8 @@ RemminStore.ready.then(() => {
             t = occ.getTime();
         }
         const until = note.repeatEndDate ? ` until ${formatDateTime(note.repeatEndDate + 'T00:00:00').slice(0, -6)}` : ', no end date';
-        return `<div class="summary-line">↻ ${escapeHtml(repeatLabel(repeatModeOf(note), base, note.repeatWeekdays))}${escapeHtml(until)}</div>` +
-            `<div class="summary-line dim">Starts ${escapeHtml(formatOccurrence(base, true) + endText(note, base))} · ${alarm}</div>` +
-            (next.length
-                ? `<div class="summary-line">Next: ${next.map((d) => `<span class="next-chip">${escapeHtml(formatOccurrence(d))}</span>`).join(' ')}</div>`
-                : '<div class="summary-line dim">No upcoming dates (the repeat has ended).</div>');
+        return `↻ ${repeatLabel(repeatModeOf(note), base, note.repeatWeekdays)}${until} · Starts ${formatOccurrence(base, true)}${endText(note, base)} · ${alarm} · ` +
+            (next.length ? `Next: ${next.map((d) => formatOccurrence(d)).join(', ')}` : 'No upcoming dates (the repeat has ended)');
     }
 
     $('edRepeatMode').addEventListener('change', scheduleChanged);

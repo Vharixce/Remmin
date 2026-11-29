@@ -149,7 +149,7 @@
                             </div>
                             <div class="step-row">
                                 <span title="How long “Snooze” waits before the alarm rings again">Snooze (min)</span>
-                                <input type="range" id="snoozeMinutes" min="1" max="60" value="5">
+                                <input type="range" id="snoozeMinutes" min="5" max="60" step="5" value="5">
                                 <span class="step-value" id="snoozeMinutesLabel">5</span>
                             </div>
                             <!-- Alarm / email and Repeat: on one line on a wide note (the repeat settings right of Repeat) -->
@@ -469,7 +469,7 @@
             </div>
             <div class="step-row">
                 <span title="How long “Snooze” waits before the alarm rings again">Snooze (min)</span>
-                <input type="range" id="planFromTreeSnooze" min="1" max="60" value="5">
+                <input type="range" id="planFromTreeSnooze" min="5" max="60" step="5" value="5">
                 <span class="step-value" id="planFromTreeSnoozeLabel">5</span>
             </div>
             <button class="btn advanced-toggle" id="advancedSettingsToggle" type="button" aria-expanded="false">Advanced settings</button>

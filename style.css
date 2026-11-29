@@ -2868,7 +2868,7 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
 @container (min-width: 700px) {
     .schedule-body {
         display: grid;
-        grid-template-columns: auto minmax(200px, 1fr);
+        grid-template-columns: auto minmax(min-content, 1fr);
         grid-template-areas: "times snooze" "line2 line2" "colour colour";
         column-gap: 18px; row-gap: 4px; align-items: center;
     }
@@ -2884,7 +2884,7 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
 }
 @container (min-width: 1250px) {
     .schedule-body {
-        grid-template-columns: auto minmax(220px, 1fr) auto;
+        grid-template-columns: auto minmax(min-content, 1fr) minmax(0, auto);
         grid-template-areas: "times snooze colour" "line2 line2 line2";
         padding-top: 8px;
     }
@@ -2907,3 +2907,8 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
     .schedule-body .schedule-row input[type="date"],
     .schedule-body .schedule-section input[type="date"] { width: 175px; }
 }
+/* Snooze: a short slider that fits next to the times (never over them); when it is tight the colours go on two lines */
+.schedule-body > .step-row { gap: 8px; min-width: 0; }
+.schedule-body > .step-row input[type="range"] { flex: 1 1 auto; width: 60px; min-width: 60px; max-width: 200px; }
+.schedule-body > .step-row .step-value { min-width: 18px; }
+.schedule-body .note-colors { flex-wrap: wrap; }

@@ -5718,8 +5718,8 @@ RemminStore.ready.then(() => {
         $('emailEnabled').disabled = false;
         $('emailEnabled').checked = note.emailEnabled;
         $('emailToLabel').textContent = note.emailEnabled && note.emailTo ? `→ ${note.emailTo}` : '';
-        $('snoozeMinutes').value = note.alarmSnoozeMinutes;
-        $('snoozeMinutesLabel').textContent = note.alarmSnoozeMinutes;
+        $('snoozeMinutes').value = note.alarmSnoozeMinutes; // in steps of 5 (5 – 60): the slider rounds older values
+        $('snoozeMinutesLabel').textContent = $('snoozeMinutes').value;
         updateEditorRepeatUi(note);
         applyScheduleCollapse();
     }

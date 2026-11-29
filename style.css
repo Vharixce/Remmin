@@ -3052,3 +3052,10 @@ body:has(> .med) .dialog-modal { z-index: 160; }
 /* audio: the window is as tall as what is in it */
 .med-audio .med-window { top: 8vh; bottom: auto; max-height: 84vh; }
 @media (max-width: 760px) { .med-audio .med-window { top: 0; bottom: 0; max-height: none; } }
+
+/* mini-player: a picture with see-through parts shows a checkerboard behind it */
+.mini-picture .mini-body img {
+    background-color: #e8e8e8;
+    background-image: conic-gradient(#bdbdbd 25%, transparent 0 50%, #bdbdbd 0 75%, transparent 0);
+    background-size: 16px 16px;
+}

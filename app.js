@@ -10553,7 +10553,31 @@ RemminStore.ready.then(() => {
         const [a, b] = e.sel;
         return (e.mode === 'keep' ? [[a, b]] : [[0, a], [b, e.dur]]).filter(([x, y]) => y - x > 0.05);
     };
-    const medOutLen = (e) => medSegments(e).reduce((t, [a, b]) => t + b - a, 0) / e.speed;
+    const medOutLen = (e) => medSegments(e).reduce((t, [a, b]) => t + b - a, 0) / Math.abs(e.speed);
+    // where a moment of the original ends up in the result (in seconds of the result)
+    function medOutTime(e, t) {
+        const segs = e.speed < 0 ? medSegments(e).slice().reverse() : medSegments(e);
+        let acc = 0;
+        for (const [a, b] of segs) {
+            if (e.speed < 0) { if (t > b) return acc / Math.abs(e.speed); if (t >= a) return (acc + b - t) / Math.abs(e.speed); }
+            else { if (t < a) return acc / Math.abs(e.speed); if (t <= b) return (acc + t - a) / Math.abs(e.speed); }
+            acc += b - a;
+        }
+        return acc / Math.abs(e.speed);
+    }
+    // 0 – 1: how far the sound / picture is faded in / out at a moment of the result
+    function medFade(e, outT, total = medOutLen(e)) {
+        let f = 1;
+        if (e.fadeIn) f = Math.min(f, outT / e.fadeIn);
+        if (e.fadeOut) f = Math.min(f, (total - outT) / e.fadeOut);
+        return Math.max(0, Math.min(1, f));
+    }
+    // a sound played backwards
+    function medReverseBuffer(buf) {
+        const out = new AudioBuffer({ length: buf.length, numberOfChannels: buf.numberOfChannels, sampleRate: buf.sampleRate });
+        for (let c = 0; c < buf.numberOfChannels; c++) { const d = buf.getChannelData(c).slice(); d.reverse(); out.copyToChannel(d, c); }
+        return out;
+    }
     const medChanged = (e) => e.sel[0] > 0.05 || e.sel[1] < e.dur - 0.05 || e.mode !== 'keep' || !!e.crop || e.rot || e.flipH || e.flipV ||
         e.speed !== 1 || e.vol !== 1 || e.fadeIn || e.fadeOut;
 
@@ -10573,6 +10597,7 @@ RemminStore.ready.then(() => {
                 <div class="med-stage-wrap">
                     <div class="med-stage">
                         ${kind === 'video' ? '<video class="med-video" playsinline preload="auto"></video>' : '<div class="med-audio-face"><div class="med-audio-icon">🎵</div><div class="med-audio-name"></div></div><audio class="med-video" preload="auto"></audio>'}
+                        ${kind === 'video' ? '<div class="med-fade"></div>' : ''}
                         <div class="med-crop" hidden><div class="med-crop-box"><span class="med-ch nw"></span><span class="med-ch ne"></span><span class="med-ch sw"></span><span class="med-ch se"></span></div></div>
                     </div>
                 </div>
@@ -10651,6 +10676,7 @@ RemminStore.ready.then(() => {
             return;
         }
         e.alive = false;
+        medRevStop(e);
         e.el.pause();
         e.el.removeAttribute('src');
         e.root.remove();
@@ -10688,8 +10714,9 @@ RemminStore.ready.then(() => {
             p.innerHTML = `<div class="med-row"><button type="button" class="med-chip${e.flipH ? ' on' : ''}" data-flip="h">⇋ Mirror left / right</button>` +
                 `<button type="button" class="med-chip${e.flipV ? ' on' : ''}" data-flip="v">⇵ Upside down</button></div>`;
         } else if (e.tool === 'speed') {
-            p.innerHTML = '<div class="med-row">' + [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3].map((s) => `<button type="button" class="med-chip${e.speed === s ? ' on' : ''}" data-speed="${s}">${s}×</button>`).join('') + '</div>' +
-                (e.kind === 'audio' ? '<div class="med-hint">Faster sounds higher, slower sounds lower.</div>' : '');
+            p.innerHTML = '<div class="med-row">' + [-1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3].map((s) => `<button type="button" class="med-chip${e.speed === s ? ' on' : ''}" data-speed="${s}" title="${s < 0 ? 'Backwards (reversed), at normal speed' : ''}">${s < 0 ? '−1× ⟲ reversed' : `${s}×`}</button>`).join('') + '</div>' +
+                (e.speed < 0 ? `<div class="med-hint">Plays backwards.${e.kind === 'video' ? ' The preview plays without sound (the result has the sound backwards too); making it takes a bit longer, picture by picture.' : ''}</div>`
+                    : e.kind === 'audio' ? '<div class="med-hint">Faster sounds higher, slower sounds lower.</div>' : '');
         } else if (e.tool === 'volume') {
             p.innerHTML = `<div class="med-row"><span class="med-lbl">Volume</span><input class="med-slider" data-k="vol" type="range" min="0" max="2" step="0.05" value="${e.vol}">` +
                 `<span class="med-val">${pct(e.vol)}</span><button type="button" class="med-chip${e.vol === 0 ? ' on' : ''}" data-mute="1">🔇 Mute</button></div>` +
@@ -10698,7 +10725,7 @@ RemminStore.ready.then(() => {
             const max = Math.max(0.5, Math.min(10, Math.floor(medOutLen(e) / 2 * 2) / 2));
             p.innerHTML = `<div class="med-row"><span class="med-lbl">Fade in</span><input class="med-slider" data-k="fadeIn" type="range" min="0" max="${max}" step="0.5" value="${Math.min(max, e.fadeIn)}"><span class="med-val">${e.fadeIn ? `${e.fadeIn} s` : 'off'}</span></div>` +
                 `<div class="med-row"><span class="med-lbl">Fade out</span><input class="med-slider" data-k="fadeOut" type="range" min="0" max="${max}" step="0.5" value="${Math.min(max, e.fadeOut)}"><span class="med-val">${e.fadeOut ? `${e.fadeOut} s` : 'off'}</span></div>` +
-                '<div class="med-hint">The sound gets louder at the start / softer at the end.</div>';
+                `<div class="med-hint">${e.kind === 'video' ? 'The picture comes up from black / goes to black, and the sound gets louder / softer.' : 'The sound gets louder at the start / softer at the end.'} Press ▶ to hear${e.kind === 'video' ? ' and see' : ''} it.</div>`;
         }
         // what comes out
         const len = medOutLen(e);
@@ -10726,7 +10753,7 @@ RemminStore.ready.then(() => {
     // rotate / flip / speed / volume in the preview; the crop box while cropping
     function medPreviewLook(e) {
         const el = e.el;
-        el.playbackRate = e.speed;
+        el.playbackRate = Math.abs(e.speed);
         el.volume = Math.min(1, e.vol);
         el.muted = e.vol === 0;
         if (e.kind !== 'video') return;
@@ -10823,24 +10850,36 @@ RemminStore.ready.then(() => {
         // play / pause (the preview skips what is cut away)
         const playBtn = q('.med-play');
         const startPlay = () => {
+            if (e.speed < 0) { medRevPlay(e); return; }
             const t = el.currentTime;
             if (e.mode === 'keep' && (t < e.sel[0] || t >= e.sel[1] - 0.05)) el.currentTime = e.sel[0];
             if (e.mode === 'cut' && t >= e.dur - 0.05) el.currentTime = 0;
             el.play().catch(() => {});
         };
-        playBtn.addEventListener('click', () => { if (el.paused) startPlay(); else el.pause(); });
+        playBtn.addEventListener('click', () => { if (e.rev) medRevStop(e); else if (el.paused) startPlay(); else el.pause(); });
         el.addEventListener('play', () => { playBtn.textContent = '⏸'; });
-        el.addEventListener('pause', () => { playBtn.textContent = '▶'; });
+        el.addEventListener('pause', () => { if (!e.rev) playBtn.textContent = '▶'; });
         if (e.kind === 'video') el.addEventListener('click', () => { if (e.tool !== 'crop') playBtn.click(); });
         const tick = () => {
             if (!e.alive) return;
-            const t = el.currentTime;
-            if (!el.paused) {
+            let t = el.currentTime;
+            if (e.rev) {
+                // backwards: the moment follows the clock
+                const pos = medRevPos(e);
+                if (pos === null) medRevStop(e);
+                else { t = pos; if (!el.seeking && Math.abs(el.currentTime - pos) > 0.06) el.currentTime = pos; }
+            } else if (!el.paused) {
                 if (e.mode === 'keep' && t >= e.sel[1]) { el.pause(); el.currentTime = e.sel[1]; }
                 else if (e.mode === 'cut' && t >= e.sel[0] && t < e.sel[1] - 0.02) el.currentTime = e.sel[1];
             }
-            q('.med-now').textContent = medFmt(el.currentTime);
-            q('.med-playhead').style.left = `${el.currentTime / e.dur * 100}%`;
+            // the fades in the preview: softer sound, and the picture from / to black
+            const f = (e.fadeIn || e.fadeOut) ? medFade(e, medOutTime(e, t)) : 1;
+            if (!e.rev) el.volume = Math.min(1, e.vol) * f;
+            else if (e.rev.gain) e.rev.gain.gain.value = e.vol * f;
+            const shade = q('.med-fade');
+            if (shade) shade.style.opacity = String(1 - f);
+            q('.med-now').textContent = medFmt(t);
+            q('.med-playhead').style.left = `${t / e.dur * 100}%`;
             requestAnimationFrame(tick);
         };
         requestAnimationFrame(tick);
@@ -10853,6 +10892,7 @@ RemminStore.ready.then(() => {
             const onSel = ev.target.closest('.med-sel');
             const t0 = timeAt(ev.clientX), s0 = e.sel.slice();
             const what = h ? (h.classList.contains('med-h-start') ? 'start' : 'end') : onSel ? 'move' : 'seek';
+            if (e.rev) medRevStop(e);
             if (what === 'seek') { el.currentTime = t0; }
             ev.preventDefault();
             try { tl.setPointerCapture(ev.pointerId); } catch (_) { /* ignore */ }
@@ -11023,6 +11063,7 @@ RemminStore.ready.then(() => {
 
     // the video: the chosen parts played into a recording, with crop / rotation / flip / speed / volume / fades
     async function medExportVideo(e) {
+        if (e.speed < 0) return medExportVideoReverse(e);
         const mime = ['video/mp4;codecs=avc1.42E01F,mp4a.40.2', 'video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
             .find((t) => window.MediaRecorder && MediaRecorder.isTypeSupported(t));
         if (!mime || !HTMLCanvasElement.prototype.captureStream) throw new Error('unsupported');
@@ -11060,7 +11101,7 @@ RemminStore.ready.then(() => {
         let cancelled = false;
         const total = medOutLen(e);
         const ui = compressProgress('Making the video…', () => { cancelled = true; v.pause(); if (rec.state !== 'inactive') rec.stop(); });
-        const draw = () => {
+        const draw = (f = 1) => {
             g.fillStyle = '#000';
             g.fillRect(0, 0, c.width, c.height);
             g.save();
@@ -11069,6 +11110,7 @@ RemminStore.ready.then(() => {
             g.scale(e.flipH ? -1 : 1, e.flipV ? -1 : 1);
             g.drawImage(v, sx, sy, sw, sh, -dw / 2, -dh / 2, dw, dh);
             g.restore();
+            if (f < 1) { g.fillStyle = `rgba(0, 0, 0, ${1 - f})`; g.fillRect(0, 0, c.width, c.height); } // the fade: from / to black
         };
         // the volume at a moment of the result (with the fades)
         const level = (t) => {
@@ -11085,7 +11127,7 @@ RemminStore.ready.then(() => {
             for (let i = 0; i < segs.length && !cancelled; i++) {
                 const [a, b] = segs[i];
                 await new Promise((r) => { v.onseeked = r; setTimeout(r, 4000); v.currentTime = a; });
-                draw();
+                draw(medFade(e, doneBefore, total));
                 if (gain) gain.gain.value = level(doneBefore);
                 if (rec.state === 'inactive') rec.start(1000); else rec.resume();
                 await v.play();
@@ -11094,8 +11136,8 @@ RemminStore.ready.then(() => {
                     const frame = () => {
                         if (cancelled) { resolve(); return; }
                         const t = v.currentTime;
-                        draw();
                         const outT = doneBefore + (t - a) / e.speed;
+                        draw(medFade(e, outT, total));
                         if (gain && ac) gain.gain.setTargetAtTime(level(outT), ac.currentTime, 0.015);
                         ui.set(outT / total, `Making the video… ${Math.round(outT / total * 100)}% (keep this tab open)`);
                         if (t >= b - 0.02 || v.ended) { resolve(); return; }
@@ -11114,6 +11156,173 @@ RemminStore.ready.then(() => {
         } finally {
             ui.close();
             if (ac) ac.close().catch(() => {});
+            stream.getTracks().forEach((t) => t.stop());
+            v.removeAttribute('src');
+        }
+        if (cancelled) throw new Error('cancelled');
+        const out = await blobToDataUrl(new Blob(chunks, { type: mime.split(';')[0] }));
+        if (!/^data:video\//.test(out)) throw new Error('failed');
+        return out;
+    }
+
+    /* ---- backwards (−1×) ---- */
+    // the preview: the moment goes back with the clock (a video can't play backwards; audio plays its reversed sound)
+    function medRevPlay(e) {
+        medRevStop(e);
+        e.el.pause();
+        const segs = medSegments(e).slice().reverse(); // the last part first
+        let t = e.el.currentTime;
+        let plan = [];
+        segs.forEach(([a, b]) => { if (a < t - 0.02) plan.push([a, Math.min(b, t)]); });
+        if (!plan.length) plan = segs.map(([a, b]) => [a, b]); // at the start: from the end again
+        const r = { plan, start: performance.now(), gain: null, ac: null };
+        if (e.kind === 'audio' && e.buffer) {
+            try {
+                if (!e.revBuf) e.revBuf = medReverseBuffer(e.buffer);
+                r.ac = new (window.AudioContext || window.webkitAudioContext)();
+                r.gain = r.ac.createGain();
+                r.gain.gain.value = e.vol;
+                r.gain.connect(r.ac.destination);
+                let when = r.ac.currentTime + 0.03;
+                plan.forEach(([a, b]) => {
+                    const src = r.ac.createBufferSource();
+                    src.buffer = e.revBuf;
+                    src.connect(r.gain);
+                    src.start(when, e.buffer.duration - b, b - a);
+                    when += b - a;
+                });
+                r.start = performance.now() + 30;
+            } catch (_) { /* no sound: the moment still moves */ }
+        }
+        e.el.muted = true;
+        e.rev = r;
+        e.q('.med-play').textContent = '⏸';
+    }
+    function medRevPos(e) {
+        const r = e.rev;
+        if (!r) return null;
+        let left = Math.max(0, (performance.now() - r.start) / 1000);
+        for (const [a, b] of r.plan) {
+            if (left < b - a) return b - left;
+            left -= b - a;
+        }
+        return null;
+    }
+    function medRevStop(e) {
+        const r = e.rev;
+        if (!r) return;
+        e.rev = null;
+        if (r.ac) r.ac.close().catch(() => {});
+        e.el.muted = e.vol === 0;
+        if (e.q && e.alive) e.q('.med-play').textContent = '▶';
+    }
+    // the video backwards: the pictures are fetched one by one (in small groups), then played into the recording
+    // with the sound backwards (the recording is paused while the next group is fetched)
+    async function medExportVideoReverse(e) {
+        const mime = ['video/mp4;codecs=avc1.42E01F,mp4a.40.2', 'video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
+            .find((t) => window.MediaRecorder && MediaRecorder.isTypeSupported(t));
+        if (!mime || !HTMLCanvasElement.prototype.captureStream) throw new Error('unsupported');
+        const v = document.createElement('video');
+        v.muted = true; v.playsInline = true; v.preload = 'auto';
+        v.src = e.url;
+        await new Promise((resolve, reject) => { v.onloadeddata = resolve; v.onerror = () => reject(new Error('cannot play')); });
+        const vw = v.videoWidth || e.vw, vh = v.videoHeight || e.vh;
+        const cr = e.crop || { x: 0, y: 0, w: 1, h: 1 };
+        const sx = Math.round(cr.x * vw), sy = Math.round(cr.y * vh), sw = Math.max(2, Math.round(cr.w * vw)), sh = Math.max(2, Math.round(cr.h * vh));
+        const k = Math.min(1, 1280 / Math.max(sw, sh)); // the pictures wait in memory: at most 1280 px
+        const dw = Math.max(2, Math.round(sw * k / 2) * 2), dh = Math.max(2, Math.round(sh * k / 2) * 2);
+        const turned = e.rot % 180 !== 0;
+        const c = document.createElement('canvas');
+        c.width = turned ? dh : dw; c.height = turned ? dw : dh;
+        const g = c.getContext('2d');
+        const stream = c.captureStream(0);
+        const track = stream.getVideoTracks()[0];
+        const ac = new (window.AudioContext || window.webkitAudioContext)();
+        await ac.resume();
+        let revBuf = null, bufDur = e.dur, gain = null;
+        try {
+            const raw = await (await fetch(e.url)).arrayBuffer();
+            const buf = await ac.decodeAudioData(raw);
+            bufDur = buf.duration;
+            revBuf = medReverseBuffer(buf);
+            gain = ac.createGain();
+            const dest = ac.createMediaStreamDestination();
+            gain.connect(dest);
+            dest.stream.getAudioTracks().forEach((t) => stream.addTrack(t));
+        } catch (_) { /* no sound in this video */ }
+        const bytes = (mediaData(e.opts.src) || '').length * 0.75;
+        const rate = Math.round(Math.max(1000000, Math.min(6000000, bytes * 8 / e.dur)));
+        const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: rate, audioBitsPerSecond: 128000 });
+        const chunks = [];
+        rec.ondataavailable = (ev) => { if (ev.data && ev.data.size) chunks.push(ev.data); };
+        const stopped = new Promise((resolve) => { rec.onstop = resolve; });
+        let cancelled = false;
+        const total = medOutLen(e);
+        const ui = compressProgress('Making the video backwards…', () => { cancelled = true; });
+        const FPS = 30, GROUP = 45;
+        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+        const seek = (t) => new Promise((r) => {
+            if (Math.abs(v.currentTime - t) < 0.001) { r(); return; }
+            const done = () => { v.removeEventListener('seeked', done); clearTimeout(to); r(); };
+            const to = setTimeout(done, 3000);
+            v.addEventListener('seeked', done);
+            v.currentTime = t;
+        });
+        const draw = (f) => {
+            g.fillStyle = '#000';
+            g.fillRect(0, 0, c.width, c.height);
+            g.save();
+            g.translate(c.width / 2, c.height / 2);
+            g.rotate(e.rot * Math.PI / 180);
+            g.scale(e.flipH ? -1 : 1, e.flipV ? -1 : 1);
+            g.drawImage(v, sx, sy, sw, sh, -dw / 2, -dh / 2, dw, dh);
+            g.restore();
+            if (f < 1) { g.fillStyle = `rgba(0, 0, 0, ${1 - f})`; g.fillRect(0, 0, c.width, c.height); }
+        };
+        try {
+            let outDone = 0;
+            for (const [a, b] of medSegments(e).slice().reverse()) {
+                const n = Math.max(1, Math.round((b - a) * FPS));
+                for (let i0 = 0; i0 < n && !cancelled; i0 += GROUP) {
+                    const m = Math.min(GROUP, n - i0);
+                    const frames = [];
+                    for (let i = 0; i < m && !cancelled; i++) {
+                        const outT = outDone + (i0 + i) / FPS;
+                        await seek(Math.max(a, b - (i0 + i + 0.5) / FPS));
+                        draw(medFade(e, outT, total));
+                        frames.push(await createImageBitmap(c));
+                        ui.set(outT / total, `Making the video backwards… ${Math.round(outT / total * 100)}% (keep this tab open)`);
+                    }
+                    if (cancelled) { frames.forEach((fr) => fr.close()); break; }
+                    // play this group into the recording, with its sound (backwards) at the same time
+                    const t0 = ac.currentTime + 0.05;
+                    const outT0 = outDone + i0 / FPS, len = m / FPS;
+                    if (revBuf) {
+                        const src = ac.createBufferSource();
+                        src.buffer = revBuf;
+                        src.connect(gain);
+                        gain.gain.setValueAtTime(e.vol * medFade(e, outT0, total), t0);
+                        gain.gain.linearRampToValueAtTime(e.vol * medFade(e, outT0 + len, total), t0 + len);
+                        src.start(t0, Math.max(0, bufDur - (b - i0 / FPS)), len);
+                    }
+                    while (ac.currentTime < t0) await sleep(2);
+                    if (rec.state === 'inactive') rec.start(1000); else rec.resume();
+                    for (let i = 0; i < m; i++) {
+                        while (ac.currentTime < t0 + i / FPS) await sleep(3);
+                        g.drawImage(frames[i], 0, 0);
+                        track.requestFrame();
+                    }
+                    while (ac.currentTime < t0 + len) await sleep(3);
+                    rec.pause();
+                    frames.forEach((fr) => fr.close());
+                }
+                if (cancelled) break;
+                outDone += b - a;
+            }
+            if (rec.state !== 'inactive') { rec.stop(); await stopped; }
+        } finally {
+            ui.close();
+            ac.close().catch(() => {});
             stream.getTracks().forEach((t) => t.stop());
             v.removeAttribute('src');
         }
@@ -11157,14 +11366,18 @@ RemminStore.ready.then(() => {
             gain.gain.setValueAtTime(fi ? 0 : e.vol, 0);
             if (fi) gain.gain.linearRampToValueAtTime(e.vol, fi);
             if (fo) { gain.gain.setValueAtTime(e.vol, Math.max(fi, total - fo)); gain.gain.linearRampToValueAtTime(0, total); }
+            // backwards: the reversed sound, its parts in the other order
+            const rev = e.speed < 0;
+            const from = rev ? medReverseBuffer(buf) : buf;
+            const parts = rev ? medSegments(e).slice().reverse().map(([a, b]) => [buf.duration - b, buf.duration - a]) : medSegments(e);
             let at = 0;
-            medSegments(e).forEach(([a, b]) => {
+            parts.forEach(([a, b]) => {
                 const s = off.createBufferSource();
-                s.buffer = buf;
-                s.playbackRate.value = e.speed;
+                s.buffer = from;
+                s.playbackRate.value = Math.abs(e.speed);
                 s.connect(gain);
                 s.start(at, a, b - a);
-                at += (b - a) / e.speed;
+                at += (b - a) / Math.abs(e.speed);
             });
             const rendered = await off.startRendering();
             ui.set(0.6, 'Making the audio… (storing it small)');

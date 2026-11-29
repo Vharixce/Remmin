@@ -3059,3 +3059,5 @@ body:has(> .med) .dialog-modal { z-index: 160; }
     background-image: conic-gradient(#bdbdbd 25%, transparent 0 50%, #bdbdbd 0 75%, transparent 0);
     background-size: 16px 16px;
 }
+/* the editor: the black layer for fades in the preview */
+.med-fade { position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; }

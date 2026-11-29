@@ -3061,3 +3061,12 @@ body:has(> .med) .dialog-modal { z-index: 160; }
 }
 /* the editor: the black layer for fades in the preview */
 .med-fade { position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; }
+
+/* Calendar: the date with its buttons, and the "Quick overview" (what is planned that day) below */
+.calendar-day-notes[hidden] { display: none; }
+.cal-month-mode .calendar-quick { order: 3; }
+.calendar-quick-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.calendar-quick-title { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; color: var(--text-dim); }
+.calendar-quick-count { font-size: 12px; color: var(--text-dim); }
+/* Week / Day: the date row is compact, like in Month */
+.calendar-pane:not(.cal-month-mode) #calendarDayNotes { padding: 8px 12px; min-height: 0; }

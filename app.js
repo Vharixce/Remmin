@@ -2021,6 +2021,9 @@ RemminStore.ready.then(() => {
         return src;
     }
     // reads dropped video files into the media store → their "media:<id>"; too big ones can be compressed first
+    // the file names of videos that were just read (media ref → "holiday.mp4"), for the mini-player title
+    const mediaFileNames = new Map();
+    function cleanFileName(n) { return String(n || '').replace(/[\u0000-\u001f]+/g, ' ').trim().slice(0, 120); }
     async function readVideoFiles(files) {
         const out = [];
         for (const f of files) {
@@ -2033,10 +2036,12 @@ RemminStore.ready.then(() => {
                         const data = await compressVideoToBytes(url, bytes, f.name);
                         if (data.length * 0.75 > VIDEO_MAX_MB * 1048576) { toast(`${f.name} is still too big after compressing`); continue; }
                         out.push(mediaIdFor(data));
+                        mediaFileNames.set(out[out.length - 1], cleanFileName(f.name));
                     } finally { URL.revokeObjectURL(url); }
                     continue;
                 }
                 out.push(mediaIdFor(await videoFileToDataUrl(f)));
+                mediaFileNames.set(out[out.length - 1], cleanFileName(f.name));
             } catch (err) {
                 if (err && err.message === 'cancelled') { toast('Compressing stopped'); continue; }
                 toast(`Could not add ${f.name}${err && err.message === 'unsupported' ? ': this browser cannot compress videos' : ''}`);
@@ -2708,10 +2713,10 @@ RemminStore.ready.then(() => {
             }
         };
     }
-    function pictureMenuActions(src, { place, remove, x, y, title }) {
+    function pictureMenuActions(src, { place, remove, x, y, title, name }) {
         const items = [
             ...(title ? [mediaTitleAction(title, 'picture')] : []),
-            { label: 'Keep in mini-player', icon: '🪟', run: () => openMiniPlayer('picture', src) },
+            { label: 'Keep in mini-player', icon: '🪟', run: () => openMiniPlayer('picture', src, { name: (title && title.value) || name || '' }) },
             { label: 'Copy picture', icon: '⧉', run: () => copyPictureSrc(src) }
         ];
         const now = fmtSize(sizeOfData(src));
@@ -2890,12 +2895,12 @@ RemminStore.ready.then(() => {
         });
     }
     // the same video options in Text, Collage and Draw
-    function videoMenuActions(src, { remove, sizes, sizeNow, sound, playing, loop, title, edit } = {}) {
+    function videoMenuActions(src, { remove, sizes, sizeNow, sound, playing, loop, title, edit, name } = {}) {
         const items = [
             ...(title ? [mediaTitleAction(title, 'video')] : []),
             ...(edit && isMediaRef(src) ? [{ label: 'Edit video… (trim, crop, rotate, speed)', icon: '✂️', run: edit }] : []),
             { label: 'Keep playing in mini-player', icon: '🪟', run: () => {
-                openMiniPlayer('video', src, { loop: !!(loop && loop.on) }); // first: it takes over the moment the video is at
+                openMiniPlayer('video', src, { loop: !!(loop && loop.on), name: (title && title.value) || name || '' }); // first: it takes over the moment the video is at
                 if (playing && playing.on) playing.toggle(); // a video in the drawing stops there
             } },
             { label: 'Copy video', icon: '⧉', run: () => copyVideo(src) }
@@ -2954,7 +2959,7 @@ RemminStore.ready.then(() => {
                 // an embedded YouTube / Vimeo video (only these two players are allowed)
                 if (child.tagName === 'DIV' && child.hasAttribute('data-video')) {
                     const src = child.getAttribute('data-video') || '';
-                    if (isVideoSrc(src)) child.replaceWith(videoBlock(doc, src, Number(child.getAttribute('data-w')), child.getAttribute('data-loop') === '1', child.getAttribute('data-title') || '')); else child.remove();
+                    if (isVideoSrc(src)) child.replaceWith(videoBlock(doc, src, Number(child.getAttribute('data-w')), child.getAttribute('data-loop') === '1', child.getAttribute('data-title') || '', child.getAttribute('data-name') || '')); else child.remove();
                     return;
                 }
                 clean(child);
@@ -3005,7 +3010,7 @@ RemminStore.ready.then(() => {
                     return;
                 }
                 [...child.attributes].forEach((attr) => {
-                    const keep = child.tagName === 'IMG' && (attr.name === 'style' || attr.name === 'alt' || attr.name === 'data-title' ||
+                    const keep = child.tagName === 'IMG' && (attr.name === 'style' || attr.name === 'alt' || attr.name === 'data-title' || attr.name === 'data-name' ||
                         (attr.name === 'src' && (/^data:image\/(png|jpe?g|gif|webp);base64,/i.test(attr.value) || KLIPY_SRC_RE.test(attr.value))));
                     if (!keep) child.removeAttribute(attr.name);
                 });
@@ -3014,6 +3019,8 @@ RemminStore.ready.then(() => {
                     // 🏷 the title shown under the picture
                     const ttl = (child.getAttribute('data-title') || '').replace(/\s+/g, ' ').trim().slice(0, 200);
                     if (ttl) child.setAttribute('data-title', ttl); else child.removeAttribute('data-title');
+                    const nm = cleanFileName(child.getAttribute('data-name'));
+                    if (nm) child.setAttribute('data-name', nm); else child.removeAttribute('data-name');
                     const m = /width:\s*(\d{1,3}(?:\.\d+)?)%/.exec(child.getAttribute('style') || '');
                     if (m) child.setAttribute('style', `width:${Math.min(100, Number(m[1]))}%`);
                     else child.removeAttribute('style');
@@ -3587,6 +3594,7 @@ RemminStore.ready.then(() => {
                     const picSrc = await pictureFileToStorable(file);
                     if (!picSrc) continue;
                     const line = pictureLine(picSrc);
+                    if (typeof file !== 'string' && file.name) line.querySelector('img').setAttribute('data-name', cleanFileName(file.name));
                     if (at.inline) {
                         const img = line.querySelector('img');
                         placeInline(img, at); // next to the other picture(s)
@@ -3889,6 +3897,7 @@ RemminStore.ready.then(() => {
                 actions: () => (one ? pictureMenuActions(src, {
                     x: null, y: null,
                     title: textPicTitle(one),
+                    name: one.getAttribute('data-name') || '',
                     place: (nsrc) => { if (!editorEl.contains(one)) return; recordText(); one.src = nsrc; markTextChanged(); updateTextCtx(); },
                     remove: () => { recordText(); selectImage(null); one.remove(); markTextChanged(); }
                 }) : [])
@@ -3984,12 +3993,13 @@ RemminStore.ready.then(() => {
                 }
             },
             remove: () => { recordText(); video.remove(); markTextChanged(); },
+            name: video.getAttribute('data-name') || '',
             edit: () => openMediaEditor({
                 kind: 'video', src, name: video.getAttribute('data-title') || 'Video',
                 onSave: (out) => {
                     if (!editorEl.contains(video)) return;
                     recordText();
-                    const box = videoBlock(document, mediaIdFor(out), Number(video.getAttribute('data-w')), video.getAttribute('data-loop') === '1', video.getAttribute('data-title') || '');
+                    const box = videoBlock(document, mediaIdFor(out), Number(video.getAttribute('data-w')), video.getAttribute('data-loop') === '1', video.getAttribute('data-title') || '', video.getAttribute('data-name') || '');
                     video.replaceWith(box);
                     hydrateLocalVideos(box);
                     markTextChanged();
@@ -4010,6 +4020,7 @@ RemminStore.ready.then(() => {
             menuAt(e.clientX, e.clientY, 'Picture', pictureMenuActions(img.getAttribute('src') || '', {
                 x: e.clientX, y: e.clientY,
                 title: textPicTitle(img),
+                name: img.getAttribute('data-name') || '',
                 place: (src) => { if (!editorEl.contains(img)) return; recordText(); img.src = src; markTextChanged(); },
                 remove: () => { recordText(); selectImage(null); img.remove(); markTextChanged(); }
             }));
@@ -4425,7 +4436,7 @@ RemminStore.ready.then(() => {
             'allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen" referrerpolicy="strict-origin-when-cross-origin"></iframe>';
     }
     // w: width in % of the note (empty = the normal size)
-    function videoBlock(doc, src, w, loop = false, title = '') {
+    function videoBlock(doc, src, w, loop = false, title = '', name = '') {
         const box = doc.createElement('div');
         box.className = `video-embed${isMediaRef(src) ? ' local' : ''}`;
         box.setAttribute('data-video', src);
@@ -4435,6 +4446,8 @@ RemminStore.ready.then(() => {
         if (loop && isMediaRef(src)) box.setAttribute('data-loop', '1');
         box.innerHTML = `${videoFrameHtml(src, loop)}<span class="ve-handle" title="Drag to resize"></span>`;
         setVideoBlockTitle(box, title);
+        const nm = cleanFileName(name); // the file name (for the mini-player)
+        if (nm) box.setAttribute('data-name', nm);
         return box;
     }
     // 🏷 the title under a video in the text
@@ -4509,7 +4522,7 @@ RemminStore.ready.then(() => {
         if (!noteById(state.currentNoteId) || !src) return;
         recordText();
         const point = at || caretPoint();
-        const block = videoBlock(document, src);
+        const block = videoBlock(document, src, undefined, false, '', mediaFileNames.get(src) || '');
         placeLine(block, point.inline ? { before: point.line && point.line.nextSibling } : point);
         markTextChanged();
         return block;
@@ -5794,6 +5807,15 @@ RemminStore.ready.then(() => {
     // "Scheduled" is folded whenever a note is opened (also after a reload); it stays open only
     // for the note you unfolded it in
     let scheduleOpenFor = null, scheduleNoteShown = null;
+    // a note opened from the Calendar: its Scheduled card is unfolded
+    function openNoteFromCalendar(id) {
+        setTab('note');
+        selectNote(id);
+        if (state.currentNoteId !== id) return;
+        scheduleNoteShown = id;
+        scheduleOpenFor = id;
+        applyScheduleCollapse();
+    }
     function applyScheduleCollapse() {
         if (state.currentNoteId !== scheduleNoteShown) { scheduleNoteShown = state.currentNoteId; scheduleOpenFor = null; } // another note: folded
         const collapsed = !state.currentNoteId || scheduleOpenFor !== state.currentNoteId;
@@ -6418,9 +6440,12 @@ RemminStore.ready.then(() => {
 
     function renderCalendarDay() {
         const host = $('calendarDayNotes');
+        const quick = $('calendarQuick'); // the "Quick overview": what is planned on the chosen day
         const day = state.calendarDay;
+        quick.hidden = !day;
         if (!day) {
             host.innerHTML = '<div class="calendar-hint">Click a day to view scheduled notes.</div>';
+            quick.innerHTML = '';
             return;
         }
         const notes = notesOnDay(day);
@@ -6430,13 +6455,15 @@ RemminStore.ready.then(() => {
             `<div class="calendar-day-buttons">` +
             `<button class="btn calendar-pick-note" id="calendarPickNote" type="button" title="Put an existing note on this day">Add existing</button>` +
             `<button class="btn btn-primary calendar-add-note" id="calendarAddNote" type="button" title="New note on this day">+ Note</button></div></div>`;
-        // Month: only the date and the buttons; the notes show in the time grid below
-        if (calView() === 'month') { host.innerHTML = head; return; }
+        host.innerHTML = head;
         const holidayHtml = holidays.map((h) => `<div class="holiday-item">
                     <div class="holiday-name">${escapeHtml(h.name)}${h.locals.length ? ` <span class="holiday-local">${escapeHtml(h.locals.join(' / '))}</span>` : ''}</div>
                     <div class="calendar-note-time">${escapeHtml(h.sets.join(', '))} ${h.obs ? 'observance (not a day off)' : 'holiday'}</div>
                 </div>`).join('');
-        host.innerHTML = head + holidayHtml + (notes.length
+        const count = notes.length + holidays.length;
+        quick.innerHTML = `<div class="calendar-quick-head"><span class="calendar-quick-title">Quick overview</span>` +
+            `<span class="calendar-quick-count">${count ? `${notes.length} note${notes.length === 1 ? '' : 's'}${holidays.length ? ` · ${holidays.length} holiday${holidays.length === 1 ? '' : 's'}` : ''}` : ''}</span></div>` +
+            holidayHtml + (notes.length
             ? notes.map((n) => `<div class="calendar-note-item${n.color ? ' colored' : ''}" draggable="true" data-note-id="${n.id}" style="${n.color ? `border-left-color:${n.color}` : ''}" title="Click to open – drag to another day">
                     <button class="more-btn cal-more" data-note-id="${n.id}" type="button" title="More" aria-label="More">⋯</button>
                     <span class="item-actions">
@@ -6666,7 +6693,7 @@ RemminStore.ready.then(() => {
     // the options of a note in the Week / Day view (right-click)
     function ctNoteActions(note, day) {
         return [
-            { label: 'Open note', icon: '📄', run: () => { setTab('note'); selectNote(note.id); } },
+            { label: 'Open note', icon: '📄', run: () => openNoteFromCalendar(note.id) },
             { label: 'Change date / time…', icon: '🕐', run: () => openPlanFromTreeModal(note.id, day) },
             { label: 'Remove from date', icon: '✖', run: () => removeFromDate(note.id, day) },
             { label: 'Rename', icon: '✎', run: () => renameNote(note.id) },
@@ -6682,8 +6709,7 @@ RemminStore.ready.then(() => {
         }
         const item = e.target.closest('.ct-event, .ct-chip');
         if (item) {
-            setTab('note');
-            selectNote(item.dataset.noteId);
+            openNoteFromCalendar(item.dataset.noteId);
             return;
         }
         const head = e.target.closest('.ct-dayhead');
@@ -7816,8 +7842,7 @@ RemminStore.ready.then(() => {
         const chip = e.target.closest('.calendar-chip');
         // on a phone the labels fill the whole day, so a tap selects the day (open notes from the list below)
         if (chip && !isMobile()) {
-            setTab('note');
-            selectNote(chip.dataset.noteId);
+            openNoteFromCalendar(chip.dataset.noteId);
             return;
         }
         const cell = e.target.closest('.calendar-day');
@@ -7841,11 +7866,11 @@ RemminStore.ready.then(() => {
         if (!chip) return;
         startCalendarDrag(e, chip.dataset.noteId, chip.closest('.calendar-day').dataset.date);
     });
-    $('calendarDayNotes').addEventListener('dragstart', (e) => {
+    ['calendarDayNotes', 'calendarQuick'].forEach((id) => $(id).addEventListener('dragstart', (e) => {
         const item = e.target.closest('.calendar-note-item');
         if (!item || !state.calendarDay) return;
         startCalendarDrag(e, item.dataset.noteId, dayKey(state.calendarDay));
-    });
+    }));
     document.addEventListener('dragend', () => {
         draggedCalendarNote = null;
         document.querySelectorAll('.calendar-day.drag-over').forEach((el) => el.classList.remove('drag-over'));
@@ -7998,7 +8023,8 @@ RemminStore.ready.then(() => {
     $('notePickerClose').addEventListener('click', closeModals);
     $('notePickerBackdrop').addEventListener('click', closeModals);
 
-    $('calendarDayNotes').addEventListener('click', (e) => {
+    // the date with its buttons, and the Quick overview below it
+    ['calendarDayNotes', 'calendarQuick'].forEach((id) => $(id).addEventListener('click', (e) => {
         if (e.target.closest('#calendarPickNote')) { openNotePicker(); return; }
         if (e.target.closest('#calendarAddNote')) {
             const d = state.calendarDay;
@@ -8013,7 +8039,7 @@ RemminStore.ready.then(() => {
             const day = state.calendarDay;
             if (!note) return;
             showActionSheet(note.title.trim() || 'Untitled', [
-                { label: 'Open note', run: () => { setTab('note'); selectNote(note.id); } },
+                { label: 'Open note', run: () => openNoteFromCalendar(note.id) },
                 { label: 'Change date / time…', run: () => openPlanFromTreeModal(note.id, day || new Date()) },
                 { label: 'Remove from date', run: () => removeFromDate(note.id, day) },
                 { label: 'Rename', run: () => renameNote(note.id) },
@@ -8029,9 +8055,8 @@ RemminStore.ready.then(() => {
         if (del) { deleteNote(del.dataset.noteId); return; }
         const item = e.target.closest('.calendar-note-item');
         if (!item) return;
-        setTab('note');
-        selectNote(item.dataset.noteId);
-    });
+        openNoteFromCalendar(item.dataset.noteId);
+    }));
 
     const planModal = $('planFromTreeModal');
     const planBackdrop = $('planFromTreeBackdrop');
@@ -13072,6 +13097,7 @@ RemminStore.ready.then(() => {
         return pictureMenuActions(it.src, {
             x, y,
             title: cbTitle(it),
+            name: it.name || '',
             place: (src) => { if (!cb.items.includes(it)) return; cbRecord(); it.src = src; cbRender(); cbSave(); },
             remove: () => { cb.sel = new Set([it.id]); cbDelete(); }
         });
@@ -13079,6 +13105,7 @@ RemminStore.ready.then(() => {
     function cbVidActions(it) {
         return videoMenuActions(it.src, {
             title: cbTitle(it),
+            name: it.name || '',
             edit: () => openMediaEditor({
                 kind: 'video', src: it.src, name: it.title || 'Video',
                 onSave: (out) => {
@@ -13160,7 +13187,8 @@ RemminStore.ready.then(() => {
         if (!note || isPrivateLocked(note)) return;
         const p = at || cbViewCenter();
         cbRecord();
-        cbAdd({ type: 'video', x: p.x - 240, y: p.y - 146, w: 480, h: 292, src });
+        const name = mediaFileNames.get(src);
+        cbAdd({ type: 'video', x: p.x - 240, y: p.y - 146, w: 480, h: 292, src, ...(name ? { name } : {}) });
         cbRender();
         cbSave();
     }
@@ -13183,7 +13211,8 @@ RemminStore.ready.then(() => {
                 const nw = img.naturalWidth || 300, nh = img.naturalHeight || 200;
                 const w = Math.min(400, nw), h = w * nh / nw;
                 if (!recorded) { cbRecord(); recorded = true; }
-                added.push(cbAdd({ type: 'image', x: p.x - w / 2 + offset, y: p.y - h / 2 + offset, w, h, src }, false).id);
+                const name = typeof file !== 'string' && file.name ? cleanFileName(file.name) : '';
+                added.push(cbAdd({ type: 'image', x: p.x - w / 2 + offset, y: p.y - h / 2 + offset, w, h, src, ...(name ? { name } : {}) }, false).id);
                 offset += 30;
             } catch (err) {
                 toast(`Could not load image: ${file.name}`);

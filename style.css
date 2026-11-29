@@ -2598,3 +2598,6 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
     .app.hubs-collapsed:not(.sidebar-right) .topbar { padding-right: 58px; }
     .app.hubs-collapsed.sidebar-right .topbar { padding-left: 58px; }
 }
+
+/* the Explorer's header and the top bar next to it are equally tall (the collapse / expand buttons sit 10px from the top in both) */
+.sidebar-header, .topbar { height: 53px; min-height: 53px; padding-top: 0; padding-bottom: 0; box-sizing: border-box; }

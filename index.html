@@ -127,6 +127,7 @@
                             <button class="toggle-btn" id="modeCollage">Collage</button>
                             <button class="toggle-btn" id="modeDraw">Draw</button>
                             <button class="toggle-btn" id="modeProject">Project</button>
+                            <button class="toggle-btn" id="modeFiles">File Drive</button>
                             <button class="toggle-btn add-window-btn" id="addWindowBtn" type="button" title="Add a window to this note (right-click a window to remove it)" hidden>+</button>
                         </div>
                     </div>
@@ -316,6 +317,20 @@
 
                     <div class="editor-body">
                         <div id="noteContent" class="text-editor rich-editor" contenteditable="true" spellcheck="true" data-placeholder="Write your note here..."></div>
+                        <div class="drive-board" id="driveBoard" style="display:none;">
+                            <div class="drive-bar">
+                                <div class="drive-path" id="drivePath"></div>
+                                <span class="drive-info" id="driveInfo"></span>
+                                <span class="drive-btns">
+                                    <button class="tool-btn" type="button" id="driveNewFolder" title="Make a folder here">📁 New folder</button>
+                                    <button class="tool-btn" type="button" id="driveUploadBtn" title="Upload files to this folder (or drop them on this window)">⬆ Upload</button>
+                                    <input type="file" id="driveUploadInput" multiple hidden>
+                                    <button class="tool-btn" type="button" id="driveDownloadAll" title="Download everything in the File Drive as one .zip">⬇ Download All</button>
+                                </span>
+                            </div>
+                            <div class="drive-list" id="driveList"></div>
+                            <div class="drive-drop-hint">Drop to upload</div>
+                        </div>
                         <div class="project-board" id="projectBoard" style="display:none;">
                             <div class="pj-bar">
                                 <button class="tool-btn" type="button" id="pjUndo" title="Undo (Ctrl+Z)" disabled>↶</button>
@@ -431,7 +446,11 @@
             </div>
             <div class="plan-row">
                 <label for="planFromTreeTime">Time</label>
-                <input type="time" id="planFromTreeTime" step="1">
+                <div class="schedule-row plan-times">
+                    <input type="time" id="planFromTreeTime" step="1" aria-label="Start time" title="Start time">
+                    <span class="schedule-dash" aria-hidden="true">–</span>
+                    <input type="time" id="planFromTreeEndTime" aria-label="End time" title="End time (standard: 1 hour after the start)">
+                </div>
             </div>
             <div class="check-row-group">
                 <label class="check-row"><input type="checkbox" id="planFromTreeAlarm"> Alarm</label>

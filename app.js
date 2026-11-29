@@ -374,7 +374,8 @@ RemminStore.ready.then(() => {
         const out = {};
         if (!m || typeof m !== 'object' || Array.isArray(m)) return out;
         Object.entries(m).forEach(([k, v]) => {
-            if (/^[a-z0-9]{4,40}$/.test(k) && typeof v === 'string' && /^data:(?:video|audio)\/[\w.+-]+(?:;[\w=.+-]+)*;base64,/i.test(v.slice(0, 120))) out[k] = v;
+            // videos, audio, and files of any kind (File Drive)
+            if (/^[a-z0-9]{4,40}$/.test(k) && typeof v === 'string' && /^data:[\w.+-]+\/[\w.+-]+(?:;[\w=.+-]+)*;base64,/i.test(v.slice(0, 200))) out[k] = v;
         });
         return out;
     }
@@ -715,6 +716,7 @@ RemminStore.ready.then(() => {
         const wd = WEEKDAY_FULL[(base.getDay() + 6) % 7];
         switch (mode) {
             case 'weekly':
+                if (weekdays && weekdays.length === 7) return 'Every day';
                 return weekdays && weekdays.length
                     ? `Weekly on ${weekdays.slice().sort().map((i) => WEEKDAY_FULL[i].slice(0, 3)).join(', ')}`
                     : 'Weekly on selected days';
@@ -1646,6 +1648,7 @@ RemminStore.ready.then(() => {
             state.draw.strokes = [];
             loadCollage(null);
             loadProject(null);
+            loadDrive(null);
             updateScheduleUi(null);
             setMode('text');
             return;
@@ -1668,6 +1671,7 @@ RemminStore.ready.then(() => {
         state.draw.strokes = note.strokes.map(copyStroke);
         loadCollage(note);
         loadProject(note);
+        loadDrive(note);
 
         setMode(state.prefs.mode);
         fitCanvas();
@@ -1753,6 +1757,7 @@ RemminStore.ready.then(() => {
         stopVoicePlayback();
         loadCollage(null);
         loadProject(null);
+        loadDrive(null);
         editorEl.innerHTML = '';
         $('noteTitle').value = '';
         state.draw.strokes = [];
@@ -5749,9 +5754,19 @@ RemminStore.ready.then(() => {
         box.addEventListener('click', (e) => { if (e.detail > 0 && e.target.closest('.weekday-chip')) e.preventDefault(); });
     }
 
+    // "Every day": all seven days at once
+    const EVERY_DAY_BTN = '<button type="button" class="every-day-btn" title="Select all days">Every day</button>';
+    function everyDayButton(box) {
+        box.addEventListener('click', (e) => {
+            if (!e.target.closest('.every-day-btn')) return;
+            box.querySelectorAll('input[type="checkbox"]').forEach((i) => { i.checked = true; });
+            box.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+    }
     $('edWeekdays').innerHTML = WEEKDAY_SHORT.map((letter, index) =>
         `<label class="weekday-chip" title="${WEEKDAY_FULL[index]}"><input type="checkbox" value="${index}" aria-label="${WEEKDAY_FULL[index]}"><span>${letter}</span></label>`
-    ).join('');
+    ).join('') + EVERY_DAY_BTN;
+    everyDayButton($('edWeekdays'));
 
     function availableRepeatModes(base) {
         const modes = ['none', 'weekly', 'monthlyDate', 'monthlyWeekday'];
@@ -7897,7 +7912,8 @@ RemminStore.ready.then(() => {
 
     $('weekdayOptions').innerHTML = WEEKDAY_SHORT.map((letter, index) =>
         `<label class="weekday-chip" title="${WEEKDAY_FULL[index]}"><input type="checkbox" value="${index}" aria-label="${WEEKDAY_FULL[index]}"><span>${letter}</span></label>`
-    ).join('');
+    ).join('') + EVERY_DAY_BTN;
+    everyDayButton($('weekdayOptions'));
     $('advancedSettingsToggle').addEventListener('click', () => {
         const panel = $('advancedSettings');
         panel.hidden = !panel.hidden;
@@ -7952,6 +7968,8 @@ RemminStore.ready.then(() => {
         }
         $('planFromTreeDate').value = `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`;
         $('planFromTreeTime').value = timeStr;
+        pendingPlan.dur = noteDurationMin(note);
+        planSetEnd();
         $('planFromTreeAlarm').checked = note.alarmEnabled;
         $('planFromTreeSnooze').value = note.alarmSnoozeMinutes || 5;
         $('planFromTreeSnoozeLabel').textContent = $('planFromTreeSnooze').value;
@@ -7967,6 +7985,24 @@ RemminStore.ready.then(() => {
         renderPlanExtras();
         planModal.classList.add('active');
     }
+
+    // the end time follows the start time (it keeps the length); a new end time changes the length
+    function planSetEnd() {
+        if (!pendingPlan) return;
+        const [h, m] = ($('planFromTreeTime').value || '09:00').split(':').map(Number);
+        const t = (h * 60 + (m || 0) + pendingPlan.dur) % 1440;
+        $('planFromTreeEndTime').value = `${pad(Math.floor(t / 60))}:${pad(t % 60)}`;
+    }
+    $('planFromTreeTime').addEventListener('change', planSetEnd);
+    $('planFromTreeEndTime').addEventListener('change', () => {
+        if (!pendingPlan) return;
+        const v = $('planFromTreeEndTime').value;
+        if (!v) { pendingPlan.dur = 60; planSetEnd(); return; }
+        const mins = (x) => { const [h, m] = x.split(':').map(Number); return h * 60 + (m || 0); };
+        let d = mins(v) - mins($('planFromTreeTime').value || '09:00');
+        if (d <= 0) d += 1440;
+        pendingPlan.dur = d;
+    });
 
     function renderPlanExtras() {
         if (!pendingPlan) return;
@@ -8046,6 +8082,7 @@ RemminStore.ready.then(() => {
         }
         note.alarmEnabled = $('planFromTreeAlarm').checked;
         note.alarmSnoozeMinutes = Number($('planFromTreeSnooze').value);
+        if (pendingPlan.dur === 60) delete note.durationMin; else note.durationMin = pendingPlan.dur;
         const mode = $('repeatMode').value;
         const weekdays = [...$('weekdayOptions').querySelectorAll('input:checked')].map((el) => Number(el.value));
         if (mode === 'weekly' && !weekdays.length) {
@@ -9553,15 +9590,16 @@ RemminStore.ready.then(() => {
         $('brushSizeLabel').textContent = state.draw.size;
     });
 
-    /* ---- the windows of a note (Text, Collage, Draw, Project): a new note has none, + adds them ---- */
-    const ALL_WINDOWS = ['text', 'collage', 'draw', 'project'];
-    const WINDOW_INFO = { text: ['Text', '📝'], collage: ['Collage', '🧩'], draw: ['Draw', '✏️'], project: ['Project', '📋'] };
-    // older notes (from before windows existed) have all four
-    const noteWindows = (note) => (note && Array.isArray(note.windows) ? ALL_WINDOWS.filter((w) => note.windows.includes(w)) : ALL_WINDOWS.slice());
+    /* ---- the windows of a note (Text, Collage, Draw, Project, File Drive): a new note has none, + adds them ---- */
+    const ALL_WINDOWS = ['text', 'collage', 'draw', 'project', 'files'];
+    const WINDOW_INFO = { text: ['Text', '📝'], collage: ['Collage', '🧩'], draw: ['Draw', '✏️'], project: ['Project', '📋'], files: ['File Drive', '🗂'] };
+    const WINDOW_TABS = ['modeText', 'modeCollage', 'modeDraw', 'modeProject', 'modeFiles'];
+    // older notes (from before windows existed) have the first four
+    const noteWindows = (note) => (note && Array.isArray(note.windows) ? ALL_WINDOWS.filter((w) => note.windows.includes(w)) : ALL_WINDOWS.filter((w) => w !== 'files'));
     function updateWindowTabs(note) {
         const wins = noteWindows(note);
         const show = (id, w) => { $(id).hidden = !wins.includes(w); };
-        show('modeText', 'text'); show('modeCollage', 'collage'); show('modeDraw', 'draw'); show('modeProject', 'project');
+        show('modeText', 'text'); show('modeCollage', 'collage'); show('modeDraw', 'draw'); show('modeProject', 'project'); show('modeFiles', 'files');
         $('addWindowBtn').hidden = !note || wins.length === ALL_WINDOWS.length;
         $('addWindowBtn').classList.toggle('big', !!note && !wins.length);
     }
@@ -9594,7 +9632,7 @@ RemminStore.ready.then(() => {
             .map((w) => ({ label: WINDOW_INFO[w][0], icon: WINDOW_INFO[w][1], run: () => addWindow(w) })));
     });
     // right-click a window tab: remove it from this note
-    ['modeText', 'modeCollage', 'modeDraw', 'modeProject'].forEach((id) => $(id).addEventListener('contextmenu', (e) => {
+    WINDOW_TABS.forEach((id) => $(id).addEventListener('contextmenu', (e) => {
         const note = noteById(state.currentNoteId);
         if (!note) return;
         e.preventDefault();
@@ -9603,16 +9641,16 @@ RemminStore.ready.then(() => {
     }));
 
     function setMode(mode) {
-        if (!['text', 'collage', 'project', 'draw', 'grid'].includes(mode)) mode = 'text';
+        if (!['text', 'collage', 'project', 'draw', 'grid', 'files'].includes(mode)) mode = 'text';
         // only the windows this note has (Grid is part of Draw)
         const winNote = noteById(state.currentNoteId);
         const wins = noteWindows(winNote);
         updateWindowTabs(winNote);
         const noWindows = !!winNote && !wins.length;
         if (noWindows) {
-            ['collageBoard', 'collageToolbar', 'projectBoard', 'textToolbar', 'drawToolbar', 'gridToolbar', 'zoomHint'].forEach((id) => { $(id).style.display = 'none'; });
+            ['collageBoard', 'collageToolbar', 'projectBoard', 'driveBoard', 'textToolbar', 'drawToolbar', 'gridToolbar', 'zoomHint'].forEach((id) => { $(id).style.display = 'none'; });
             editorEl.style.display = 'none'; drawContainer.style.display = 'none'; gridContainer.style.display = 'none';
-            ['modeText', 'modeCollage', 'modeDraw', 'modeProject'].forEach((id) => $(id).classList.remove('active'));
+            WINDOW_TABS.forEach((id) => $(id).classList.remove('active'));
             return;
         }
         if (winNote && !wins.includes(mode === 'grid' ? 'draw' : mode)) mode = wins.includes(state.prefs.mode === 'grid' ? 'draw' : state.prefs.mode) ? state.prefs.mode : wins[0];
@@ -9626,6 +9664,8 @@ RemminStore.ready.then(() => {
         $('collageToolbar').style.display = mode === 'collage' ? 'block' : 'none';
         $('modeProject').classList.toggle('active', mode === 'project');
         $('projectBoard').style.display = mode === 'project' ? 'block' : 'none';
+        $('modeFiles').classList.toggle('active', mode === 'files');
+        $('driveBoard').style.display = mode === 'files' ? 'flex' : 'none';
         $('modeDraw').classList.toggle('active', mode === 'draw' || mode === 'grid'); // Grid lives inside Draw
         editorEl.style.display = mode === 'text' ? 'block' : 'none';
         $('textToolbar').style.display = mode === 'text' ? 'block' : 'none';
@@ -9633,7 +9673,7 @@ RemminStore.ready.then(() => {
         $('drawToolbar').style.display = mode === 'draw' ? 'block' : 'none';
         gridContainer.style.display = mode === 'grid' ? 'block' : 'none';
         $('gridToolbar').style.display = mode === 'grid' ? 'block' : 'none';
-        $('zoomHint').style.display = mode === 'text' || mode === 'project' ? 'none' : 'block';
+        $('zoomHint').style.display = mode === 'text' || mode === 'project' || mode === 'files' ? 'none' : 'block';
         $('zoomHint').textContent = mode === 'collage'
             ? 'Ctrl + scroll to zoom · Shift + scroll to move sideways · drag with the middle mouse button (or hold Space) to move · double-click to add a sticky note · pinch with two fingers on a phone'
             : 'Pinch with two fingers to zoom and move · on a computer: Ctrl + scroll to zoom, Shift + scroll to move sideways, middle mouse button to move';
@@ -9653,6 +9693,468 @@ RemminStore.ready.then(() => {
     $('modeGrid').addEventListener('click', () => setMode('grid'));
     $('gridBack').addEventListener('click', () => setMode('draw'));
     $('modeProject').addEventListener('click', () => setMode('project'));
+    $('modeFiles').addEventListener('click', () => setMode('files'));
+
+    /* ---------------- 🗂 File Drive: folders and files of any kind in a note ----------------
+     * note.drive = { folders: [{ id, name, parent, at }], files: [{ id, name, parent, src: 'media:…', size, type, at }] }
+     *   parent: the folder it is in (null = the top). A file is stored once in the media store (like a video),
+     *   so it is saved and synced with the note. Upload with the button, by dropping files or folders on the
+     *   window, or with Ctrl+V; drag an item onto a folder (or a folder in the path above) to move it. */
+    const FILE_MAX_MB = 50;
+    const drv = { noteId: null, cwd: null, drag: null };
+    const driveRead = (note) => ({
+        folders: note && note.drive && Array.isArray(note.drive.folders) ? note.drive.folders : [],
+        files: note && note.drive && Array.isArray(note.drive.files) ? note.drive.files : []
+    });
+    function driveOf(note) {
+        if (!note.drive || typeof note.drive !== 'object') note.drive = {};
+        if (!Array.isArray(note.drive.folders)) note.drive.folders = [];
+        if (!Array.isArray(note.drive.files)) note.drive.files = [];
+        return note.drive;
+    }
+    const drvNote = () => { const n = noteById(drv.noteId); return n && !isPrivateLocked(n) ? n : null; };
+    const drvFolder = (d, id) => (id ? d.folders.find((f) => f.id === id) : null);
+    const drvFile = (d, id) => d.files.find((f) => f.id === id);
+    const drvByName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+    // the folders from the top to this one
+    function drvPath(d, id) {
+        const out = [], seen = new Set();
+        for (let f = drvFolder(d, id); f && !seen.has(f.id); f = drvFolder(d, f.parent)) { seen.add(f.id); out.unshift(f); }
+        return out;
+    }
+    // is folder id the folder top, or inside it?
+    const drvWithin = (d, id, top) => id === top || drvPath(d, id).some((f) => f.id === top);
+    const drvCleanName = (name) => String(name || '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-').trim().slice(0, 200);
+    // "photo.jpg" → "photo (2).jpg" when the folder already has one with that name
+    function drvUniqueName(d, parent, name, skipId) {
+        const taken = new Set([...d.folders, ...d.files].filter((x) => (x.parent || null) === (parent || null) && x.id !== skipId).map((x) => x.name.toLowerCase()));
+        if (!taken.has(name.toLowerCase())) return name;
+        const dot = name.lastIndexOf('.');
+        const base = dot > 0 ? name.slice(0, dot) : name, ext = dot > 0 ? name.slice(dot) : '';
+        for (let i = 2; ; i++) { const n = `${base} (${i})${ext}`; if (!taken.has(n.toLowerCase())) return n; }
+    }
+    // everything inside a folder (also in its sub-folders)
+    function drvTree(d, top) {
+        const folders = d.folders.filter((f) => f.id !== top && drvWithin(d, f.id, top));
+        const ids = new Set([top, ...folders.map((f) => f.id)]);
+        return { folders, files: d.files.filter((f) => ids.has(f.parent || null)) };
+    }
+    const drvMime = (f) => f.type || ((mediaData(f.src) || '').match(/^data:([^;,]+)/) || [])[1] || '';
+    function drvIcon(f) {
+        const m = drvMime(f), ext = (f.name.match(/\.([a-z0-9]+)$/i) || [])[1] || '';
+        if (m.startsWith('image/')) return '🖼';
+        if (m.startsWith('video/')) return '🎬';
+        if (m.startsWith('audio/')) return '🎵';
+        if (m === 'application/pdf' || /^pdf$/i.test(ext)) return '📕';
+        if (/zip|rar|7z|tar|gzip/.test(m) || /^(zip|rar|7z|tar|gz)$/i.test(ext)) return '🗜';
+        if (/sheet|excel|csv/.test(m) || /^(xlsx?|csv|ods)$/i.test(ext)) return '📊';
+        if (/presentation|powerpoint/.test(m) || /^(pptx?|odp|key)$/i.test(ext)) return '📽';
+        if (/word|opendocument\.text|rtf/.test(m) || /^(docx?|odt|rtf|pages)$/i.test(ext)) return '📝';
+        if (m.startsWith('text/') || /json|xml|javascript/.test(m) || /^(txt|md|json|js|ts|py|html?|css|xml|ya?ml|c|cpp|h|java|cs|go|rs|sh|ino)$/i.test(ext)) return '📄';
+        return '📦';
+    }
+    const drvDate = (iso) => { const d = iso ? new Date(iso) : null; return d && !isNaN(d) ? `${d.getDate()} ${MONTHS[d.getMonth()].slice(0, 3)} ${d.getFullYear()}` : ''; };
+
+    function loadDrive(note) {
+        if (!note || note.id !== drv.noteId) drv.cwd = null;
+        drv.noteId = note ? note.id : null;
+        renderDrive();
+    }
+    function renderDrive() {
+        const note = noteById(drv.noteId);
+        const d = driveRead(note);
+        if (drv.cwd && !drvFolder(d, drv.cwd)) drv.cwd = null;
+        const path = drvPath(d, drv.cwd);
+        $('drivePath').innerHTML = '<button type="button" class="drive-crumb" data-folder="" title="The top of the File Drive">🗂 File Drive</button>' +
+            path.map((f) => `<span class="drive-sep">›</span><button type="button" class="drive-crumb" data-folder="${f.id}">${escapeHtml(f.name)}</button>`).join('');
+        const folders = d.folders.filter((f) => (f.parent || null) === drv.cwd).sort(drvByName);
+        const files = d.files.filter((f) => (f.parent || null) === drv.cwd).sort(drvByName);
+        const acts = (file) => '<span class="drive-acts">' +
+            '<button type="button" class="drive-act" data-act="rename" title="Rename" aria-label="Rename">✎</button>' +
+            `<button type="button" class="drive-act" data-act="download" title="${file ? 'Download' : 'Download this folder (.zip)'}" aria-label="Download">⬇</button>` +
+            '<button type="button" class="drive-act danger" data-act="delete" title="Delete" aria-label="Delete">🗑</button>' +
+            '<button type="button" class="drive-act" data-act="more" title="More" aria-label="More">⋯</button></span>';
+        const rows = [
+            ...folders.map((f) => {
+                const t = drvTree(d, f.id);
+                const n = d.folders.filter((x) => x.parent === f.id).length + d.files.filter((x) => x.parent === f.id).length;
+                return `<div class="drive-item is-folder" draggable="true" data-kind="folder" data-id="${f.id}" title="Open – drag to move">` +
+                    `<span class="drive-icon">📁</span><span class="drive-name">${escapeHtml(f.name)}</span>` +
+                    `<span class="drive-size">${n === 1 ? '1 item' : `${n} items`}${t.files.length ? ` · ${fmtSize(t.files.reduce((s, x) => s + (x.size || 0), 0))}` : ''}</span>` +
+                    `<span class="drive-date">${drvDate(f.at)}</span>${acts(false)}</div>`;
+            }),
+            ...files.map((f) => {
+                const here = !!mediaData(f.src);
+                const isPic = drvMime(f).startsWith('image/') && here;
+                return `<div class="drive-item is-file${here ? '' : ' missing'}" draggable="true" data-kind="file" data-id="${f.id}" title="${here ? 'Open – drag to move' : 'This file is not on this device yet (sync to get it)'}">` +
+                    `<span class="drive-icon">${isPic ? `<img class="drive-thumb" data-ref="${escapeHtml(f.src)}" alt="">` : drvIcon(f)}</span>` +
+                    `<span class="drive-name">${escapeHtml(f.name)}${here ? '' : ' <span class="drive-dim">(not on this device yet)</span>'}</span>` +
+                    `<span class="drive-size">${fmtSize(f.size || 0)}</span><span class="drive-date">${drvDate(f.at)}</span>${acts(true)}</div>`;
+            })
+        ];
+        const all = d.files.reduce((s, x) => s + (x.size || 0), 0);
+        $('driveInfo').textContent = d.files.length ? `${d.files.length} file${d.files.length === 1 ? '' : 's'} · ${fmtSize(all)}` : '';
+        $('driveDownloadAll').disabled = !d.files.length && !d.folders.length;
+        $('driveList').innerHTML = rows.length
+            ? `<div class="drive-head"><span></span><span>Name</span><span class="drive-size">Size</span><span class="drive-date">Added</span><span></span></div>${rows.join('')}`
+            : `<div class="drive-empty"><div class="drive-empty-icon">${drv.cwd ? '📂' : '🗂'}</div>${drv.cwd ? 'This folder is empty.' : 'No files yet.'}<br>Drop files or folders here, or use ⬆ Upload.</div>`;
+        // small pictures of the pictures
+        $('driveList').querySelectorAll('img.drive-thumb').forEach((img) => {
+            mediaUrl(img.dataset.ref).then((u) => { img.src = u; }).catch(() => {});
+        });
+    }
+
+    // files: [{ file, dirs: ['folder', 'sub folder'] }] (file null: only make the folders)
+    let drvBusy = false;
+    async function driveUpload(items, parent = drv.cwd) {
+        const note = drvNote();
+        if (!note || !items.length) return;
+        if (drvBusy) { toast('Still uploading… try again in a moment'); return; }
+        drvBusy = true;
+        const d = driveOf(note);
+        if (parent && !drvFolder(d, parent)) parent = null;
+        const ensure = (dirs) => {
+            let at = parent;
+            dirs.forEach((raw) => {
+                const name = drvCleanName(raw) || 'Folder';
+                let f = d.folders.find((x) => (x.parent || null) === (at || null) && x.name.toLowerCase() === name.toLowerCase());
+                if (!f) { f = { id: uid(), name: drvUniqueName(d, at, name), parent: at || null, at: new Date().toISOString() }; d.folders.push(f); }
+                at = f.id;
+            });
+            return at || null;
+        };
+        const real = items.filter((x) => x.file);
+        const big = [];
+        let added = 0;
+        try {
+            for (const [i, { file, dirs }] of items.entries()) {
+                const folder = ensure(dirs || []);
+                if (!file) continue;
+                if (file.size > FILE_MAX_MB * 1048576) { big.push(file.name); continue; }
+                if (real.length > 1) toast(`Uploading ${Math.min(real.length, added + big.length + 1)} of ${real.length}: ${file.name}`);
+                let data;
+                try { data = String(await blobToDataUrl(file)); } catch (_) { toast(`Could not read ${file.name}`); continue; }
+                // every file gets a type the store accepts
+                const cut = data.indexOf(',');
+                if (!/^data:[\w.+-]+\/[\w.+-]+(?:;[\w=.+-]+)*;base64$/i.test(data.slice(0, cut))) data = `data:application/octet-stream;base64,${data.slice(cut + 1)}`;
+                d.files.push({
+                    id: uid(), name: drvUniqueName(d, folder, drvCleanName(file.name) || 'file'), parent: folder,
+                    src: mediaIdFor(data), size: file.size, type: file.type || '', at: new Date().toISOString()
+                });
+                added++;
+                if (i % 3 === 2) renderDrive();
+            }
+        } finally { drvBusy = false; }
+        touch(note);
+        renderDrive();
+        if (big.length) toast(`Too big (more than ${FILE_MAX_MB} MB): ${big.join(', ')}`);
+        else if (added) toast(added === 1 ? `Uploaded "${real[0].file.name}"` : `Uploaded ${added} files`);
+        else if (items.length) toast('Folder added');
+    }
+    // what was dropped: files, and folders with everything in them
+    async function drvDropped(entries, files) {
+        if (!entries.length) return files.map((file) => ({ file, dirs: [] }));
+        const out = [];
+        const walk = async (entry, dirs) => {
+            if (entry.isFile) {
+                const file = await new Promise((res) => entry.file(res, () => res(null)));
+                if (file) out.push({ file, dirs });
+            } else if (entry.isDirectory) {
+                const reader = entry.createReader();
+                const all = [];
+                for (let batch = await new Promise((res) => reader.readEntries(res, () => res([]))); batch.length;
+                    batch = await new Promise((res) => reader.readEntries(res, () => res([])))) all.push(...batch);
+                if (!all.length) out.push({ file: null, dirs: [...dirs, entry.name] });
+                for (const c of all) await walk(c, [...dirs, entry.name]);
+            }
+        };
+        for (const e of entries) await walk(e, []);
+        return out;
+    }
+
+    async function driveNewFolder() {
+        const note = drvNote();
+        if (!note) return;
+        const name = drvCleanName(await askText('New folder', 'New folder', 'Make'));
+        if (!name) return;
+        const d = driveOf(note);
+        d.folders.push({ id: uid(), name: drvUniqueName(d, drv.cwd, name), parent: drv.cwd, at: new Date().toISOString() });
+        touch(note);
+        renderDrive();
+    }
+    async function driveRename(kind, id) {
+        const note = drvNote();
+        if (!note) return;
+        const d = driveOf(note);
+        const item = kind === 'folder' ? drvFolder(d, id) : drvFile(d, id);
+        if (!item) return;
+        const name = drvCleanName(await askText(kind === 'folder' ? 'Rename folder' : 'Rename file', item.name, 'Rename'));
+        if (!name || name === item.name) return;
+        item.name = drvUniqueName(d, item.parent || null, name, item.id);
+        touch(note);
+        renderDrive();
+    }
+    async function driveDelete(kind, id) {
+        const note = drvNote();
+        if (!note) return;
+        const d = driveOf(note);
+        const item = kind === 'folder' ? drvFolder(d, id) : drvFile(d, id);
+        if (!item) return;
+        const t = kind === 'folder' ? drvTree(d, id) : null;
+        const ok = await askDialog({
+            title: `Delete "${item.name}"?`,
+            message: kind === 'folder'
+                ? (t.files.length || t.folders.length ? `The folder and everything in it (${t.files.length} file${t.files.length === 1 ? '' : 's'}${t.folders.length ? `, ${t.folders.length} folder${t.folders.length === 1 ? '' : 's'}` : ''}) is deleted.` : 'The empty folder is deleted.')
+                : 'The file is deleted from this note.',
+            okLabel: 'Delete', danger: true
+        });
+        if (!ok) return;
+        if (kind === 'folder') {
+            const gone = new Set([id, ...t.folders.map((f) => f.id)]);
+            d.folders = d.folders.filter((f) => !gone.has(f.id));
+            d.files = d.files.filter((f) => !gone.has(f.parent || null));
+        } else d.files = d.files.filter((f) => f.id !== id);
+        touch(note);
+        renderDrive();
+        toast(`"${item.name}" deleted`);
+    }
+    function driveMove(kind, id, target) {
+        const note = drvNote();
+        if (!note) return;
+        const d = driveOf(note);
+        target = target || null;
+        const item = kind === 'folder' ? drvFolder(d, id) : drvFile(d, id);
+        if (!item || (item.parent || null) === target) return;
+        if (kind === 'folder' && target && drvWithin(d, target, id)) { toast('A folder cannot go into itself'); return; }
+        item.parent = target;
+        item.name = drvUniqueName(d, target, item.name, item.id);
+        touch(note);
+        renderDrive();
+        toast(`Moved to ${target ? `"${drvFolder(d, target).name}"` : 'the top of the File Drive'}`);
+    }
+
+    // open a file: pictures, videos and audio in a 🪟 mini-player, PDF / text in a new tab, the rest is downloaded
+    function driveOpen(f) {
+        const data = mediaData(f.src);
+        if (!data) { toast('This file is not on this device yet (sync to get it)'); return; }
+        const mime = drvMime(f);
+        if (mime.startsWith('image/')) { mediaUrl(f.src).then((u) => openMiniPlayer('picture', u, { name: f.name })).catch(() => driveDownload(f)); return; }
+        if (mime.startsWith('video/')) { openMiniPlayer('video', f.src, { name: f.name }); return; }
+        if (mime.startsWith('audio/')) { openMiniPlayer('audio', f.src, { name: f.name }); return; }
+        if (mime === 'application/pdf' || mime.startsWith('text/') || /json|xml/.test(mime)) {
+            const url = URL.createObjectURL(dataUrlToBlob(data));
+            const w = window.open(url, '_blank');
+            setTimeout(() => URL.revokeObjectURL(url), 120000);
+            if (w) return;
+        }
+        driveDownload(f);
+    }
+    function drvSaveBlob(blob, name) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+    }
+    function driveDownload(f) {
+        const data = mediaData(f.src);
+        if (!data) { toast('This file is not on this device yet (sync to get it)'); return; }
+        drvSaveBlob(dataUrlToBlob(data), f.name);
+    }
+
+    /* a .zip (stored, not compressed: the files keep their size) with the folders as they are */
+    // (crc32 is the one of the Word export)
+    // entries: [{ path, data: Uint8Array (null = a folder), date }]
+    function drvZipBlob(entries) {
+        const enc = new TextEncoder();
+        const parts = [], central = [];
+        let offset = 0;
+        entries.forEach((e) => {
+            const name = enc.encode(e.data ? e.path : `${e.path}/`);
+            const data = e.data || new Uint8Array(0);
+            const crc = crc32(data);
+            const dt = e.date && !isNaN(e.date) ? e.date : new Date();
+            const time = (dt.getHours() << 11) | (dt.getMinutes() << 5) | (dt.getSeconds() >> 1);
+            const date = ((Math.max(1980, dt.getFullYear()) - 1980) << 9) | ((dt.getMonth() + 1) << 5) | dt.getDate();
+            const head = new DataView(new ArrayBuffer(30));
+            [[0, 0x04034b50, 4], [4, 20, 2], [6, 0x0800, 2], [8, 0, 2], [10, time, 2], [12, date, 2], [14, crc, 4],
+                [18, data.length, 4], [22, data.length, 4], [26, name.length, 2], [28, 0, 2]]
+                .forEach(([at, v, n]) => (n === 4 ? head.setUint32(at, v, true) : head.setUint16(at, v, true)));
+            parts.push(head.buffer, name, data);
+            const cen = new DataView(new ArrayBuffer(46));
+            [[0, 0x02014b50, 4], [4, 20, 2], [6, 20, 2], [8, 0x0800, 2], [10, 0, 2], [12, time, 2], [14, date, 2], [16, crc, 4],
+                [20, data.length, 4], [24, data.length, 4], [28, name.length, 2], [30, 0, 2], [32, 0, 2], [34, 0, 2], [36, 0, 2],
+                [38, e.data ? 0 : 0x10, 4], [42, offset, 4]]
+                .forEach(([at, v, n]) => (n === 4 ? cen.setUint32(at, v, true) : cen.setUint16(at, v, true)));
+            central.push(cen.buffer, name);
+            offset += 30 + name.length + data.length;
+        });
+        const size = central.reduce((t, p) => t + p.byteLength, 0);
+        const end = new DataView(new ArrayBuffer(22));
+        end.setUint32(0, 0x06054b50, true);
+        end.setUint16(8, entries.length, true);
+        end.setUint16(10, entries.length, true);
+        end.setUint32(12, size, true);
+        end.setUint32(16, offset, true);
+        return new Blob([...parts, ...central, end.buffer], { type: 'application/zip' });
+    }
+    // top: a folder id (null = everything); name: the name of the .zip
+    async function driveZip(top, name) {
+        const note = noteById(drv.noteId);
+        const d = driveRead(note);
+        const t = top ? drvTree(d, top) : { folders: d.folders, files: d.files };
+        if (!t.files.length && !t.folders.length) { toast('Nothing to download yet'); return; }
+        const rel = (parent) => drvPath(d, parent).filter((f) => !top || (f.id !== top && drvWithin(d, f.id, top))).map((f) => f.name);
+        const entries = t.folders.map((f) => ({ path: [...rel(f.parent), f.name].join('/'), data: null, date: new Date(f.at) }));
+        let missing = 0;
+        for (const [i, f] of t.files.entries()) {
+            const data = mediaData(f.src);
+            if (!data) { missing++; continue; }
+            if (t.files.length > 3) toast(`Making the .zip: ${i + 1} of ${t.files.length}`);
+            const bytes = new Uint8Array(await dataUrlToBlob(data).arrayBuffer());
+            entries.push({ path: [...rel(f.parent), f.name].join('/'), data: bytes, date: new Date(f.at) });
+        }
+        drvSaveBlob(drvZipBlob(entries), `${drvCleanName(name) || 'File Drive'}.zip`);
+        toast(missing ? `Downloaded · ${missing} file${missing === 1 ? ' is' : 's are'} not on this device yet (sync to get ${missing === 1 ? 'it' : 'them'})` : 'Downloaded');
+    }
+    function driveDownloadAll() {
+        const note = noteById(drv.noteId);
+        driveZip(null, `${(note && note.title.trim()) || 'Note'} - File Drive`);
+    }
+
+    function driveActions(kind, id) {
+        const d = driveRead(noteById(drv.noteId));
+        const item = kind === 'folder' ? drvFolder(d, id) : drvFile(d, id);
+        if (!item) return [];
+        const moveTargets = [{ id: null, name: '🗂 File Drive (top)' }, ...d.folders.slice().sort(drvByName)
+            .filter((f) => f.id !== (item.parent || null) && !(kind === 'folder' && drvWithin(d, f.id, id)))
+            .map((f) => ({ id: f.id, name: `📁 ${drvPath(d, f.id).map((x) => x.name).join(' › ')}` }))]
+            .filter((x) => x.id !== (item.parent || null));
+        return [
+            kind === 'folder'
+                ? { label: 'Open', icon: '📂', run: () => { drv.cwd = id; renderDrive(); } }
+                : { label: 'Open', icon: '👁', run: () => driveOpen(item) },
+            kind === 'folder'
+                ? { label: 'Download (.zip)', icon: '⬇', run: () => driveZip(id, item.name) }
+                : { label: 'Download', icon: '⬇', run: () => driveDownload(item) },
+            { label: 'Rename', icon: '✎', run: () => driveRename(kind, id) },
+            ...(moveTargets.length ? [{ label: 'Move to…', icon: '➜', run: () => setTimeout(() => menuAt(parseFloat(pointAnchor.style.left) || 200, parseFloat(pointAnchor.style.top) || 200, 'Move to',
+                moveTargets.map((x) => ({ label: x.name, run: () => driveMove(kind, id, x.id) }))), 0) }] : []),
+            { label: 'Delete', icon: '🗑', danger: true, run: () => driveDelete(kind, id) }
+        ];
+    }
+
+    $('driveNewFolder').addEventListener('click', driveNewFolder);
+    $('driveUploadBtn').addEventListener('click', () => { if (drvNote()) $('driveUploadInput').click(); });
+    $('driveUploadInput').addEventListener('change', (e) => {
+        const files = [...(e.target.files || [])];
+        e.target.value = '';
+        driveUpload(files.map((file) => ({ file, dirs: [] })));
+    });
+    $('driveDownloadAll').addEventListener('click', driveDownloadAll);
+    $('drivePath').addEventListener('click', (e) => {
+        const c = e.target.closest('.drive-crumb');
+        if (!c) return;
+        drv.cwd = c.dataset.folder || null;
+        renderDrive();
+    });
+    $('driveList').addEventListener('click', (e) => {
+        const row = e.target.closest('.drive-item');
+        if (!row) return;
+        const { kind, id } = row.dataset;
+        const act = e.target.closest('.drive-act');
+        const d = driveRead(noteById(drv.noteId));
+        const item = kind === 'folder' ? drvFolder(d, id) : drvFile(d, id);
+        if (!item) return;
+        if (act) {
+            const a = act.dataset.act;
+            if (a === 'rename') driveRename(kind, id);
+            else if (a === 'delete') driveDelete(kind, id);
+            else if (a === 'download') { if (kind === 'folder') driveZip(id, item.name); else driveDownload(item); }
+            else if (a === 'more') { const r = act.getBoundingClientRect(); menuAt(r.left, r.bottom, item.name, driveActions(kind, id)); }
+            return;
+        }
+        if (kind === 'folder') { drv.cwd = id; renderDrive(); } else driveOpen(item);
+    });
+    $('driveList').addEventListener('contextmenu', (e) => {
+        const row = e.target.closest('.drive-item');
+        if (!row) return;
+        e.preventDefault();
+        const d = driveRead(noteById(drv.noteId));
+        const item = row.dataset.kind === 'folder' ? drvFolder(d, row.dataset.id) : drvFile(d, row.dataset.id);
+        if (item) menuAt(e.clientX, e.clientY, item.name, driveActions(row.dataset.kind, row.dataset.id));
+    });
+    // drag & drop: files from the computer to upload; items onto a folder to move them
+    const DRV_TYPE = 'application/x-remmin-drive';
+    const driveBoard = $('driveBoard');
+    const drvHasFiles = (e) => Array.from(e.dataTransfer ? e.dataTransfer.types || [] : []).includes('Files');
+    const drvTarget = (e) => e.target.closest && e.target.closest('.drive-item.is-folder, .drive-crumb');
+    const drvClear = () => {
+        driveBoard.classList.remove('drop-files');
+        driveBoard.querySelectorAll('.drag-over').forEach((el) => el.classList.remove('drag-over'));
+    };
+    $('driveList').addEventListener('dragstart', (e) => {
+        const row = e.target.closest('.drive-item');
+        if (!row) return;
+        drv.drag = { kind: row.dataset.kind, id: row.dataset.id };
+        e.dataTransfer.effectAllowed = 'move';
+        try { e.dataTransfer.setData(DRV_TYPE, row.dataset.id); } catch (_) { /* touch drag */ }
+        row.classList.add('dragging');
+    });
+    document.addEventListener('dragend', () => {
+        if (!drv.drag) return;
+        drv.drag = null;
+        driveBoard.querySelectorAll('.dragging').forEach((el) => el.classList.remove('dragging'));
+        drvClear();
+    });
+    driveBoard.addEventListener('dragover', (e) => {
+        const files = drvHasFiles(e);
+        if (!files && !drv.drag) return;
+        const t = drvTarget(e);
+        if (drv.drag && (!t || (t.dataset.id || null) === drv.drag.id)) { drvClear(); return; }
+        e.preventDefault();
+        e.dataTransfer.dropEffect = files ? 'copy' : 'move';
+        driveBoard.classList.toggle('drop-files', files);
+        driveBoard.querySelectorAll('.drag-over').forEach((el) => { if (el !== t) el.classList.remove('drag-over'); });
+        if (t) t.classList.add('drag-over');
+    });
+    driveBoard.addEventListener('dragleave', (e) => {
+        if (!e.relatedTarget || !driveBoard.contains(e.relatedTarget)) drvClear();
+    });
+    driveBoard.addEventListener('drop', (e) => {
+        const t = drvTarget(e);
+        const target = t ? (t.dataset.kind === 'folder' ? t.dataset.id : t.dataset.folder || null) : drv.cwd;
+        drvClear();
+        if (drv.drag) {
+            e.preventDefault();
+            const { kind, id } = drv.drag;
+            drv.drag = null;
+            if (t) driveMove(kind, id, target);
+            return;
+        }
+        if (!drvHasFiles(e)) return;
+        e.preventDefault();
+        if (!drvNote()) return;
+        // read the folders right away (the browser forgets them after the drop)
+        const entries = [...(e.dataTransfer.items || [])].filter((i) => i.kind === 'file')
+            .map((i) => (i.webkitGetAsEntry ? i.webkitGetAsEntry() : null)).filter(Boolean);
+        const files = [...(e.dataTransfer.files || [])];
+        drvDropped(entries, files).then((items) => driveUpload(items, target));
+    });
+    // Ctrl+V files while the File Drive is open
+    document.addEventListener('paste', (e) => {
+        if (state.prefs.mode !== 'files' || state.prefs.activeTab === 'calendar' || !drvNote() || document.querySelector('.modal.active')) return;
+        const typing = e.target.closest && e.target.closest('input, textarea, [contenteditable="true"], [contenteditable=""]');
+        if (typing && typing.offsetParent !== null) return;
+        const files = [...((e.clipboardData && e.clipboardData.files) || [])];
+        if (!files.length) return;
+        e.preventDefault();
+        driveUpload(files.map((file) => ({ file, dirs: [] })));
+    });
+
 
     /* ---------------- Project mode: a board like GitHub Projects ----------------
      * note.project = { columns: [{ id, name, cards: [{ id, text, people: [ids], depts: [ids], fields: { dropdownId: optionId } }] }],
@@ -15460,10 +15962,11 @@ RemminStore.ready.then(() => {
         const text = JSON.stringify(note);
         let m;
         while ((m = re.exec(text))) ids.add(m[1]);
-        let videos = 0, audio = 0;
-        ids.forEach((id) => { const d = state.media[id] || ''; if (d.startsWith('data:audio/')) audio += d.length; else videos += d.length; });
+        let videos = 0, audio = 0, files = 0;
+        ids.forEach((id) => { const d = state.media[id] || ''; if (d.startsWith('data:audio/')) audio += d.length; else if (d.startsWith('data:video/')) videos += d.length; else files += d.length; });
         parts.Audio = audio;
-        return { parts, videos: videos + audio, ids, total: all + videos + audio };
+        parts.Files = files;
+        return { parts, videos: videos + audio + files, ids, total: all + videos + audio + files };
     }
     function renderStorageOverview() {
         const rows = state.notes.map((n) => ({ note: n, ...noteSizes(n) })).sort((a, b) => b.total - a.total);
@@ -15471,8 +15974,9 @@ RemminStore.ready.then(() => {
         const users = new Map();
         rows.forEach((r) => r.ids.forEach((id) => users.set(id, (users.get(id) || 0) + 1)));
         const picturesTotal = rows.reduce((t, r) => t + r.parts.Pictures, 0);
-        const notesTotal = rows.reduce((t, r) => t + r.total - r.videos - r.parts.Pictures - r.parts.Audio, 0);
-        const videosTotal = Object.values(state.media).reduce((t, v) => t + (v.startsWith('data:audio/') ? 0 : v.length), 0);
+        const notesTotal = rows.reduce((t, r) => t + r.total - r.videos - r.parts.Pictures, 0);
+        const videosTotal = Object.values(state.media).reduce((t, v) => t + (v.startsWith('data:video/') ? v.length : 0), 0);
+        const filesTotal = Object.values(state.media).reduce((t, v) => t + (/^data:(?:video|audio)\//.test(v) ? 0 : v.length), 0);
         const audioTotal = Object.values(state.media).reduce((t, v) => t + (v.startsWith('data:audio/') ? v.length : 0), 0);
         const trashTotal = JSON.stringify(state.trash || []).length;
         const origTotal = (RemminStore.get(STORAGE.mediaOrig) || '').length + (RemminStore.get(IMG_ORIG_KEY) || '').length;
@@ -15482,12 +15986,13 @@ RemminStore.ready.then(() => {
             <div class="so-row-sum"><span>Pictures</span><b>${fmtSize(picturesTotal)}</b></div>
             <div class="so-row-sum"><span>Videos (each stored once)</span><b>${fmtSize(videosTotal)}</b></div>
             <div class="so-row-sum"><span>Audio (each stored once)</span><b>${fmtSize(audioTotal)}</b></div>
+            ${filesTotal ? `<div class="so-row-sum"><span>File Drive files (each stored once)</span><b>${fmtSize(filesTotal)}</b></div>` : ''}
             <div class="so-row-sum"><span>Trash</span><b>${fmtSize(trashTotal)}</b></div>
             ${origTotal ? `<div class="so-row-sum"><span>Originals of compressed files (only on this device, 7 days)</span><b>${fmtSize(origTotal)}</b></div>` : ''}
             <div class="so-note">On this device pictures, videos and audio are saved as text (base64), which is about ⅓ bigger than the same files on GitHub${origTotal ? '; the originals of compressed files are also only kept here' : ''}. So "Offline" is bigger than "GitHub" for the same notes.</div>`;
         $('storageList').innerHTML = rows.length ? rows.map((r, i) => {
             const shared = [...r.ids].filter((id) => (users.get(id) || 0) > 1).length;
-            const bits = [...Object.entries(r.parts), ['Videos', r.videos - r.parts.Audio]].filter(([, v]) => v >= 1024)
+            const bits = [...Object.entries(r.parts), ['Videos', r.videos - r.parts.Audio - r.parts.Files]].filter(([, v]) => v >= 1024)
                 .map(([k, v]) => `${k} ${fmtSize(v)}`).join(' · ');
             return `<button type="button" class="so-item" data-id="${escapeHtml(r.note.id)}">
                 <span class="so-rank">${i + 1}</span>
@@ -15523,7 +16028,7 @@ RemminStore.ready.then(() => {
         const total = files.reduce((t, f) => t + Math.round((f.info.len || 0) * 0.75), 0);
         return `<div class="so-gh-head">Files on GitHub (remmin-media) · ${files.length} · ${fmtSize(total)}</div>` + files.map((f) => {
             const mime = f.info.mime || '';
-            const kind = mime.startsWith('image/') ? '🖼 Picture' : mime.startsWith('audio/') ? '🎵 Audio' : '🎬 Video';
+            const kind = mime.startsWith('image/') ? '🖼 Picture' : mime.startsWith('audio/') ? '🎵 Audio' : mime.startsWith('video/') ? '🎬 Video' : '📦 File';
             const who = f.users.length ? `Used in: ${escapeHtml(f.users.join(', '))}`
                 : '<span class="so-unused">No note uses it any more: it is removed from GitHub at the next sync</span>';
             return `<div class="so-gh-file"><span class="so-gh-kind">${kind}</span><span class="so-gh-who">${who}</span><span class="so-size">${fmtSize(Math.round((f.info.len || 0) * 0.75))}</span></div>`;

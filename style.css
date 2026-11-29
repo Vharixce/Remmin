@@ -2757,3 +2757,81 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
     .alarm-lib-name { flex-basis: calc(100% - 40px); }
     .alarm-lib-item .btn { flex: 1; }
 }
+
+/* Schedule note window: start – end next to each other; "Every day" next to the days */
+.plan-times input[type="time"] { flex: 1 1 0; min-width: 0; }
+.every-day-btn {
+    height: 30px; padding: 0 11px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel);
+    color: var(--text-dim); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
+}
+.every-day-btn:hover { color: var(--text); border-color: var(--primary); }
+
+/* ---------- 🗂 File Drive ---------- */
+.drive-board {
+    position: relative; flex-direction: column; gap: 8px; min-height: 360px;
+    background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 10px;
+}
+.drive-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.drive-path { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; min-width: 0; flex: 1 1 auto; }
+.drive-crumb {
+    background: none; border: 1px solid transparent; color: var(--text); font: inherit; font-size: 14px; font-weight: 600;
+    padding: 4px 7px; border-radius: 6px; cursor: pointer; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.drive-crumb:hover { background: var(--hover); }
+.drive-crumb:last-child { color: var(--primary); }
+.drive-crumb.drag-over { border-color: var(--primary); background: rgba(124, 111, 240, .2); }
+.drive-sep { color: var(--text-dim); font-size: 13px; }
+.drive-info { font-size: 12px; color: var(--text-dim); white-space: nowrap; }
+.drive-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+.drive-btns .tool-btn { font-size: 13px; font-weight: 600; }
+.drive-btns .tool-btn:disabled { opacity: .45; cursor: default; }
+.drive-list { display: flex; flex-direction: column; flex: 1; min-height: 280px; border-radius: 6px; }
+.drive-head, .drive-item {
+    display: grid; grid-template-columns: 34px minmax(0, 1fr) 130px 100px 128px; align-items: center; gap: 10px; padding: 0 8px;
+}
+.drive-head {
+    font-size: 11px; color: var(--text-dim); text-transform: uppercase; letter-spacing: .5px; padding-bottom: 6px; border-bottom: 1px solid var(--border);
+}
+.drive-item { min-height: 44px; border-bottom: 1px solid rgba(255, 255, 255, .05); border-radius: 6px; cursor: pointer; -webkit-user-select: none; user-select: none; }
+.drive-item:hover { background: var(--hover); }
+.drive-item.dragging { opacity: .45; }
+.drive-item.is-folder.drag-over { background: rgba(124, 111, 240, .22); outline: 1px dashed var(--primary); }
+.drive-item.missing .drive-name { color: var(--text-dim); }
+.drive-icon { display: flex; align-items: center; justify-content: center; width: 34px; height: 34px; font-size: 20px; }
+.drive-thumb { width: 34px; height: 34px; object-fit: cover; border-radius: 5px; background: var(--panel); }
+.drive-name { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drive-item.is-folder .drive-name { font-weight: 600; }
+.drive-dim { color: var(--text-dim); font-size: 12px; }
+.drive-size, .drive-date { font-size: 12px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.drive-acts { display: flex; gap: 2px; opacity: 0; transition: opacity .12s; }
+.drive-item:hover .drive-acts, .drive-item:focus-within .drive-acts { opacity: 1; }
+.drive-act {
+    width: 30px; height: 30px; border-radius: 6px; border: 0; background: transparent; color: var(--text-dim); cursor: pointer; font-size: 14px;
+}
+.drive-act:hover { background: var(--panel); color: var(--text); }
+.drive-act.danger:hover { color: #ef4444; }
+.drive-empty {
+    flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; text-align: center;
+    color: var(--text-dim); font-size: 13px; line-height: 1.5; border: 2px dashed var(--border); border-radius: 8px; padding: 30px 12px;
+}
+.drive-empty-icon { font-size: 38px; margin-bottom: 4px; }
+.drive-drop-hint {
+    display: none; position: absolute; inset: 0; align-items: center; justify-content: center; border-radius: 8px; pointer-events: none;
+    border: 2px dashed var(--primary); background: rgba(124, 111, 240, .12); color: var(--text); font-size: 16px; font-weight: 700; z-index: 2;
+}
+.drive-board.drop-files .drive-drop-hint { display: flex; }
+.drive-board.drop-files:has(.drive-item.drag-over) .drive-drop-hint { display: none; }
+@media (max-width: 760px) {
+    .drive-board { padding: 8px; }
+    .drive-head { display: none; }
+    .drive-item { grid-template-columns: 34px minmax(0, 1fr) auto; grid-template-rows: auto auto; row-gap: 0; column-gap: 8px; padding: 4px 4px; }
+    .drive-item .drive-icon { grid-row: 1 / 3; }
+    .drive-item .drive-name { grid-column: 2; }
+    .drive-item .drive-size { grid-column: 2; grid-row: 2; font-size: 11px; }
+    .drive-item .drive-date { display: none; }
+    .drive-item .drive-acts { grid-column: 3; grid-row: 1 / 3; opacity: 1; }
+    .drive-act[data-act="rename"], .drive-act[data-act="download"], .drive-act[data-act="delete"] { display: none; }
+    .drive-info { order: 3; }
+    .drive-btns { flex: 1 1 100%; }
+    .drive-btns .tool-btn { flex: 1; font-size: 12px; padding: 6px 4px; }
+}

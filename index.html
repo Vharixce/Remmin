@@ -327,6 +327,7 @@
                                 <div class="drive-path" id="drivePath"></div>
                                 <span class="drive-info" id="driveInfo"></span>
                                 <span class="drive-btns">
+                                    <button class="tool-btn add-btn" type="button" id="driveAddBtn" title="Add a picture, GIF, video or audio – or film a video right away">+ Add</button>
                                     <button class="tool-btn" type="button" id="driveNewFolder" title="Make a folder here">📁 New folder</button>
                                     <button class="tool-btn" type="button" id="driveUploadBtn" title="Upload files to this folder (or drop them on this window)">⬆ Upload</button>
                                     <input type="file" id="driveUploadInput" multiple hidden>
@@ -610,6 +611,37 @@
                 <input type="file" id="voiceFile" accept="audio/*" multiple hidden>
                 <button class="btn" id="voiceCancel" type="button">Cancel</button>
                 <button class="btn btn-primary" id="voiceInsert" type="button" disabled>Insert</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Film a video (webcam) for the File Drive -->
+    <div class="modal" id="camModal">
+        <div class="modal-backdrop" id="camBackdrop"></div>
+        <div class="modal-content voice-modal cam-modal">
+            <div class="modal-header">
+                <div>Film a video</div>
+                <button class="icon-btn" id="camClose" title="Close">&times;</button>
+            </div>
+            <div class="cam-view">
+                <video id="camLive" autoplay muted playsinline></video>
+                <video id="camPreview" controls playsinline hidden></video>
+            </div>
+            <div class="voice-recorder">
+                <button class="voice-rec-btn" id="camRecBtn" type="button" title="Start filming">●</button>
+                <div class="voice-rec-info">
+                    <div class="voice-timer" id="camTimer">0:00</div>
+                    <div class="voice-status" id="camStatus"></div>
+                </div>
+            </div>
+            <div class="plan-row">
+                <label for="camName">Name</label>
+                <input type="text" id="camName" autocomplete="off">
+            </div>
+            <div class="modal-actions">
+                <button class="btn voice-upload" id="camUploadBtn" type="button">Upload video file</button>
+                <button class="btn" id="camCancel" type="button">Cancel</button>
+                <button class="btn btn-primary" id="camSave" type="button" disabled>Save to File Drive</button>
             </div>
         </div>
     </div>

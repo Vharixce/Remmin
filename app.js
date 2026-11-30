@@ -4492,12 +4492,14 @@ RemminStore.ready.then(() => {
         list.forEach((m) => m.addedNodes.forEach((n) => { if (n.nodeType === 1) hydrateLocalVideos(n); }));
     }).observe(document.body, { childList: true, subtree: true });
     // let the user choose files (resolves [] when nothing was chosen)
-    function pickFiles(accept, multiple = true) {
+    // capture ('environment' / 'user'): a phone opens its camera right away to take a new photo / video
+    function pickFiles(accept, multiple = true, capture = '') {
         return new Promise((resolve) => {
             const inp = document.createElement('input');
             inp.type = 'file';
             inp.accept = accept;
             inp.multiple = multiple;
+            if (capture) inp.setAttribute('capture', capture);
             inp.hidden = true;
             const done = (files) => { resolve(files); inp.remove(); };
             inp.addEventListener('change', () => done([...(inp.files || [])]));
@@ -5621,10 +5623,11 @@ RemminStore.ready.then(() => {
         setVoiceUi('idle');
     }
 
-    let voiceTarget = 'text'; // where the recording / audio file goes: 'text' or 'collage'
+    let voiceTarget = 'text'; // where the recording / audio file goes: 'text', 'collage' or 'drive' (File Drive)
     function openVoiceModal(target) {
         if (!noteById(state.currentNoteId)) return;
-        voiceTarget = target === 'collage' ? 'collage' : 'text';
+        voiceTarget = target === 'collage' || target === 'drive' ? target : 'text';
+        $('voiceInsert').textContent = voiceTarget === 'drive' ? 'Save to File Drive' : 'Insert';
         saveEditorSelection();
         resetVoiceModal();
         $('voiceName').value = `Voice note ${formatTime(toLocalIso(new Date()))}`;
@@ -5714,6 +5717,12 @@ RemminStore.ready.then(() => {
         $('voiceModal').classList.remove('active');
         resetVoiceModal();
         if (voiceTarget === 'collage') { cbAddAudio({ src: result, name, duration }); return; }
+        if (voiceTarget === 'drive') {
+            const blob = dataUrlToBlob(result);
+            const ext = ({ 'audio/mp4': 'm4a', 'audio/aac': 'aac', 'audio/ogg': 'ogg', 'audio/mpeg': 'mp3' })[blob.type] || 'webm';
+            driveUpload([{ file: new File([blob], `${drvCleanName(name) || 'Voice note'}.${ext}`, { type: blob.type }), dirs: [] }]);
+            return;
+        }
         restoreEditorSelection();
         insertVoiceChip(result, name, duration);
     });
@@ -5728,6 +5737,7 @@ RemminStore.ready.then(() => {
         if (!files.length) return;
         closeVoiceModal();
         if (voiceTarget === 'collage') { cbAddAudioFiles(files); return; }
+        if (voiceTarget === 'drive') { driveUpload(files.map((file) => ({ file, dirs: [] }))); return; }
         restoreEditorSelection();
         await insertAudioFiles(files);
     });
@@ -10419,6 +10429,193 @@ RemminStore.ready.then(() => {
         driveUpload(files.map((file) => ({ file, dirs: [] })));
     });
     $('driveDownloadAll').addEventListener('click', driveDownloadAll);
+
+    /* ---- "+ Add" in the File Drive: the same choices as in Text and Collage, and film a video right away ---- */
+    const drvStamp = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}.${pad(d.getMinutes())}.${pad(d.getSeconds())}`; };
+    // a phone or tablet: its own camera app films best (a PC uses the webcam window below)
+    const drvIsPhone = () => window.matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+    // "VID_2026….mp4" / "capturedvideo.MOV" → "Video 2026-11-30 14.05.12.mov"
+    function drvRenamed(file, label) {
+        const ext = (/\.(\w+)$/.exec(file.name || '') || [])[1] || ({ 'video/quicktime': 'mov', 'image/jpeg': 'jpg' })[file.type] || (file.type.split('/')[1] || 'bin');
+        return new File([file], `${label} ${drvStamp()}.${ext.toLowerCase()}`, { type: file.type, lastModified: file.lastModified });
+    }
+    // a video above the File Drive limit: compress it so it fits (phones film big videos)
+    async function drvFitVideo(file) {
+        if (file.size <= FILE_MAX_MB * 1048576 || !isVideoFile(file)) return file;
+        const answer = await askDialog({
+            title: 'Video too big',
+            message: `${file.name} is ${(file.size / 1048576).toFixed(1)} MB (max ${FILE_MAX_MB} MB for one file). Compress it so it fits: how many MB may it be? (less than ${FILE_MAX_MB}) This takes about as long as the video lasts; keep this tab open.`,
+            input: '40',
+            okLabel: 'Compress'
+        });
+        if (answer === null || answer === false) return null;
+        const target = parseFloat(String(answer).replace(',', '.'));
+        if (!Number.isFinite(target) || target <= 0 || target >= FILE_MAX_MB) { toast(`Enter a number of MB below ${FILE_MAX_MB}, for example 40`); return null; }
+        const url = URL.createObjectURL(file);
+        try {
+            const blob = dataUrlToBlob(await compressVideoToBytes(url, target * 1048576, file.name));
+            if (blob.size > FILE_MAX_MB * 1048576) { toast(`${file.name} is still too big after compressing`); return null; }
+            return new File([blob], `${file.name.replace(/\.[^.]+$/, '') || 'Video'}.${/mp4/i.test(blob.type) ? 'mp4' : 'webm'}`, { type: blob.type });
+        } catch (err) {
+            toast(err && err.message === 'cancelled' ? 'Compressing stopped' : `Could not compress ${file.name}${err && err.message === 'unsupported' ? ': this browser cannot compress videos' : ''}`);
+            return null;
+        } finally { URL.revokeObjectURL(url); }
+    }
+    async function driveAddFiles(files, label = '') {
+        const out = [];
+        for (const f of files) {
+            const file = await drvFitVideo(label ? drvRenamed(f, label) : f);
+            if (file) out.push({ file, dirs: [] });
+        }
+        if (out.length) driveUpload(out);
+    }
+    function driveAddGif() {
+        openGifPicker(async (url) => {
+            const file = await fetchGifFile(url);
+            if (!file) { toast('Could not download this GIF'); return; }
+            driveUpload([{ file: new File([file], `GIF ${drvStamp()}.${/webp/i.test(file.type) ? 'webp' : 'gif'}`, { type: file.type }), dirs: [] }]);
+        }, (files) => driveAddFiles(files));
+    }
+    function driveFilm() {
+        if (!drvNote()) return;
+        if (!drvIsPhone() && window.MediaRecorder && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) { openCamModal(); return; }
+        // a phone: its camera opens right away; the video goes straight into the File Drive
+        pickFiles('video/*', false, 'environment').then((files) => driveAddFiles(files.filter(isVideoFile), 'Video'));
+    }
+    $('driveAddBtn').addEventListener('click', (e) => {
+        if (!drvNote()) return;
+        showMenu(e.currentTarget, 'Add', [
+            { label: 'Picture', icon: '🖼', run: () => pickFiles('image/*').then((files) => driveAddFiles(files)) },
+            ...(drvIsPhone() ? [{ label: 'Take a photo', icon: '📷', run: () => pickFiles('image/*', false, 'environment').then((files) => driveAddFiles(files, 'Photo')) }] : []),
+            { label: 'GIF', icon: '🎞', run: driveAddGif },
+            { label: 'Film a video', icon: '📹', run: driveFilm },
+            { label: 'Video file', icon: '▶', run: () => pickFiles('video/*').then((files) => driveAddFiles(files.filter(isVideoFile))) },
+            { label: 'Audio / voice note', icon: '🎤', run: () => openVoiceModal('drive') }
+        ]);
+    });
+
+    /* ---- 📹 film a video with the webcam (a PC; a phone uses its own camera app) → straight into the File Drive ---- */
+    const cam = { stream: null, recorder: null, chunks: [], bytes: 0, startedAt: 0, timer: null, blob: null, url: '' };
+    const CAM_MAX_SECONDS = 600;
+    function pickCamMime() {
+        if (!window.MediaRecorder || !MediaRecorder.isTypeSupported) return '';
+        return ['video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
+            .find((t) => MediaRecorder.isTypeSupported(t)) || '';
+    }
+    function camUi(st) {
+        const rec = $('camRecBtn');
+        rec.classList.toggle('recording', st === 'recording');
+        rec.textContent = st === 'recording' ? '■' : '●';
+        rec.title = st === 'recording' ? 'Stop filming' : 'Start filming';
+        rec.disabled = st === 'starting' || st === 'denied';
+        $('camSave').disabled = st !== 'ready';
+        $('camLive').hidden = st === 'ready';
+        $('camPreview').hidden = st !== 'ready';
+        $('camStatus').textContent = {
+            starting: 'Starting the camera…',
+            idle: 'Press the red button to start filming',
+            recording: 'Filming… press ■ to stop',
+            ready: 'Watch it back, give it a name and press Save. Press ● to film again.',
+            denied: 'No access to the camera. Allow it in your browser settings, or upload a video file.'
+        }[st] || '';
+    }
+    function camForgetTake() {
+        const p = $('camPreview');
+        p.pause();
+        p.removeAttribute('src');
+        if (cam.url) URL.revokeObjectURL(cam.url);
+        cam.url = '';
+        cam.blob = null;
+    }
+    function camReset() {
+        clearInterval(cam.timer);
+        if (cam.recorder && cam.recorder.state !== 'inactive') {
+            cam.recorder.ondataavailable = null;
+            cam.recorder.onstop = null;
+            cam.recorder.stop();
+        }
+        cam.recorder = null;
+        cam.chunks = [];
+        cam.bytes = 0;
+        if (cam.stream) cam.stream.getTracks().forEach((t) => t.stop());
+        cam.stream = null;
+        $('camLive').srcObject = null;
+        camForgetTake();
+        $('camTimer').textContent = '0:00';
+    }
+    async function camStartPreview() {
+        camUi('starting');
+        let stream = null;
+        try {
+            stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 } }, audio: { echoCancellation: true, noiseSuppression: true } });
+        } catch (err) {
+            // no microphone: film without sound
+            if (err && err.name === 'NotFoundError') { try { stream = await navigator.mediaDevices.getUserMedia({ video: true }); } catch (_) { /* below */ } }
+        }
+        if (!$('camModal').classList.contains('active')) { if (stream) stream.getTracks().forEach((t) => t.stop()); return; }
+        if (!stream) { camUi('denied'); return; }
+        cam.stream = stream;
+        $('camLive').srcObject = stream;
+        camUi('idle');
+    }
+    function camStop() {
+        clearInterval(cam.timer);
+        if (cam.recorder && cam.recorder.state !== 'inactive') cam.recorder.stop();
+    }
+    function camRecord() {
+        if (!cam.stream) { camStartPreview(); return; }
+        camForgetTake(); // filming again: the last take is gone
+        const mime = pickCamMime();
+        let rec;
+        try { rec = new MediaRecorder(cam.stream, { ...(mime ? { mimeType: mime } : {}), videoBitsPerSecond: 2500000, audioBitsPerSecond: 96000 }); } catch (_) { rec = new MediaRecorder(cam.stream); }
+        cam.recorder = rec;
+        cam.chunks = [];
+        cam.bytes = 0;
+        rec.ondataavailable = (e) => { if (e.data && e.data.size) { cam.chunks.push(e.data); cam.bytes += e.data.size; } };
+        rec.onstop = () => {
+            const blob = new Blob(cam.chunks, { type: (rec.mimeType || mime || 'video/webm').split(';')[0] });
+            cam.recorder = null;
+            cam.chunks = [];
+            if (!blob.size || !$('camModal').classList.contains('active')) { camUi('idle'); return; }
+            cam.blob = blob;
+            cam.url = URL.createObjectURL(blob);
+            $('camPreview').src = cam.url;
+            camUi('ready');
+        };
+        rec.start(500);
+        cam.startedAt = Date.now();
+        $('camTimer').textContent = '0:00';
+        camUi('recording');
+        cam.timer = setInterval(() => {
+            const sec = (Date.now() - cam.startedAt) / 1000;
+            $('camTimer').textContent = formatSeconds(sec);
+            if (cam.bytes > FILE_MAX_MB * 1048576 * 0.92) { toast(`Stopped: the video is almost ${FILE_MAX_MB} MB (the most for one file)`); camStop(); }
+            else if (sec >= CAM_MAX_SECONDS) { toast('Maximum length reached (10 minutes)'); camStop(); }
+        }, 250);
+    }
+    function openCamModal() {
+        camReset();
+        $('camName').value = `Video ${drvStamp()}`;
+        openModal('camModal');
+        camStartPreview();
+    }
+    const closeCamModal = () => { camReset(); $('camModal').classList.remove('active'); };
+    $('camRecBtn').addEventListener('click', () => { if (cam.recorder && cam.recorder.state === 'recording') camStop(); else camRecord(); });
+    $('camSave').addEventListener('click', () => {
+        if (!cam.blob) return;
+        const blob = cam.blob;
+        const name = `${drvCleanName($('camName').value) || 'Video'}.${/mp4/i.test(blob.type) ? 'mp4' : 'webm'}`;
+        closeCamModal();
+        driveUpload([{ file: new File([blob], name, { type: blob.type }), dirs: [] }]);
+    });
+    $('camUploadBtn').addEventListener('click', () => {
+        closeCamModal();
+        pickFiles('video/*').then((files) => driveAddFiles(files.filter(isVideoFile)));
+    });
+    $('camCancel').addEventListener('click', closeCamModal);
+    $('camClose').addEventListener('click', closeCamModal);
+    $('camBackdrop').addEventListener('click', closeCamModal);
+
     $('drivePath').addEventListener('click', (e) => {
         const c = e.target.closest('.drive-crumb');
         if (!c) return;
@@ -14991,6 +15188,7 @@ RemminStore.ready.then(() => {
     function closeModals() {
         if (dialogResolve) { finishDialog(false); return; }
         if ($('voiceModal').classList.contains('active')) resetVoiceModal();
+        if ($('camModal').classList.contains('active')) camReset();
         stopAlarmLibPreview();
         if ($('emailHelpModal').classList.contains('active')) { $('emailHelpModal').classList.remove('active'); return; }
         if ($('emailModal').classList.contains('active')) { closeEmailModal(); return; }

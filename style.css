@@ -1362,6 +1362,11 @@ input[type="color"] {
 .voice-level-bar { height: 100%; width: 0; background: #22c55e; transition: width .08s; }
 #voicePreview { width: 100%; }
 #voicePreview[hidden] { display: none; }
+.cam-modal { width: 560px; max-width: calc(100vw - 24px); }
+.cam-view { background: #000; border-radius: 10px; overflow: hidden; aspect-ratio: 16 / 9; display: flex; align-items: center; justify-content: center; }
+.cam-view video { width: 100%; height: 100%; object-fit: contain; display: block; }
+.cam-view video[hidden] { display: none; }
+#camLive { transform: scaleX(-1); } /* like a mirror while filming; the saved video is not mirrored */
 .voice-upload { margin-right: auto; }
 .voice-handle {
     cursor: grab; color: var(--text-dim); font-size: 14px; line-height: 1;

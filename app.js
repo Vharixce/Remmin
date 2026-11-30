@@ -2883,15 +2883,68 @@ RemminStore.ready.then(() => {
             }
         };
     }
-    // "+ Add": one button with the ways to add something
-    function addMenu(btn, items) {
+    // the date and time for a file name: "2026-11-30 14.05.12"
+    function fileStamp() {
+        const d = new Date();
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}.${pad(d.getMinutes())}.${pad(d.getSeconds())}`;
+    }
+    // a photo / video just taken: "VID_….mp4" / "capturedvideo.MOV" → "Video 2026-11-30 14.05.12.mov"
+    function stampedFile(file, label) {
+        const ext = (/\.(\w+)$/.exec(file.name || '') || [])[1] || ({ 'video/quicktime': 'mov', 'image/jpeg': 'jpg' })[file.type] || (file.type.split('/')[1] || 'bin');
+        return new File([file], `${label} ${fileStamp()}.${ext.toLowerCase()}`, { type: file.type, lastModified: file.lastModified });
+    }
+    // a phone or tablet: its own camera app takes the photo / video (a PC films with the webcam window)
+    const isPhoneLike = () => window.matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+    const canFilmHere = () => !!(window.MediaRecorder && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+    // a YouTube / Vimeo link → its embed address (null: cancelled or not a video link)
+    async function askVideoLink() {
+        const url = await askDialog({ title: 'Embed a video link', message: 'Paste a YouTube or Vimeo link.', input: '', okLabel: 'Embed' });
+        if (!url || typeof url !== 'string') return null;
+        const src = videoEmbedUrl(url);
+        if (!src) toast('That is not a YouTube or Vimeo link');
+        return src;
+    }
+    /* "+ Add": the same menu in Text, Collage, Draw and the File Drive
+     *   Picture · (phone) Take a photo · GIF · Video → Film a video / Upload video / Embed link · Audio / voice note
+     * to: ok() can something be added now · at() where it goes (the cursor / the middle of the board)
+     *     pictures(files, at) · gif(at) · videos(files, at) · link(src, at) · audio()  (link and audio only where they fit)
+     *     camLabel: the save button of the film window */
+    function addMenu(btn, to) {
         btn.addEventListener('click', () => {
+            if (to.ok && !to.ok()) return;
             const sel = window.getSelection();
             const range = sel && sel.rangeCount && editorEl.contains(sel.anchorNode) ? sel.getRangeAt(0).cloneRange() : null;
-            showMenu(btn, 'Add', items.map(([label, icon, id]) => ({ label, icon, run: () => {
+            // put the text cursor back where it was, then add it there
+            const go = (fn) => () => {
                 if (range) { editorEl.focus({ preventScroll: true }); sel.removeAllRanges(); sel.addRange(range); }
-                $(id).click();
-            } })));
+                fn(to.at ? to.at() : undefined);
+            };
+            const pics = (files, at, label) => {
+                files = files.filter((f) => f.type.startsWith('image/'));
+                if (files.length) to.pictures(label ? files.map((f) => stampedFile(f, label)) : files, at);
+            };
+            const vids = (files, at, label) => {
+                files = files.filter(isVideoFile);
+                if (files.length) to.videos(label ? files.map((f) => stampedFile(f, label)) : files, at);
+            };
+            const phone = isPhoneLike();
+            const videoItems = [
+                { label: 'Film a video', icon: '📹', run: go((at) => {
+                    // a phone: its camera opens right away · a PC: the webcam window
+                    if (phone || !canFilmHere()) { pickFiles('video/*', false, 'environment').then((f) => vids(f, at, 'Video')); return; }
+                    openCamModal({ label: to.camLabel || 'Add', save: (file) => to.videos([file], at), upload: () => pickFiles('video/*').then((f) => vids(f, at)) });
+                }) },
+                { label: 'Upload video', icon: '⬆', run: go((at) => pickFiles('video/*').then((f) => vids(f, at))) },
+                ...(to.link ? [{ label: 'Embed link', icon: '🔗', run: go((at) => askVideoLink().then((src) => { if (src) to.link(src, at); })) }] : [])
+            ];
+            showMenu(btn, 'Add', [
+                { label: 'Picture', icon: '🖼', run: go((at) => pickFiles('image/*').then((f) => pics(f, at))) },
+                ...(phone ? [{ label: 'Take a photo', icon: '📷', run: go((at) => pickFiles('image/*', false, 'environment').then((f) => pics(f, at, 'Photo'))) }] : []),
+                { label: 'GIF', icon: '🎞', run: go((at) => to.gif(at)) },
+                // the video choices open as a second menu (after this one has closed)
+                { label: 'Video ›', icon: '▶', run: () => setTimeout(() => showMenu(btn, 'Video', videoItems), 0) },
+                ...(to.audio ? [{ label: 'Audio / voice note', icon: '🎤', run: go(() => to.audio()) }] : [])
+            ]);
         });
     }
     // the same video options in Text, Collage and Draw
@@ -5701,7 +5754,16 @@ RemminStore.ready.then(() => {
     $('insertVoiceBtn').addEventListener('click', () => openVoiceModal('text'));
     textCtx = makeCtxBar($('textToolbar'), [$('imageTools')]);
     ['textPasteBtn', 'cbPasteBtn', 'drawPasteBtn'].forEach((id) => $(id).addEventListener('click', pasteButton));
-    addMenu($('textAddBtn'), [['Picture', '🖼', 'insertImageBtn'], ['GIF', '🎞', 'insertGifBtn'], ['Video file / link', '▶', 'insertVideoEmbedBtn'], ['Audio / voice note', '🎤', 'insertVoiceBtn']]);
+    addMenu($('textAddBtn'), {
+        ok: () => !!noteById(state.currentNoteId),
+        at: () => caretPoint(),
+        pictures: (files, at) => insertImageFiles(files, at),
+        gif: () => $('insertGifBtn').click(),
+        videos: (files, at) => readVideoFiles(files).then((srcs) => srcs.forEach((s) => insertVideoInText(s, at))),
+        link: (src, at) => insertVideoInText(src, at),
+        audio: () => openVoiceModal('text'),
+        camLabel: 'Add to note'
+    });
     $('voiceRecBtn').addEventListener('click', () => {
         if (voice.recorder && voice.recorder.state === 'recording') {
             voice.duration = (Date.now() - voice.startedAt) / 1000;
@@ -9742,7 +9804,14 @@ RemminStore.ready.then(() => {
     $('toolSelect').addEventListener('click', () => setTool('select'));
     $('pickCopy').addEventListener('click', () => duplicatePick());
     drawCtx = makeCtxBar($('drawToolbar'), [$('pickActions')]);
-    addMenu($('drawAddBtn'), [['Picture', '🖼', 'toolImage'], ['GIF', '🎞', 'toolGif']]);
+    // (a drawing holds pictures, GIFs and video files; no YouTube links or audio)
+    addMenu($('drawAddBtn'), {
+        ok: () => !!noteById(state.currentNoteId),
+        pictures: (files) => addDrawImages(files),
+        gif: () => $('toolGif').click(),
+        videos: (files) => addDrawVideos(files),
+        camLabel: 'Add to drawing'
+    });
     $('pickDelete').addEventListener('click', () => deletePick());
     $('toolEraser').addEventListener('click', () => setTool('eraser'));
     // Bucket: click an area of the drawing to fill it with the current colour
@@ -9943,6 +10012,7 @@ RemminStore.ready.then(() => {
     const drvSize = (f) => { const d = mediaData(f.src); return d ? Math.round((d.length - d.indexOf(',') - 1) * 0.75) : f.size || 0; };
     function drvIcon(f) {
         const m = drvMime(f), ext = (f.name.match(/\.([a-z0-9]+)$/i) || [])[1] || '';
+        if (m === 'application/internet-shortcut' || /^url$/i.test(ext)) return '🔗';
         if (m.startsWith('image/')) return '🖼';
         if (m.startsWith('video/')) return '🎬';
         if (m.startsWith('audio/')) return '🎵';
@@ -10278,6 +10348,14 @@ RemminStore.ready.then(() => {
     function driveOpen(f) {
         const data = mediaData(f.src);
         if (!data) { toast('This file is not on this device yet (sync to get it)'); return; }
+        // a video link (+ Add → Video → Embed link): play it in the mini-player; another web link opens in a tab
+        const link = drvLinkOf(f);
+        if (link) {
+            const embed = videoEmbedUrl(link);
+            if (embed) openMiniPlayer('video', embed, { name: f.name.replace(/\.url$/i, '') });
+            else window.open(link, '_blank', 'noopener');
+            return;
+        }
         const mime = drvMime(f);
         if (mime.startsWith('image/')) { mediaUrl(f.src).then((u) => openMiniPlayer('picture', u, { name: f.name })).catch(() => driveDownload(f)); return; }
         if (mime.startsWith('video/')) { openMiniPlayer('video', f.src, { name: f.name }); return; }
@@ -10430,15 +10508,7 @@ RemminStore.ready.then(() => {
     });
     $('driveDownloadAll').addEventListener('click', driveDownloadAll);
 
-    /* ---- "+ Add" in the File Drive: the same choices as in Text and Collage, and film a video right away ---- */
-    const drvStamp = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}.${pad(d.getMinutes())}.${pad(d.getSeconds())}`; };
-    // a phone or tablet: its own camera app films best (a PC uses the webcam window below)
-    const drvIsPhone = () => window.matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
-    // "VID_2026….mp4" / "capturedvideo.MOV" → "Video 2026-11-30 14.05.12.mov"
-    function drvRenamed(file, label) {
-        const ext = (/\.(\w+)$/.exec(file.name || '') || [])[1] || ({ 'video/quicktime': 'mov', 'image/jpeg': 'jpg' })[file.type] || (file.type.split('/')[1] || 'bin');
-        return new File([file], `${label} ${drvStamp()}.${ext.toLowerCase()}`, { type: file.type, lastModified: file.lastModified });
-    }
+    /* ---- "+ Add" in the File Drive: the same menu as in Text, Collage and Draw (see addMenu) ---- */
     // a video above the File Drive limit: compress it so it fits (phones film big videos)
     async function drvFitVideo(file) {
         if (file.size <= FILE_MAX_MB * 1048576 || !isVideoFile(file)) return file;
@@ -10461,10 +10531,10 @@ RemminStore.ready.then(() => {
             return null;
         } finally { URL.revokeObjectURL(url); }
     }
-    async function driveAddFiles(files, label = '') {
+    async function driveAddFiles(files) {
         const out = [];
         for (const f of files) {
-            const file = await drvFitVideo(label ? drvRenamed(f, label) : f);
+            const file = await drvFitVideo(f);
             if (file) out.push({ file, dirs: [] });
         }
         if (out.length) driveUpload(out);
@@ -10473,29 +10543,39 @@ RemminStore.ready.then(() => {
         openGifPicker(async (url) => {
             const file = await fetchGifFile(url);
             if (!file) { toast('Could not download this GIF'); return; }
-            driveUpload([{ file: new File([file], `GIF ${drvStamp()}.${/webp/i.test(file.type) ? 'webp' : 'gif'}`, { type: file.type }), dirs: [] }]);
+            driveUpload([{ file: new File([file], `GIF ${fileStamp()}.${/webp/i.test(file.type) ? 'webp' : 'gif'}`, { type: file.type }), dirs: [] }]);
         }, (files) => driveAddFiles(files));
     }
-    function driveFilm() {
-        if (!drvNote()) return;
-        if (!drvIsPhone() && window.MediaRecorder && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) { openCamModal(); return; }
-        // a phone: its camera opens right away; the video goes straight into the File Drive
-        pickFiles('video/*', false, 'environment').then((files) => driveAddFiles(files.filter(isVideoFile), 'Video'));
+    // a YouTube / Vimeo link in the File Drive: a small ".url" shortcut file (it also works after downloading it);
+    // opening it plays the video in the mini-player
+    function driveAddLink(src) {
+        const url = videoWatchUrl(src);
+        const site = /vimeo/i.test(url) ? 'Vimeo' : 'YouTube';
+        const file = new File([`[InternetShortcut]\r\nURL=${url}\r\n`], `${site} video ${fileStamp()}.url`, { type: 'application/internet-shortcut' });
+        driveUpload([{ file, dirs: [] }]);
     }
-    $('driveAddBtn').addEventListener('click', (e) => {
-        if (!drvNote()) return;
-        showMenu(e.currentTarget, 'Add', [
-            { label: 'Picture', icon: '🖼', run: () => pickFiles('image/*').then((files) => driveAddFiles(files)) },
-            ...(drvIsPhone() ? [{ label: 'Take a photo', icon: '📷', run: () => pickFiles('image/*', false, 'environment').then((files) => driveAddFiles(files, 'Photo')) }] : []),
-            { label: 'GIF', icon: '🎞', run: driveAddGif },
-            { label: 'Film a video', icon: '📹', run: driveFilm },
-            { label: 'Video file', icon: '▶', run: () => pickFiles('video/*').then((files) => driveAddFiles(files.filter(isVideoFile))) },
-            { label: 'Audio / voice note', icon: '🎤', run: () => openVoiceModal('drive') }
-        ]);
+    // the web address in a ".url" file ('' for any other file)
+    function drvLinkOf(f) {
+        if (!/\.url$/i.test(f.name) && drvMime(f) !== 'application/internet-shortcut') return '';
+        try {
+            const d = mediaData(f.src) || '';
+            const url = (/^URL=(\S+)/m.exec(atob(d.slice(d.indexOf(',') + 1))) || [])[1] || '';
+            return /^https?:\/\//i.test(url) ? url : '';
+        } catch (_) { return ''; }
+    }
+    addMenu($('driveAddBtn'), {
+        ok: () => !!drvNote(),
+        pictures: (files) => driveAddFiles(files),
+        gif: () => driveAddGif(),
+        videos: (files) => driveAddFiles(files),
+        link: (src) => driveAddLink(src),
+        audio: () => openVoiceModal('drive'),
+        camLabel: 'Save to File Drive'
     });
 
-    /* ---- 📹 film a video with the webcam (a PC; a phone uses its own camera app) → straight into the File Drive ---- */
-    const cam = { stream: null, recorder: null, chunks: [], bytes: 0, startedAt: 0, timer: null, blob: null, url: '' };
+    /* ---- 📹 film a video with the webcam (on a PC; a phone uses its own camera app) for + Add → Video → Film a video ----
+     * openCamModal({ label, save(file), upload() }): label = the save button, save gets the video as a file */
+    const cam = { stream: null, recorder: null, chunks: [], bytes: 0, startedAt: 0, timer: null, blob: null, url: '', opts: null };
     const CAM_MAX_SECONDS = 600;
     function pickCamMime() {
         if (!window.MediaRecorder || !MediaRecorder.isTypeSupported) return '';
@@ -10593,24 +10673,27 @@ RemminStore.ready.then(() => {
             else if (sec >= CAM_MAX_SECONDS) { toast('Maximum length reached (10 minutes)'); camStop(); }
         }, 250);
     }
-    function openCamModal() {
+    function openCamModal(opts) {
         camReset();
-        $('camName').value = `Video ${drvStamp()}`;
+        cam.opts = opts;
+        $('camSave').textContent = opts.label || 'Add';
+        $('camName').value = `Video ${fileStamp()}`;
         openModal('camModal');
         camStartPreview();
     }
     const closeCamModal = () => { camReset(); $('camModal').classList.remove('active'); };
     $('camRecBtn').addEventListener('click', () => { if (cam.recorder && cam.recorder.state === 'recording') camStop(); else camRecord(); });
     $('camSave').addEventListener('click', () => {
-        if (!cam.blob) return;
-        const blob = cam.blob;
+        if (!cam.blob || !cam.opts) return;
+        const { blob, opts } = cam;
         const name = `${drvCleanName($('camName').value) || 'Video'}.${/mp4/i.test(blob.type) ? 'mp4' : 'webm'}`;
         closeCamModal();
-        driveUpload([{ file: new File([blob], name, { type: blob.type }), dirs: [] }]);
+        opts.save(new File([blob], name, { type: blob.type }));
     });
     $('camUploadBtn').addEventListener('click', () => {
-        closeCamModal();
-        pickFiles('video/*').then((files) => driveAddFiles(files.filter(isVideoFile)));
+        const opts = cam.opts;
+        closeCamModal(); // (the file picker opens in this same click)
+        if (opts) opts.upload();
     });
     $('camCancel').addEventListener('click', closeCamModal);
     $('camClose').addEventListener('click', closeCamModal);
@@ -13627,7 +13710,16 @@ RemminStore.ready.then(() => {
         e.target.value = '';
     });
     cbCtx = makeCtxBar($('collageToolbar'), [$('cbGroupColors'), $('cbGroupFormat'), $('cbGroupArrange')]);
-    addMenu($('cbAddBtn'), [['Picture', '🖼', 'cbImageBtn'], ['GIF', '🎞', 'cbGifBtn'], ['Video file / link', '▶', 'cbVideoBtn'], ['Audio / voice note', '🎤', 'cbAudioBtn']]);
+    addMenu($('cbAddBtn'), {
+        ok: () => !!noteById(cb.noteId),
+        at: () => cbViewCenter(),
+        pictures: (files, at) => cbAddImages(files, at),
+        gif: (at) => openGifPicker(async (url) => { const file = await fetchGifFile(url); cbAddImages([file || url], at); }, (files) => cbAddImages(files, at)),
+        videos: (files, at) => readVideoFiles(files).then((srcs) => srcs.forEach((s, i) => cbAddVideo(s, { x: at.x + i * 30, y: at.y + i * 30 }))),
+        link: (src, at) => cbAddVideo(src, at),
+        audio: () => openVoiceModal('collage'),
+        camLabel: 'Add to collage'
+    });
 
     // colour of the selected sticky notes / frames / arrows / texts (also the colour for new ones)
     function cbColor(color) {

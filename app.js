@@ -6851,7 +6851,42 @@ RemminStore.ready.then(() => {
         ];
     }
     const ctHost = $('calendarTime');
+    /* double-click (or double-tap) an empty spot in the Day / Week view: a new note at that day and time.
+     * Detected here from two clicks, because the first click redraws the view (the browser's own dblclick
+     * then often doesn't come, and phones never send one). */
+    let ctLastClick = null; // { t, x, y, key }
+    function ctNewNoteAt(at, timed) {
+        newNote({ scheduledAt: toLocalIso(at) });
+        const id = state.currentNoteId;
+        // show its date and time right away (the Scheduled card unfolded)
+        scheduleNoteShown = id;
+        scheduleOpenFor = id;
+        applyScheduleCollapse();
+        toast(`New note on ${WEEKDAYS[(at.getDay() + 6) % 7]} ${at.getDate()} ${MONTHS[at.getMonth()]}${timed ? ` at ${hm(at)}` : ''} – give it a title`);
+    }
+    function ctDoubleClick(e) {
+        const col = e.target.closest('.ct-col');
+        if (col) {
+            // the 15 minutes you clicked in (10:07 → 10:00, 10:20 → 10:15)
+            const at = ctTimeAt(col, e.clientY - CT_HOUR / 8);
+            if (at) ctNewNoteAt(at, true);
+            return;
+        }
+        const top = e.target.closest('.ct-top-cell');
+        if (top) { const d = keyToDate(top.dataset.date); ctNewNoteAt(new Date(d.getFullYear(), d.getMonth(), d.getDate(), 9, 0, 0), false); }
+    }
     ctHost.addEventListener('click', (e) => {
+        // the second click of a double-click on an empty spot (not on a note, a day name or the time button)
+        const empty = !e.target.closest('.ct-event, .ct-chip, .ct-dayhead, #ctRangeBtn, .holiday-chip') && e.target.closest('.ct-col, .ct-top-cell');
+        if (empty) {
+            const key = empty.dataset.date, now = Date.now(), last = ctLastClick;
+            if (last && last.key === key && now - last.t < 450 && Math.abs(e.clientX - last.x) < 12 && Math.abs(e.clientY - last.y) < 12) {
+                ctLastClick = null;
+                ctDoubleClick(e);
+                return;
+            }
+            ctLastClick = { t: now, x: e.clientX, y: e.clientY, key };
+        } else ctLastClick = null;
         const rangeBtn = e.target.closest('#ctRangeBtn');
         if (rangeBtn) {
             if (ctRangePop.hidden) openCtRange(rangeBtn); else ctRangePop.hidden = true;
@@ -6870,17 +6905,13 @@ RemminStore.ready.then(() => {
         }
         const cell = e.target.closest('.ct-col, .ct-top-cell');
         if (!cell) return;
-        state.calendarDay = keyToDate(cell.dataset.date);
-        renderCalendar();
+        // only redraw when another day is chosen
+        if (!sameDay(state.calendarDay, keyToDate(cell.dataset.date))) {
+            state.calendarDay = keyToDate(cell.dataset.date);
+            renderCalendar();
+        }
     });
-    ctHost.addEventListener('dblclick', (e) => {
-        const col = e.target.closest('.ct-col');
-        if (!col || e.target.closest('.ct-event')) return;
-        const at = ctTimeAt(col, e.clientY);
-        if (!at) return;
-        newNote({ scheduledAt: toLocalIso(at) });
-        toast(`New note on ${at.getDate()} ${MONTHS[at.getMonth()]} at ${hm(at)} – give it a title`);
-    });
+    ctHost.addEventListener('dblclick', (e) => { if (e.target.closest('.ct-col, .ct-top-cell')) e.preventDefault(); }); // (no text selection)
     ctHost.addEventListener('contextmenu', (e) => {
         const item = e.target.closest('.ct-event, .ct-chip');
         const note = item && noteById(item.dataset.noteId);

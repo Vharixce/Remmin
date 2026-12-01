@@ -3202,3 +3202,5 @@ button.dictate-agenda:hover { border-color: var(--primary); }
     .app:not(.hubs-collapsed):not(.sidebar-right) .topbar { padding-right: 14px; }
     .app.sidebar-right:not(.hubs-collapsed) .topbar { padding-left: 14px; }
 }
+/* Day / Week view: a double-tap makes a note (instead of zooming the page), and doesn't select text */
+.ct-col, .ct-top-cell { touch-action: manipulation; user-select: none; -webkit-user-select: none; }

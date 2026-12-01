@@ -5355,6 +5355,55 @@ RemminStore.ready.then(() => {
         const b = m.box;
         try { localStorage.setItem(MINI_KEY, JSON.stringify({ x: parseFloat(b.style.left) || 0, y: parseFloat(b.style.top) || 0, w: b.offsetWidth })); } catch (_) { /* full */ }
     }
+    /* the windows that are open come back after a reload (this device only): what they show, where, how big,
+     * and how far a video / audio was (it then waits paused: browsers don't play sound by themselves after a reload) */
+    const MINI_OPEN_KEY = 'remmin.miniOpen.v1';
+    const MINI_KEEP_MAX = 4 * 1048576; // a picture / audio that is not in the media store: only kept up to ~4 MB
+    let minisRestoring = false, minisSaveTimer = 0;
+    function miniEntry(m) {
+        const src = m.ref || m.src;
+        if (!src || src.startsWith('blob:') || src.length > MINI_KEEP_MAX) return null;
+        const b = m.box, body = b.querySelector('.mini-body'), view = b.querySelector('.mini-textview'), md = m.media;
+        return {
+            kind: m.kind, src, name: m.name || '', ...(m.html ? { html: true } : {}),
+            x: Math.round(parseFloat(b.style.left) || 0), y: Math.round(parseFloat(b.style.top) || 0), w: Math.round(b.offsetWidth),
+            ...(m.kind === 'text' ? { h: Math.round(body.offsetHeight), font: parseFloat(view && view.style.fontSize) || 0, scroll: view ? Math.round(view.scrollTop) : 0 } : {}),
+            ...(md ? { t: Math.round((md.currentTime || 0) * 10) / 10, loop: !!md.loop, vol: md.volume, muted: !!md.muted } : {})
+        };
+    }
+    function saveOpenMinis(now) {
+        if (minisRestoring) return;
+        clearTimeout(minisSaveTimer);
+        const run = () => {
+            const order = [...document.querySelectorAll('.mini-player')]; // the one in front last
+            const list = minis.slice().sort((a, b) => order.indexOf(a.box) - order.indexOf(b.box)).map(miniEntry).filter(Boolean);
+            if (list.length) RemminStore.set(MINI_OPEN_KEY, JSON.stringify(list));
+            else if (RemminStore.get(MINI_OPEN_KEY) !== null) RemminStore.remove(MINI_OPEN_KEY);
+        };
+        if (now) run(); else minisSaveTimer = setTimeout(run, 400);
+    }
+    // the page closes / goes to the background: where the videos are now
+    window.addEventListener('pagehide', () => saveOpenMinis(true));
+    document.addEventListener('visibilitychange', () => { if (document.hidden) saveOpenMinis(true); });
+    async function restoreOpenMinis() {
+        let list = [];
+        try { list = JSON.parse(RemminStore.get(MINI_OPEN_KEY) || '[]'); } catch (_) { list = []; }
+        if (!Array.isArray(list) || !list.length) return;
+        minisRestoring = true;
+        try {
+            for (const e of list.slice(0, 12)) {
+                if (!e || typeof e.src !== 'string') continue;
+                // only what Remmin itself opens there
+                const ok = e.kind === 'text' ? isMediaRef(e.src)
+                    : e.kind === 'video' ? isVideoSrc(e.src)
+                        : e.kind === 'audio' ? isVoiceSrc(e.src)
+                            : e.kind === 'picture' ? isMediaRef(e.src) || /^data:image\/[\w.+-]+;base64,/i.test(e.src) || /^https:\/\//i.test(e.src) : false;
+                if (!ok) continue;
+                try { await openMiniPlayer(e.kind, e.src, { name: typeof e.name === 'string' ? e.name.slice(0, 200) : '', html: !!e.html, loop: !!e.loop, volume: e.vol, restore: e }); } catch (_) { /* skip it */ }
+            }
+        } finally { minisRestoring = false; }
+        saveOpenMinis(); // (without the ones that could not come back, e.g. a file deleted on another device)
+    }
     // keep the size within 1/20 of the screen – the whole screen width, and the window on the screen
     function miniFit(m) {
         const box = m.box;
@@ -5373,6 +5422,7 @@ RemminStore.ready.then(() => {
         m.box.remove();
         minis.splice(i, 1);
         if (miniActive === m) hideMiniCtx();
+        saveOpenMinis();
     }
     // drag a part of a window: move(dx, dy, start, box) is called while the finger / mouse moves
     function miniDrag(m, handle, move) {
@@ -5391,6 +5441,7 @@ RemminStore.ready.then(() => {
                 handle.removeEventListener('pointercancel', onUp);
                 box.classList.remove('mini-moving');
                 miniSave(m);
+                saveOpenMinis();
             };
             handle.addEventListener('pointermove', onMove);
             handle.addEventListener('pointerup', onUp);
@@ -5406,7 +5457,7 @@ RemminStore.ready.then(() => {
         if (m.kind === 'picture') return pictureMenuActions(m.src, {}).filter((a) => ['⧉', '⬇'].includes(a.icon));
         if (m.kind === 'text') {
             const view = m.box.querySelector('.mini-textview');
-            const size = (d) => { const now = parseFloat(view.style.fontSize) || 13; view.style.fontSize = `${Math.max(9, Math.min(24, now + d))}px`; };
+            const size = (d) => { const now = parseFloat(view.style.fontSize) || 13; view.style.fontSize = `${Math.max(9, Math.min(24, now + d))}px`; saveOpenMinis(); };
             return [
                 { label: m.html ? 'Copy (with colours)' : 'Copy text', icon: '⧉', run: () => miniCopyText(view, m.html) },
                 ...(m.file ? [{ label: 'Download', icon: '⬇', run: () => driveDownload(m.file) }] : []),
@@ -5474,9 +5525,18 @@ RemminStore.ready.then(() => {
         if (miniActive && !e.target.closest('.mini-player, .mini-ctx-host, .tree-menu, .modal')) hideMiniCtx();
     }, true);
 
-    // kind: 'picture' | 'audio' | 'video'; src: as the note keeps it; opts: { name, loop, volume }
+    // kind: 'picture' | 'audio' | 'video' | 'text'; src: as the note keeps it (a picture may also be a media reference);
+    // opts: { name, loop, volume, html, file, restore } (restore: a saved window, after a reload: same place, paused)
     async function openMiniPlayer(kind, src, opts = {}) {
         if (!src) return;
+        const r = opts.restore && typeof opts.restore === 'object' ? opts.restore : null;
+        const fail = (msg) => { if (!r) toast(msg); }; // (no messages for windows that can't come back after a reload)
+        // a picture from the media store (File Drive): shown from a temporary address, remembered by its reference
+        let ref = '';
+        if (kind === 'picture' && isMediaRef(src)) {
+            ref = src;
+            try { src = await mediaUrl(src); } catch (_) { fail('This picture is not on this device yet (sync to get it)'); return; }
+        }
         // what is playing in the note goes on in the window, from the same moment
         let from = 0;
         if (kind === 'audio' && voicePlayingChip && voiceAudio && voicePlayingChip.getAttribute('data-voice') === src) {
@@ -5507,9 +5567,9 @@ RemminStore.ready.then(() => {
         if (kind === 'text') {
             // only shown, never run: HTML goes through the same clean-up as pasted text (colours stay, scripts go)
             const data = mediaData(src);
-            if (!data) { toast('This file is not on this device yet (sync to get it)'); return; }
+            if (!data) { fail('This file is not on this device yet (sync to get it)'); return; }
             let raw = '';
-            try { raw = await dataUrlToBlob(data).text(); } catch (_) { toast('Could not read this file'); return; }
+            try { raw = await dataUrlToBlob(data).text(); } catch (_) { fail('Could not read this file'); return; }
             const view = document.createElement('div');
             view.className = 'mini-textview';
             view.tabIndex = 0;
@@ -5534,25 +5594,29 @@ RemminStore.ready.then(() => {
         } else if (isMediaRef(src)) {
             media = document.createElement('video');
             media.playsInline = true;
-            try { media.src = await mediaUrl(src); } catch (_) { toast('This video is not on this device yet (sync to get it)'); return; }
+            try { media.src = await mediaUrl(src); } catch (_) { fail('This video is not on this device yet (sync to get it)'); return; }
         } else {
-            body.innerHTML = videoFrameHtml(`${src}${src.includes('?') ? '&' : '?'}autoplay=1`);
+            body.innerHTML = videoFrameHtml(r ? src : `${src}${src.includes('?') ? '&' : '?'}autoplay=1`); // (after a reload: not playing by itself)
             const f = body.querySelector('iframe');
             if (f) { f.removeAttribute('loading'); f.setAttribute('allow', `${f.getAttribute('allow')}; autoplay`); }
         }
-        const m = { box, media, kind, src, name: opts.name || '', file: opts.file || null, html: !!opts.html };
+        const m = { box, media, kind, src, ref, name: opts.name || '', html: !!opts.html,
+            file: opts.file || (kind === 'text' ? { src, name: opts.name || 'Text' } : null) };
         if (media) {
             media.controls = true;
             media.loop = !!opts.loop;
             if (opts.volume != null && Number.isFinite(opts.volume)) media.volume = Math.max(0, Math.min(1, opts.volume));
             body.appendChild(media);
+            if (r && r.muted) media.muted = true;
             const start = () => {
-                if (from) { try { media.currentTime = from; } catch (_) { /* ignore */ } }
-                media.play().catch(() => { /* the ▶ in the window still works */ });
+                const at = r ? Number(r.t) || 0 : from;
+                if (at) { try { media.currentTime = at; } catch (_) { /* ignore */ } }
+                if (!r) media.play().catch(() => { /* the ▶ in the window still works */ });
                 miniFit(m);
             };
             if (media.readyState >= 1) start(); else media.addEventListener('loadedmetadata', start, { once: true });
-            media.addEventListener('error', () => toast(`This ${kind} cannot be played in this browser`), { once: true });
+            media.addEventListener('error', () => fail(`This ${kind} cannot be played in this browser`), { once: true });
+            media.addEventListener('pause', () => saveOpenMinis()); // (where it is)
             // the options show Play or Pause, Sound on or off: keep them right
             ['play', 'pause', 'volumechange'].forEach((t) => media.addEventListener(t, () => { if (miniActive === m) showMiniCtx(m); }));
         }
@@ -5563,10 +5627,19 @@ RemminStore.ready.then(() => {
         box.style.width = `${w}px`;
         box.style.left = `${(saved.x != null ? saved.x : window.innerWidth - w - (isMobile() ? 64 : 90)) - step}px`;
         box.style.top = `${(saved.y != null ? saved.y : window.innerHeight - 280) - step}px`;
+        if (r) { // back where it was
+            if (Number(r.w) > 0) box.style.width = `${r.w}px`;
+            box.style.left = `${Number(r.x) || 0}px`;
+            box.style.top = `${Number(r.y) || 0}px`;
+            if (kind === 'text' && Number(r.h) > 0) body.style.height = `${Math.max(80, r.h)}px`;
+            const view = body.querySelector('.mini-textview');
+            if (view && Number(r.font) > 0) view.style.fontSize = `${Math.max(9, Math.min(24, r.font))}px`;
+        }
         document.body.appendChild(box);
         minis.push(m);
         miniFit(m);
-        if (kind === 'text') { // the whole window on the screen
+        if (r) { const view = body.querySelector('.mini-textview'); if (view && r.scroll) view.scrollTop = r.scroll; }
+        if (kind === 'text' && !r) { // the whole window on the screen
             box.style.left = `${Math.max(0, Math.min(parseFloat(box.style.left) || 0, window.innerWidth - box.offsetWidth - 8))}px`;
             box.style.top = `${Math.max(0, Math.min(parseFloat(box.style.top) || 0, window.innerHeight - box.offsetHeight - 8))}px`;
         }
@@ -5580,12 +5653,13 @@ RemminStore.ready.then(() => {
         // a click on a window: it comes to the front and its options show above it
         box.addEventListener('pointerdown', (e) => {
             if (e.target.closest('.mini-close')) return;
-            if (box.nextElementSibling) document.body.appendChild(box);
+            if (box.nextElementSibling) { document.body.appendChild(box); saveOpenMinis(); }
             showMiniCtx(m);
         });
-        showMiniCtx(m);
+        if (!r) showMiniCtx(m); // (after a reload the windows just come back, without their options open)
+        saveOpenMinis();
     }
-    window.addEventListener('resize', () => minis.forEach(miniFit));
+    window.addEventListener('resize', () => { minis.forEach(miniFit); if (minis.length) saveOpenMinis(); });
     /* ---- compressing audio that is already in a note (all its places get the smaller version) ---- */
     const AUDIO_PRESETS = [
         { label: 'Good quality (96 kbps)', bps: 96000 },
@@ -10463,7 +10537,7 @@ RemminStore.ready.then(() => {
             return;
         }
         const mime = drvMime(f);
-        if (mime.startsWith('image/')) { mediaUrl(f.src).then((u) => openMiniPlayer('picture', u, { name: f.name })).catch(() => driveDownload(f)); return; }
+        if (mime.startsWith('image/')) { openMiniPlayer('picture', f.src, { name: f.name }); return; }
         if (mime.startsWith('video/')) { openMiniPlayer('video', f.src, { name: f.name }); return; }
         if (mime.startsWith('audio/')) { openMiniPlayer('audio', f.src, { name: f.name }); return; }
         // text files (also code, and the .html pages with colours from + Add → Paste text file): in a mini-view
@@ -18719,6 +18793,7 @@ RemminStore.ready.then(() => {
 
     renderBroadcast();
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(renderBroadcast);
+    restoreOpenMinis(); // the mini-views that were open before the reload
     syncReady = true;
     updateGithubStatus();
     refreshQuota();

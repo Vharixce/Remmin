@@ -517,6 +517,7 @@ RemminStore.ready.then(() => {
         note.repeatEndDate = note.repeatEndDate || '';
         note.canvasBackground = note.canvasBackground || DEFAULT_CANVAS_BG;
         note.strokes = Array.isArray(note.strokes) ? note.strokes : [];
+        if (note.drawSize != null && note.drawSize !== 2 && note.drawSize !== 4) delete note.drawSize;
         // the first, lighter "very dark" colours → the new ones
         if (OLD_VERY_DARK[note.canvasBackground]) note.canvasBackground = OLD_VERY_DARK[note.canvasBackground];
         // grids used to share Draw's background: grids with something on them keep that colour
@@ -2717,12 +2718,76 @@ RemminStore.ready.then(() => {
             }
         };
     }
+    /* ---- 📁 Copy to File Drive: a picture, video or audio (or all selected ones) as files in this note's File Drive ---- */
+    // what is selected in the open mode, when the clicked item is part of it (otherwise only the clicked one)
+    function driveCopyList(kind, src, name) {
+        let list = [];
+        const mode = state.prefs.mode;
+        if (mode === 'text') {
+            // (with their title or file name)
+            const els = [...selectedImgs, ...textMediaSel].filter((x) => editorEl.contains(x));
+            els.sort((p, q) => (p.compareDocumentPosition(q) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+            const nm = (el) => el.getAttribute('data-title') || el.getAttribute('data-name') || '';
+            list = els.map((el) => (el.matches('img') ? { kind: 'picture', src: el.getAttribute('src') || '', name: nm(el) }
+                : el.classList.contains('video-embed') ? { kind: 'video', src: el.getAttribute('data-video') || '', name: nm(el) }
+                    : { kind: 'audio', src: el.getAttribute('data-voice') || '', name: el.getAttribute('data-name') || '' }));
+        } else if (mode === 'collage') {
+            list = cb.items.filter((it) => cb.sel.has(it.id) && ['image', 'video', 'audio'].includes(it.type))
+                .map((it) => ({ kind: it.type === 'image' ? 'picture' : it.type, src: it.src, name: it.name || it.title || '' }));
+        } else if (mode === 'draw') {
+            list = drawPick.filter((st) => st.image).map((st) => (st.video ? { kind: 'video', src: st.video, name: '' } : { kind: 'picture', src: st.image, name: '' }));
+        }
+        list = list.filter((it) => it.src);
+        return list.length > 1 && list.some((it) => it.src === src) ? list : [{ kind, src, name: name || '' }];
+    }
+    function driveCopyAction(kind, src, name) {
+        const note = noteById(state.currentNoteId);
+        if (!note || isPrivateLocked(note) || !src) return null;
+        const list = driveCopyList(kind, src, name);
+        return { label: list.length > 1 ? `Copy ${list.length} to File Drive` : 'Copy to File Drive', icon: '📁', drive: true, run: () => copyMediaToDrive(list) };
+    }
+    const DRIVE_EXT = {
+        'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/svg+xml': 'svg', 'image/bmp': 'bmp',
+        'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov', 'video/ogg': 'ogv',
+        'audio/mp4': 'm4a', 'audio/mpeg': 'mp3', 'audio/ogg': 'ogg', 'audio/wav': 'wav', 'audio/webm': 'weba', 'audio/aac': 'aac', 'audio/flac': 'flac'
+    };
+    async function copyMediaToDrive(list) {
+        const note = noteById(state.currentNoteId);
+        if (!note || isPrivateLocked(note) || !list.length) return;
+        if (drv.noteId !== note.id) loadDrive(note);
+        const files = [];
+        const failed = [];
+        const label = { picture: 'Picture', video: 'Video', audio: 'Audio' };
+        for (const it of list) {
+            const base = drvCleanName(String(it.name || '').replace(/\.[a-z0-9]{2,5}$/i, '')) || `${label[it.kind] || 'File'} ${fileStamp()}`;
+            try {
+                // a YouTube / Vimeo video: a link file, like + Add → Video → Embed link
+                if (it.kind === 'video' && !isMediaRef(it.src) && !/^data:/i.test(it.src)) {
+                    const url = videoWatchUrl(it.src);
+                    if (!url) throw new Error('link');
+                    files.push(new File([`[InternetShortcut]\r\nURL=${url}\r\n`], `${base}.url`, { type: 'application/internet-shortcut' }));
+                    continue;
+                }
+                let blob = null;
+                const data = isMediaRef(it.src) ? mediaData(it.src) : /^data:/i.test(it.src) ? it.src : '';
+                if (data) blob = dataUrlToBlob(data);
+                else if (/^(https?:|blob:)/i.test(it.src)) blob = it.kind === 'picture' && /^https?:/i.test(it.src) ? await fetchGifFile(it.src) : await (await fetch(it.src)).blob();
+                if (!blob) throw new Error('missing');
+                const type = (blob.type || '').split(';')[0];
+                const ext = DRIVE_EXT[type] || (type.split('/')[1] || 'bin').replace(/[^a-z0-9]/gi, '').slice(0, 5) || 'bin';
+                files.push(new File([blob], `${base}.${ext}`, { type }));
+            } catch (_) { failed.push(it.name || label[it.kind] || 'file'); }
+        }
+        if (failed.length) toast(`Could not copy: ${failed.join(', ')} (not on this device yet?)`);
+        if (files.length) await driveUpload(files.map((file) => ({ file, dirs: [] })), drv.cwd, { copied: true });
+    }
     function pictureMenuActions(src, { place, remove, x, y, title, name }) {
         const items = [
             ...(title ? [mediaTitleAction(title, 'picture')] : []),
             { label: 'Keep in mini-player', icon: '🪟', run: () => openMiniPlayer('picture', src, { name: (title && title.value) || name || '' }) },
-            { label: 'Copy picture', icon: '⧉', run: () => copyPictureSrc(src) }
-        ];
+            { label: 'Copy picture', icon: '⧉', run: () => copyPictureSrc(src) },
+            driveCopyAction('picture', src, (title && title.value) || name || '')
+        ].filter(Boolean);
         const now = fmtSize(sizeOfData(src));
         if (isPictureData(src)) {
             items.push({
@@ -2961,8 +3026,9 @@ RemminStore.ready.then(() => {
                 openMiniPlayer('video', src, { loop: !!(loop && loop.on), name: (title && title.value) || name || '' }); // first: it takes over the moment the video is at
                 if (playing && playing.on) playing.toggle(); // a video in the drawing stops there
             } },
-            { label: 'Copy video', icon: '⧉', run: () => copyVideo(src) }
-        ];
+            { label: 'Copy video', icon: '⧉', run: () => copyVideo(src) },
+            driveCopyAction('video', src, (title && title.value) || name || '')
+        ].filter(Boolean);
         if (isMediaRef(src)) {
             items.push({ label: 'Download video', icon: '⬇', run: () => downloadVideo(src) });
             // the alarm sound is called after the title of the video
@@ -5328,6 +5394,7 @@ RemminStore.ready.then(() => {
             ...(o.edit && isMediaRef(a.src) ? [{ label: 'Edit audio… (trim, speed, volume, fade)', icon: '✂️', run: o.edit }] : []),
             { label: o.loop ? 'Loop off' : 'Loop on (play again and again)', icon: '🔁', run: o.setLoop },
             { label: 'Copy audio', icon: '⧉', run: () => copyAudio(a) },
+            ...[driveCopyAction('audio', a.src, a.name)].filter(Boolean),
             { label: 'Download audio', icon: '⬇', run: () => downloadAudio(a.src, a.name) },
             alarmSoundAction(a.src, a.name),
             alarmLibAction(a.src, a.name),
@@ -5470,7 +5537,7 @@ RemminStore.ready.then(() => {
                 playing: { on: !md.paused, toggle: () => { if (md.paused) md.play().catch(() => {}); else md.pause(); } },
                 loop: { on: md.loop, toggle: () => { md.loop = !md.loop; toast(md.loop ? 'Loop on: the video plays again and again' : 'Loop off'); } },
                 sound: { on: !md.muted, toggle: () => { md.muted = !md.muted; } }
-            } : {}).filter((a) => a.icon !== '🪟');
+            } : {}).filter((a) => a.icon !== '🪟' && !a.drive);
         }
         const name = m.name || 'Audio';
         return [
@@ -8694,9 +8761,44 @@ RemminStore.ready.then(() => {
     }
 
     // Sharper canvases (and still sharp-ish when zoomed in)
-    function backingScale(cssWidth) {
+    // aspect: height / width of the field (a bigger field gets fewer pixels per point, so it stays light for phones)
+    function backingScale(cssWidth, aspect = 0.75) {
         const k = Math.min(3, Math.max(1.5, (window.devicePixelRatio || 1) * 1.5));
-        return Math.min(k, 3200 / Math.max(1, cssWidth));
+        const w = Math.max(1, cssWidth);
+        return Math.max(0.5, Math.min(k, 3200 / w, Math.sqrt(16000000 / (w * w * aspect))));
+    }
+    /* + (green, bottom right of the drawing): the field twice as tall, at most two times (×2, ×4).
+     * Everything keeps its place and size: the drawing is stored relative to the field, so it is scaled along. */
+    const DRAW_MAX_SIZE = 4;
+    const drawSizeOf = (note) => (note && (note.drawSize === 2 || note.drawSize === 4) ? note.drawSize : 1);
+    function updateDrawGrow() {
+        const note = noteById(state.currentNoteId);
+        const size = drawSizeOf(note);
+        const b = $('drawGrow');
+        b.hidden = !note || isPrivateLocked(note) || size >= DRAW_MAX_SIZE;
+        b.title = `Make the drawing field twice as big (${size === 1 ? 'the first of 2 times' : 'the last time'})`;
+    }
+    function growDrawing() {
+        const note = noteById(state.currentNoteId);
+        if (!note || isPrivateLocked(note)) return;
+        const size = drawSizeOf(note);
+        if (size >= DRAW_MAX_SIZE) return;
+        pushDrawUndo();
+        const k = 0.5; // twice as tall: every height and place from the top halves, so it stays where it was
+        state.draw.strokes = state.draw.strokes.map((s) => {
+            const c = copyStroke(s);
+            if (c.image) { c.y *= k; c.h *= k; } else c.points = c.points.map((p) => ({ x: p.x, y: p.y * k }));
+            return c;
+        });
+        note.drawSize = size * 2;
+        drawSel = null;
+        drawPick = [];
+        updatePickBar();
+        touch(note);
+        fitCanvas();
+        renderStrokes();
+        flushEditor();
+        toast(note.drawSize >= DRAW_MAX_SIZE ? 'The drawing field is 4× as big now (the most)' : 'The drawing field is twice as big now: press + again for 4×');
     }
 
     /* ---------------- tekenen ---------------- */
@@ -8707,9 +8809,11 @@ RemminStore.ready.then(() => {
 
     function fitCanvas() {
         if (!drawContainer || drawContainer.style.display === 'none') return;
+        updateDrawGrow();
+        const aspect = 0.75 * drawSizeOf(noteById(state.currentNoteId));
         const cssW = Math.max(200, drawContainer.clientWidth);
-        const width = Math.round(cssW * backingScale(cssW));
-        const height = Math.round(width * 0.75);
+        const width = Math.round(cssW * backingScale(cssW, aspect));
+        const height = Math.round(width * aspect);
         if (canvas.width !== width || canvas.height !== height) {
             canvas.width = width;
             canvas.height = height;
@@ -9955,6 +10059,7 @@ RemminStore.ready.then(() => {
         }
     }
 
+    $('drawGrow').addEventListener('click', growDrawing);
     canvas.addEventListener('pointerdown', startStroke);
     canvas.addEventListener('contextmenu', (e) => e.preventDefault()); // right button = eraser
     canvas.addEventListener('pointermove', moveStroke);
@@ -10397,7 +10502,8 @@ RemminStore.ready.then(() => {
 
     // files: [{ file, dirs: ['folder', 'sub folder'] }] (file null: only make the folders)
     let drvBusy = false;
-    async function driveUpload(items, parent = drv.cwd) {
+    // opts.copied: the files were copied from the note (+ the message says so, with a button to the File Drive)
+    async function driveUpload(items, parent = drv.cwd, opts = {}) {
         const note = drvNote();
         if (!note || !items.length) return;
         if (drvBusy) { toast('Still uploading… try again in a moment'); return; }
@@ -10439,7 +10545,10 @@ RemminStore.ready.then(() => {
         touch(note);
         renderDrive();
         if (big.length) toast(`Too big (more than ${FILE_MAX_MB} MB): ${big.join(', ')}`);
-        else if (added) toast(added === 1 ? `Uploaded "${real[0].file.name}"` : `Uploaded ${added} files`);
+        else if (added && opts.copied) {
+            toast(`📁 ${added === 1 ? `"${real[0].file.name}" copied` : `${added} files copied`} to the File Drive`,
+                state.prefs.mode === 'files' ? undefined : { label: 'Open', onClick: () => setMode('files') });
+        } else if (added) toast(added === 1 ? `Uploaded "${real[0].file.name}"` : `Uploaded ${added} files`);
         else if (items.length) toast('Folder added');
     }
     // what was dropped: files, and folders with everything in them
@@ -14637,6 +14746,7 @@ RemminStore.ready.then(() => {
         const snap = state.draw.strokes.slice();
         const note = noteById(state.currentNoteId);
         snap.bg = note ? note.canvasBackground : undefined; // the canvas colour is part of the version too
+        snap.size = drawSizeOf(note); // and the size of the field
         return snap;
     }
     function pushDrawUndo() {
@@ -14650,6 +14760,11 @@ RemminStore.ready.then(() => {
         if (note && 'bg' in snap && (note.canvasBackground || undefined) !== (snap.bg || undefined)) {
             if (snap.bg) note.canvasBackground = snap.bg; else delete note.canvasBackground;
             touch(note);
+        }
+        if (note && 'size' in snap && drawSizeOf(note) !== snap.size) {
+            if (snap.size > 1) note.drawSize = snap.size; else delete note.drawSize;
+            touch(note);
+            fitCanvas();
         }
     }
     let gridHistory = [];    // undo steps for the open note

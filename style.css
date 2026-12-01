@@ -3204,3 +3204,13 @@ button.dictate-agenda:hover { border-color: var(--primary); }
 }
 /* Day / Week view: a double-tap makes a note (instead of zooming the page), and doesn't select text */
 .ct-col, .ct-top-cell { touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+/* Draw: + bottom right makes the drawing field twice as big (two times at most) */
+.draw-grow {
+    position: absolute; right: 6px; bottom: 6px; z-index: 4; width: 22px; height: 22px; padding: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: #22c55e; color: #000; border: 1px solid rgba(0, 0, 0, .35); border-radius: 4px;
+    font: 800 17px/1 system-ui, sans-serif; cursor: pointer; box-shadow: 0 1px 4px rgba(0, 0, 0, .4);
+}
+.draw-grow:hover { background: #4ade80; }
+.draw-grow[hidden] { display: none; }
+@media (hover: none) { .draw-grow { width: 30px; height: 30px; font-size: 21px; } }

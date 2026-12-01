@@ -10260,7 +10260,8 @@ RemminStore.ready.then(() => {
         flushEditor();
     });
 
-    // Redo (Ctrl+Y): bring back what was undone last
+    // Redo (↷ or Ctrl+Y): bring back what was undone last
+    $('toolRedo').addEventListener('click', () => redoDraw());
     function redoDraw() {
         const next = drawRedo.pop();
         if (!next) return;

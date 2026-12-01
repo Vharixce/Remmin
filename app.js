@@ -16047,7 +16047,26 @@ RemminStore.ready.then(() => {
         if (dictateResume) { dictateResume = false; $('settingsModal').classList.remove('active'); openDictate(); }
     });
     $('dictateKey').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('dictateSave').click(); } });
-    // Test: is the key right, is there credit, which models can it use (a tiny request: a fraction of a cent)
+    /* A refused request (401, a wrong key or a key without the right permissions) comes back from OpenAI without the
+     * header that lets a web page read it: the browser then only says "network error" (CORS). So a TypeError is
+     * explained here; stage: what was being done ('list' | 'chat' | 'audio'). */
+    function dictateBlockedMsg(svc, stage) {
+        if (navigator.onLine === false) return 'No internet connection';
+        const where = svc.id === 'openai' ? 'platform.openai.com → API keys' : 'console.mistral.ai → API Keys';
+        if (stage === 'audio') return `${svc.name} refused the speech to text (the browser hides the exact reason, usually a 401). Your key works for the rest, so it probably may not use audio: at ${where}, make a key with Permissions “All” (not “Restricted” or “Read only”), then press Test.`;
+        if (stage === 'chat') return `${svc.name} refused the request (the browser hides the exact reason, usually a 401). Check that the key may write: at ${where}, make a key with Permissions “All”, then press Test.`;
+        return `${svc.name} refused your API key (the browser hides the exact reason, usually a 401: wrong, deleted or read-only key). Make a new key at ${where} with Permissions “All”, paste it, then press Test.`;
+    }
+    // half a second of silence (16 kHz mono WAV): to test speech to text for next to nothing
+    function dictateSilentWav() {
+        const n = 8000, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+        const str = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+        str(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
+        v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 16000, true);
+        v.setUint32(28, 32000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, 'data'); v.setUint32(40, n * 2, true);
+        return new Blob([buf], { type: 'audio/wav' });
+    }
+    // Test: is the key right, is there credit, which models can it use, does speech to text work (a fraction of a cent)
     $('dictateTest').addEventListener('click', async () => {
         readDictateForm();
         const p = dictateDraft.provider, def = DICTATE_PROVIDERS[p], v = dictateDraft[p];
@@ -16057,6 +16076,7 @@ RemminStore.ready.then(() => {
         const btn = $('dictateTest'), help = $('dictateKeyHelp');
         btn.disabled = true;
         help.textContent = `Testing with ${def.name}…`;
+        let stage = 'list';
         try {
             const list = await dictateFetch(svc, '/models', null, undefined);
             const have = new Set(((list && list.data) || []).map((x) => x && x.id).filter(Boolean));
@@ -16065,12 +16085,18 @@ RemminStore.ready.then(() => {
             const chat = have.size ? pick(svc.chatModels) : svc.chatModels[0];
             if (!stt) throw new Error(`Your key cannot use a speech-to-text model (${svc.sttModels.join(', ')})`);
             if (!chat) throw new Error(`Your key cannot use a chat model (${svc.chatModels.join(', ')})`);
+            stage = 'chat';
             await dictateFetch(svc, '/chat/completions', { model: chat, messages: [{ role: 'user', content: 'Reply with: ok' }] }, undefined); // credit check
+            stage = 'audio';
+            const form = new FormData();
+            form.append('file', dictateSilentWav(), 'test.wav');
+            form.append('model', stt);
+            await dictateFetch(svc, '/audio/transcriptions', form, undefined);
             dictateWorking[`${p}:stt`] = stt;
             dictateWorking[`${p}:chat`] = chat;
-            help.textContent = `✅ The key works. Speech to text: ${stt} · understanding: ${chat}. Press Save to use it.`;
+            help.textContent = `✅ Everything works. Speech to text: ${stt} · understanding: ${chat}. Press Save to use it.`;
         } catch (err) {
-            help.textContent = `❌ ${err instanceof TypeError ? `Could not reach ${def.name}: check your internet connection` : (err && err.message) || 'The test failed'}`;
+            help.textContent = `❌ ${err instanceof TypeError ? dictateBlockedMsg(svc, stage) : (err && err.message) || 'The test failed'}`;
         } finally { btn.disabled = false; }
     });
     $('dictateKeyRemove').addEventListener('click', () => {
@@ -16412,8 +16438,10 @@ RemminStore.ready.then(() => {
         dict.abort = abort;
         $('dictateExamples').hidden = true;
         $('dictateResult').innerHTML = '';
+        let stage = 'chat';
         try {
             if (audio) {
+                stage = 'audio';
                 $('dictateHeard').hidden = true;
                 setDictateStatus(`Writing out what you said (${svc.name})…`, 'busy');
                 text = await dictateTranscribe(svc, audio);
@@ -16424,15 +16452,21 @@ RemminStore.ready.then(() => {
             $('dictateHeard').hidden = false;
             $('dictateText').value = '';
             setDictateStatus('Thinking…', 'busy');
+            stage = 'chat';
             const out = await dictateInterpret(svc, text);
             if (abort.signal.aborted) return;
             $('dictateResult').innerHTML = dictateCarryOut(out);
             setDictateStatus('Done. Press ● for another command', 'idle');
         } catch (err) {
             if (abort.signal.aborted || (err && err.name === 'AbortError')) return;
-            const msg = err instanceof TypeError
-                ? `Could not reach ${svc.name}: check your internet connection`
-                : (err && err.message) || 'Something went wrong';
+            let msg = (err && err.message) || 'Something went wrong';
+            if (err instanceof TypeError) {
+                // see whether the key itself is refused, or only this part (e.g. audio not allowed for the key)
+                let keyOk = false;
+                try { await dictateFetch(svc, '/models', null, abort.signal); keyOk = true; } catch (_) { /* refused as well */ }
+                if (abort.signal.aborted) return;
+                msg = dictateBlockedMsg(svc, keyOk ? stage : 'list');
+            }
             $('dictateResult').innerHTML = `<div class="dictate-error">⚠️ ${escapeHtml(msg)}</div>`;
             setDictateStatus('Press ● to try again, or type below', 'idle');
         } finally {

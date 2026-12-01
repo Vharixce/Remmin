@@ -3107,7 +3107,7 @@ body:has(> .med) .dialog-modal { z-index: 160; }
 /* 🎙️ Dictate */
 .dictate-tab { display: inline-flex; align-items: center; gap: 5px; }
 @media (max-width: 760px) { .dictate-tab { padding-left: 9px; padding-right: 9px; } }
-@media (max-width: 360px) { .dictate-tab-label { display: none; } }
+@media (max-width: 389px) { .dictate-tab-label { display: none; } } /* narrow phones: only 🎙️, so ☰ keeps its room */
 .dictate-modal { width: 460px; max-width: calc(100vw - 24px); }
 .dictate-modal .voice-rec-btn:disabled { animation: none; }
 .dictate-examples { font-size: 12px; color: var(--text-dim); line-height: 1.5; }
@@ -3191,3 +3191,14 @@ button.dictate-agenda:hover { border-color: var(--primary); }
 .dictate-say:hover { border-color: var(--primary); }
 .dictate-speak-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .dictate-speak-row select[hidden], .dictate-speak-row button[hidden] { display: none; }
+/* Phones: the top bar fits next to the hubs, and the settings button (☰) keeps some room from the "show hubs" button / hubs bar */
+@media (max-width: 760px) {
+    .topbar .broadcast-slot { padding: 0; }           /* (the broadcast is in Settings on a phone) */
+    .topbar .tabs { gap: 4px; }
+    .topbar .tab { padding: 6px 9px; font-size: 13px; }
+    #toggleSidebarMain { flex: none; margin-left: 6px; }
+    .app.hubs-collapsed:not(.sidebar-right) .topbar { padding-right: 66px; }
+    .app.hubs-collapsed.sidebar-right .topbar { padding-left: 66px; }
+    .app:not(.hubs-collapsed):not(.sidebar-right) .topbar { padding-right: 14px; }
+    .app.sidebar-right:not(.hubs-collapsed) .topbar { padding-left: 14px; }
+}

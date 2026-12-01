@@ -3149,3 +3149,14 @@ button.dictate-agenda:hover { border-color: var(--primary); }
 .dictate-advanced { font-size: 13px; color: var(--text-dim); }
 .dictate-advanced summary { cursor: pointer; margin-bottom: 6px; }
 .dictate-advanced .plan-row { margin-top: 6px; }
+/* File Drive: + Add → Paste text file */
+.paste-text-modal { width: 600px; max-width: calc(100vw - 24px); }
+.paste-text-area {
+    width: 100%; box-sizing: border-box; min-height: 260px; height: 40vh; height: 40dvh; resize: vertical;
+    background: var(--panel); border: 1px solid var(--border); color: var(--text); border-radius: 6px; padding: 8px 10px;
+    font: 13px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; tab-size: 4;
+}
+.paste-text-area:focus { outline: none; border-color: var(--primary); }
+.paste-text-info { font-size: 12px; color: var(--text-dim); margin-top: -6px; min-height: 1em; }
+.paste-text-info:empty { display: none; }
+#pasteTextClip[hidden] { display: none; }

@@ -328,7 +328,7 @@
                                 <div class="drive-path" id="drivePath"></div>
                                 <span class="drive-info" id="driveInfo"></span>
                                 <span class="drive-btns">
-                                    <button class="tool-btn add-btn" type="button" id="driveAddBtn" title="Add a picture, GIF, video or audio – or film a video right away">+ Add</button>
+                                    <button class="tool-btn add-btn" type="button" id="driveAddBtn" title="Add a picture, GIF, video, audio or text file – or film a video right away">+ Add</button>
                                     <button class="tool-btn" type="button" id="driveNewFolder" title="Make a folder here">📁 New folder</button>
                                     <button class="tool-btn" type="button" id="driveUploadBtn" title="Upload files to this folder (or drop them on this window)">⬆ Upload</button>
                                     <input type="file" id="driveUploadInput" multiple hidden>
@@ -612,6 +612,28 @@
                 <input type="file" id="voiceFile" accept="audio/*" multiple hidden>
                 <button class="btn" id="voiceCancel" type="button">Cancel</button>
                 <button class="btn btn-primary" id="voiceInsert" type="button" disabled>Insert</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- + Add → Paste text file (File Drive): saved as a .txt file -->
+    <div class="modal" id="pasteTextModal">
+        <div class="modal-backdrop" id="pasteTextBackdrop"></div>
+        <div class="modal-content paste-text-modal">
+            <div class="modal-header">
+                <div>📝 Paste text file</div>
+                <button class="icon-btn" id="pasteTextClose" title="Close">&times;</button>
+            </div>
+            <div class="plan-row">
+                <label for="pasteTextName">Name (.txt)</label>
+                <input type="text" id="pasteTextName" autocomplete="off">
+            </div>
+            <textarea id="pasteTextArea" class="paste-text-area" spellcheck="false" placeholder="Paste or type the text here…"></textarea>
+            <div class="paste-text-info" id="pasteTextInfo"></div>
+            <div class="modal-actions">
+                <button class="btn voice-upload" id="pasteTextClip" type="button" title="Paste what is on the clipboard">📋 Paste</button>
+                <button class="btn" id="pasteTextCancel" type="button">Cancel</button>
+                <button class="btn btn-primary" id="pasteTextSave" type="button" disabled title="Save (Ctrl+Enter)">Save to File Drive</button>
             </div>
         </div>
     </div>

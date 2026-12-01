@@ -2947,7 +2947,8 @@ RemminStore.ready.then(() => {
                 { label: 'GIF', icon: '🎞', run: go((at) => to.gif(at)) },
                 // the video choices open as a second menu (after this one has closed)
                 { label: 'Video ›', icon: '▶', run: () => setTimeout(() => showMenu(btn, 'Video', videoItems), 0) },
-                ...(to.audio ? [{ label: 'Audio / voice note', icon: '🎤', run: go(() => to.audio()) }] : [])
+                ...(to.audio ? [{ label: 'Audio / voice note', icon: '🎤', run: go(() => to.audio()) }] : []),
+                ...(to.text ? [{ label: 'Paste text file', icon: '📝', run: go(() => to.text()) }] : [])
             ]);
         });
     }
@@ -10590,8 +10591,53 @@ RemminStore.ready.then(() => {
         videos: (files) => driveAddFiles(files),
         link: (src) => driveAddLink(src),
         audio: () => openVoiceModal('drive'),
+        text: () => openPasteText(),
         camLabel: 'Save to File Drive'
     });
+
+    /* ---- 📝 + Add → Paste text file: type or paste text, saved as a .txt file in this folder ---- */
+    function openPasteText() {
+        $('pasteTextName').value = '';
+        $('pasteTextName').placeholder = `Text ${fileStamp()}`;
+        $('pasteTextArea').value = '';
+        $('pasteTextClip').hidden = !(navigator.clipboard && navigator.clipboard.readText);
+        updatePasteText();
+        openModal('pasteTextModal');
+        setTimeout(() => $('pasteTextArea').focus(), 30);
+    }
+    function updatePasteText() {
+        const text = $('pasteTextArea').value;
+        $('pasteTextSave').disabled = !text.trim();
+        const bytes = new Blob([text]).size;
+        $('pasteTextInfo').textContent = text ? `${text.split('\n').length} line${text.includes('\n') ? 's' : ''} · ${fmtSize(bytes)}` : '';
+    }
+    const closePasteText = () => $('pasteTextModal').classList.remove('active');
+    function savePasteText() {
+        const text = $('pasteTextArea').value;
+        if (!text.trim() || !drvNote()) return;
+        // the name: what was typed, otherwise the first line of the text, otherwise "Text <date>"
+        const first = text.trim().split('\n')[0].replace(/\s+/g, ' ').trim().slice(0, 60);
+        const base = drvCleanName($('pasteTextName').value.trim().replace(/\.txt$/i, '')) || drvCleanName(first) || $('pasteTextName').placeholder;
+        closePasteText();
+        driveUpload([{ file: new File([text], `${base}.txt`, { type: 'text/plain' }), dirs: [] }]);
+    }
+    $('pasteTextArea').addEventListener('input', updatePasteText);
+    $('pasteTextArea').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); savePasteText(); } });
+    $('pasteTextName').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('pasteTextArea').focus(); } });
+    $('pasteTextClip').addEventListener('click', async () => {
+        try {
+            const clip = await navigator.clipboard.readText();
+            if (!clip) { toast('The clipboard has no text'); return; }
+            const area = $('pasteTextArea');
+            area.setRangeText(clip, area.selectionStart, area.selectionEnd, 'end');
+            area.focus();
+            updatePasteText();
+        } catch (_) { toast('No access to the clipboard: paste with Ctrl+V (or hold and choose Paste)'); }
+    });
+    $('pasteTextSave').addEventListener('click', savePasteText);
+    $('pasteTextCancel').addEventListener('click', closePasteText);
+    $('pasteTextClose').addEventListener('click', closePasteText);
+    $('pasteTextBackdrop').addEventListener('click', closePasteText);
 
     /* ---- 📹 film a video with the webcam (on a PC; a phone uses its own camera app) for + Add → Video → Film a video ----
      * openCamModal({ label, save(file), upload() }): label = the save button, save gets the video as a file */

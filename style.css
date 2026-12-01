@@ -3149,14 +3149,29 @@ button.dictate-agenda:hover { border-color: var(--primary); }
 .dictate-advanced { font-size: 13px; color: var(--text-dim); }
 .dictate-advanced summary { cursor: pointer; margin-bottom: 6px; }
 .dictate-advanced .plan-row { margin-top: 6px; }
-/* File Drive: + Add → Paste text file */
-.paste-text-modal { width: 600px; max-width: calc(100vw - 24px); }
+/* File Drive: + Add → Paste text file (a box like the Text window: colours from VS Code stay) */
+.paste-text-modal { width: 640px; max-width: calc(100vw - 24px); }
 .paste-text-area {
-    width: 100%; box-sizing: border-box; min-height: 260px; height: 40vh; height: 40dvh; resize: vertical;
-    background: var(--panel); border: 1px solid var(--border); color: var(--text); border-radius: 6px; padding: 8px 10px;
-    font: 13px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; tab-size: 4;
+    width: 100%; box-sizing: border-box; min-height: 260px; height: 40vh; height: 40dvh; resize: vertical; overflow: auto;
+    background: #1e1e1e; border: 1px solid var(--border); color: #d4d4d4; border-radius: 6px; padding: 8px 10px;
+    font: 13px/1.5 Consolas, 'Courier New', ui-monospace, monospace; tab-size: 4; white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .paste-text-area:focus { outline: none; border-color: var(--primary); }
-.paste-text-info { font-size: 12px; color: var(--text-dim); margin-top: -6px; min-height: 1em; }
-.paste-text-info:empty { display: none; }
+.paste-text-area.empty::before { content: attr(data-placeholder); color: var(--text-dim); pointer-events: none; }
+.paste-text-area.empty:focus::before { opacity: .6; }
+.paste-text-area div, .paste-text-area p { margin: 0; }
+.paste-text-foot { display: flex; align-items: center; gap: 10px; margin-top: -4px; flex-wrap: wrap; }
+.paste-text-info { font-size: 12px; color: var(--text-dim); }
+
+/* a text file in the mini-view (File Drive → open a .txt / .html / code file) */
+.mini-player.mini-text .mini-body { display: flex; height: min(50vh, 420px); background: #1e1e1e; }
+.mini-textview {
+    flex: 1; min-width: 0; overflow: auto; padding: 8px 10px; box-sizing: border-box; color: #d4d4d4; background: #1e1e1e;
+    font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; cursor: text;
+}
+.mini-textview.pre { font-family: Consolas, 'Courier New', ui-monospace, monospace; white-space: pre-wrap; tab-size: 4; }
+.mini-textview:focus { outline: none; }
+.mini-textview p, .mini-textview.pre div { margin: 0; }
+.mini-textview a { color: #7cb7ff; }
+.mini-textview img { max-width: 100%; height: auto; }
 #pasteTextClip[hidden] { display: none; }

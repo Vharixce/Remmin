@@ -625,11 +625,18 @@
                 <button class="icon-btn" id="pasteTextClose" title="Close">&times;</button>
             </div>
             <div class="plan-row">
-                <label for="pasteTextName">Name (.txt)</label>
+                <label for="pasteTextName">Name</label>
                 <input type="text" id="pasteTextName" autocomplete="off">
             </div>
-            <textarea id="pasteTextArea" class="paste-text-area" spellcheck="false" placeholder="Paste or type the text here…"></textarea>
-            <div class="paste-text-info" id="pasteTextInfo"></div>
+            <!-- like the Text window: code pasted from VS Code keeps its colours -->
+            <div id="pasteTextArea" class="paste-text-area empty" contenteditable="true" spellcheck="false" role="textbox" aria-multiline="true" data-placeholder="Paste or type the text here… (code from VS Code keeps its colours)"></div>
+            <div class="paste-text-foot">
+                <select id="pasteTextFormat" class="dictate-select" title="How the file is saved">
+                    <option value="html">With colours (.html)</option>
+                    <option value="txt">Plain text (.txt)</option>
+                </select>
+                <span class="paste-text-info" id="pasteTextInfo"></span>
+            </div>
             <div class="modal-actions">
                 <button class="btn voice-upload" id="pasteTextClip" type="button" title="Paste what is on the clipboard">📋 Paste</button>
                 <button class="btn" id="pasteTextCancel" type="button">Cancel</button>
@@ -869,6 +876,7 @@
                 </details>
                 <div class="modal-actions">
                     <button class="btn" id="dictateKeyRemove" type="button">Remove key</button>
+                    <button class="btn" id="dictateTest" type="button" title="Check the key, the credit and the models (costs a fraction of a cent)">Test</button>
                     <button class="btn btn-primary" id="dictateSave" type="button">Save</button>
                 </div>
             </div>

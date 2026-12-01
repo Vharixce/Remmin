@@ -5346,18 +5346,19 @@ RemminStore.ready.then(() => {
     const MINI_KEY = 'remmin-mini-player'; // where the last window was and how wide (this device only)
     const minis = []; // { box, media, kind, src, name }
     let miniActive = null; // the window whose options are shown
-    const miniBounds = () => ({ min: Math.max(64, window.innerWidth / 20), max: Math.max(120, window.innerWidth / 2) });
+    const miniBounds = (m) => ({ min: Math.max(64, window.innerWidth / 20), max: m && m.kind === 'text' ? Math.max(160, window.innerWidth - 8) : Math.max(120, window.innerWidth / 2) });
     function miniSaved() {
         try { return JSON.parse(localStorage.getItem(MINI_KEY)) || {}; } catch (_) { return {}; }
     }
     function miniSave(m) {
+        if (m.kind === 'text') return; // the place and size of pictures and videos only
         const b = m.box;
         try { localStorage.setItem(MINI_KEY, JSON.stringify({ x: parseFloat(b.style.left) || 0, y: parseFloat(b.style.top) || 0, w: b.offsetWidth })); } catch (_) { /* full */ }
     }
     // keep the size within 1/20 – 1/2 of the screen and the window on the screen
     function miniFit(m) {
         const box = m.box;
-        const { min, max } = miniBounds();
+        const { min, max } = miniBounds(m);
         const w = Math.round(Math.min(max, Math.max(min, parseFloat(box.style.width) || box.offsetWidth)));
         box.style.width = `${w}px`;
         const bar = box.querySelector('.mini-bar').offsetHeight || 28;
@@ -5379,7 +5380,8 @@ RemminStore.ready.then(() => {
             if (e.button > 0 || e.target.closest('.mini-close')) return;
             e.preventDefault();
             const box = m.box;
-            const s = { px: e.clientX, py: e.clientY, x: parseFloat(box.style.left) || 0, y: parseFloat(box.style.top) || 0, w: box.offsetWidth };
+            const s = { px: e.clientX, py: e.clientY, x: parseFloat(box.style.left) || 0, y: parseFloat(box.style.top) || 0, w: box.offsetWidth,
+                bh: (box.querySelector('.mini-body') || box).offsetHeight };
             try { handle.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
             box.classList.add('mini-moving');
             const onMove = (ev) => { move(ev.clientX - s.px, ev.clientY - s.py, s, box); miniFit(m); };
@@ -5402,6 +5404,16 @@ RemminStore.ready.then(() => {
     function miniActions(m) {
         const md = m.media;
         if (m.kind === 'picture') return pictureMenuActions(m.src, {}).filter((a) => ['⧉', '⬇'].includes(a.icon));
+        if (m.kind === 'text') {
+            const view = m.box.querySelector('.mini-textview');
+            const size = (d) => { const now = parseFloat(view.style.fontSize) || 13; view.style.fontSize = `${Math.max(9, Math.min(24, now + d))}px`; };
+            return [
+                { label: m.html ? 'Copy (with colours)' : 'Copy text', icon: '⧉', run: () => miniCopyText(view, m.html) },
+                ...(m.file ? [{ label: 'Download', icon: '⬇', run: () => driveDownload(m.file) }] : []),
+                { label: 'Smaller text', icon: 'A−', run: () => size(-1) },
+                { label: 'Bigger text', icon: 'A+', run: () => size(1) }
+            ];
+        }
         if (m.kind === 'video') {
             return videoMenuActions(m.src, md ? {
                 playing: { on: !md.paused, toggle: () => { if (md.paused) md.play().catch(() => {}); else md.pause(); } },
@@ -5419,6 +5431,21 @@ RemminStore.ready.then(() => {
             alarmLibAction(m.src, name),
             ...audioCompressActions(m.src)
         ];
+    }
+    // copy what a text window shows (with its colours: paste it in Text and they stay)
+    function miniCopyText(view, rich) {
+        const plain = view.innerText;
+        const done = () => toast('Copied');
+        const fail = () => toast('Could not copy: select the text and press Ctrl+C');
+        if (!navigator.clipboard) { fail(); return; }
+        if (rich && window.ClipboardItem && navigator.clipboard.write) {
+            navigator.clipboard.write([new ClipboardItem({
+                'text/html': new Blob([`<div style="white-space:pre-wrap">${view.innerHTML}</div>`], { type: 'text/html' }),
+                'text/plain': new Blob([plain], { type: 'text/plain' })
+            })]).then(done, () => navigator.clipboard.writeText(plain).then(done, fail));
+            return;
+        }
+        navigator.clipboard.writeText(plain).then(done, fail);
     }
     function showMiniCtx(m) {
         if (!miniCtx) {
@@ -5468,7 +5495,7 @@ RemminStore.ready.then(() => {
                 document.querySelectorAll('iframe').forEach((f) => { if (f.getAttribute('src') === src && !f.closest('.mini-player')) f.setAttribute('src', src); });
             }
         }
-        const names = { picture: ['🖼', 'Picture'], audio: ['🎵', 'Audio'], video: ['🎬', 'Video'] }[kind];
+        const names = { picture: ['🖼', 'Picture'], audio: ['🎵', 'Audio'], video: ['🎬', 'Video'], text: ['📝', 'Text'] }[kind];
         const box = document.createElement('div');
         box.className = `mini-player mini-${kind}`;
         box.innerHTML = '<div class="mini-bar" title="Drag to move"><span class="mini-title"></span>' +
@@ -5477,7 +5504,27 @@ RemminStore.ready.then(() => {
         box.querySelector('.mini-title').textContent = `${names[0]} ${opts.name || names[1]}`;
         const body = box.querySelector('.mini-body');
         let media = null;
-        if (kind === 'picture') {
+        if (kind === 'text') {
+            // only shown, never run: HTML goes through the same clean-up as pasted text (colours stay, scripts go)
+            const data = mediaData(src);
+            if (!data) { toast('This file is not on this device yet (sync to get it)'); return; }
+            let raw = '';
+            try { raw = await dataUrlToBlob(data).text(); } catch (_) { toast('Could not read this file'); return; }
+            const view = document.createElement('div');
+            view.className = 'mini-textview';
+            view.tabIndex = 0;
+            if (opts.html) {
+                const doc = new DOMParser().parseFromString(raw, 'text/html');
+                const own = !!doc.querySelector('meta[name="generator"][content="Remmin"]');
+                view.classList.toggle('pre', own); // made with Paste text file: code, its spaces and lines count
+                view.innerHTML = sanitizeHtml(doc.body ? doc.body.innerHTML.trim() : ''); // (text after </body> ends up in it: no empty lines at the end)
+                view.querySelectorAll('.video-embed, span[data-voice]').forEach((n) => n.remove());
+            } else {
+                view.classList.add('pre');
+                view.textContent = raw;
+            }
+            body.appendChild(view);
+        } else if (kind === 'picture') {
             const img = document.createElement('img');
             img.src = src; img.alt = ''; img.draggable = false;
             body.appendChild(img);
@@ -5493,7 +5540,7 @@ RemminStore.ready.then(() => {
             const f = body.querySelector('iframe');
             if (f) { f.removeAttribute('loading'); f.setAttribute('allow', `${f.getAttribute('allow')}; autoplay`); }
         }
-        const m = { box, media, kind, src, name: opts.name || '' };
+        const m = { box, media, kind, src, name: opts.name || '', file: opts.file || null, html: !!opts.html };
         if (media) {
             media.controls = true;
             media.loop = !!opts.loop;
@@ -5510,8 +5557,8 @@ RemminStore.ready.then(() => {
             ['play', 'pause', 'volumechange'].forEach((t) => media.addEventListener(t, () => { if (miniActive === m) showMiniCtx(m); }));
         }
         // the first window where the last one was; more windows a bit further, so they don't cover each other
-        const saved = miniSaved();
-        const w = saved.w || window.innerWidth / (isMobile() ? 2 : 4);
+        const saved = kind === 'text' ? {} : miniSaved();
+        const w = kind === 'text' ? Math.min(560, window.innerWidth - 16) : saved.w || window.innerWidth / (isMobile() ? 2 : 4);
         const step = minis.length * 28;
         box.style.width = `${w}px`;
         box.style.left = `${(saved.x != null ? saved.x : window.innerWidth - w - (isMobile() ? 64 : 90)) - step}px`;
@@ -5519,9 +5566,16 @@ RemminStore.ready.then(() => {
         document.body.appendChild(box);
         minis.push(m);
         miniFit(m);
+        if (kind === 'text') { // the whole window on the screen
+            box.style.left = `${Math.max(0, Math.min(parseFloat(box.style.left) || 0, window.innerWidth - box.offsetWidth - 8))}px`;
+            box.style.top = `${Math.max(0, Math.min(parseFloat(box.style.top) || 0, window.innerHeight - box.offsetHeight - 8))}px`;
+        }
         box.querySelector('.mini-close').addEventListener('click', () => closeMiniPlayer(m));
         miniDrag(m, box.querySelector('.mini-bar'), (dx, dy, s, b) => { b.style.left = `${s.x + dx}px`; b.style.top = `${s.y + dy}px`; });
-        miniDrag(m, box.querySelector('.mini-resize'), (dx, dy, s, b) => { b.style.width = `${Math.max(1, s.w + dx)}px`; });
+        miniDrag(m, box.querySelector('.mini-resize'), (dx, dy, s, b) => {
+            b.style.width = `${Math.max(1, s.w + dx)}px`;
+            if (kind === 'text') body.style.height = `${Math.round(Math.max(80, Math.min(window.innerHeight * 0.85, s.bh + dy)))}px`; // text: also taller / lower
+        });
         box.querySelectorAll('img').forEach((img) => img.addEventListener('load', () => miniFit(m), { once: true }));
         // a click on a window: it comes to the front and its options show above it
         box.addEventListener('pointerdown', (e) => {
@@ -10381,7 +10435,9 @@ RemminStore.ready.then(() => {
         if (mime.startsWith('image/')) { mediaUrl(f.src).then((u) => openMiniPlayer('picture', u, { name: f.name })).catch(() => driveDownload(f)); return; }
         if (mime.startsWith('video/')) { openMiniPlayer('video', f.src, { name: f.name }); return; }
         if (mime.startsWith('audio/')) { openMiniPlayer('audio', f.src, { name: f.name }); return; }
-        if (mime === 'application/pdf' || mime.startsWith('text/') || /json|xml/.test(mime)) {
+        // text files (also code, and the .html pages with colours from + Add → Paste text file): in a mini-view
+        if (drvIsText(f, mime) && drvSize(f) <= DRV_TEXT_MAX) { openMiniPlayer('text', f.src, { name: f.name, file: f, html: drvIsHtml(f, mime) }); return; }
+        if (mime === 'application/pdf') {
             const url = URL.createObjectURL(dataUrlToBlob(data));
             const w = window.open(url, '_blank');
             setTimeout(() => URL.revokeObjectURL(url), 120000);
@@ -10389,6 +10445,10 @@ RemminStore.ready.then(() => {
         }
         driveDownload(f);
     }
+    const DRV_TEXT_MAX = 5 * 1048576; // bigger text files are downloaded
+    const drvIsHtml = (f, mime) => mime === 'text/html' || /\.html?$/i.test(f.name);
+    const drvIsText = (f, mime) => mime.startsWith('text/') || /json|xml|javascript|x-sh|x-python|yaml|toml|sql/.test(mime) ||
+        /\.(txt|md|markdown|log|csv|tsv|ini|cfg|conf|env|json|jsonc|js|mjs|cjs|ts|tsx|jsx|py|html?|css|scss|less|xml|svg|ya?ml|toml|sql|c|cpp|cc|h|hpp|java|kt|cs|go|rs|rb|php|sh|bat|ps1|ino|lua|swift|dart|vue|gs)$/i.test(f.name);
     function drvSaveBlob(blob, name) {
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
@@ -10595,43 +10655,95 @@ RemminStore.ready.then(() => {
         camLabel: 'Save to File Drive'
     });
 
-    /* ---- 📝 + Add → Paste text file: type or paste text, saved as a .txt file in this folder ---- */
+    /* ---- 📝 + Add → Paste text file: type or paste text, saved as a file in this folder ----
+     * The box works like the Text window: code copied in VS Code keeps its colours. With colours the file is a
+     * small .html page (it opens with the colours in the File Drive and in any browser); without, a .txt file. */
+    let pasteFormatChosen = false; // the format was picked by hand: don't switch it any more
+    const pasteArea = $('pasteTextArea');
     function openPasteText() {
         $('pasteTextName').value = '';
         $('pasteTextName').placeholder = `Text ${fileStamp()}`;
-        $('pasteTextArea').value = '';
-        $('pasteTextClip').hidden = !(navigator.clipboard && navigator.clipboard.readText);
+        pasteArea.innerHTML = '';
+        pasteFormatChosen = false;
+        $('pasteTextFormat').value = 'txt';
+        $('pasteTextClip').hidden = !(navigator.clipboard && (navigator.clipboard.read || navigator.clipboard.readText));
         updatePasteText();
         openModal('pasteTextModal');
-        setTimeout(() => $('pasteTextArea').focus(), 30);
+        setTimeout(() => pasteArea.focus(), 30);
     }
+    // pasted HTML: the same clean-up as in the Text window, without pictures, videos and voice notes
+    function pasteCleanHtml(html) {
+        const box = document.createElement('div');
+        box.innerHTML = sanitizeHtml(html);
+        box.querySelectorAll('img, .video-embed, span[data-voice]').forEach((n) => n.remove());
+        return box.innerHTML;
+    }
+    const pasteHasColours = () => !!pasteArea.querySelector('span[style*="color"], b, strong, i, em, u, s, a, h1, h2, h3, ul, ol');
+    const pastePlain = () => pasteArea.innerText.replace(/\u00a0/g, ' ').replace(/\n$/, '');
     function updatePasteText() {
-        const text = $('pasteTextArea').value;
-        $('pasteTextSave').disabled = !text.trim();
-        const bytes = new Blob([text]).size;
-        $('pasteTextInfo').textContent = text ? `${text.split('\n').length} line${text.includes('\n') ? 's' : ''} · ${fmtSize(bytes)}` : '';
+        const text = pastePlain();
+        const has = !!text.trim();
+        pasteArea.classList.toggle('empty', !has);
+        $('pasteTextSave').disabled = !has;
+        const colours = pasteHasColours();
+        if (!pasteFormatChosen) $('pasteTextFormat').value = colours ? 'html' : 'txt';
+        const lines = text ? text.split('\n').length : 0;
+        $('pasteTextInfo').textContent = has ? `${lines} line${lines === 1 ? '' : 's'} · ${fmtSize(new Blob([text]).size)}${colours ? ' · with colours' : ''}` : '';
+    }
+    function pasteInsert(html, text) {
+        pasteArea.focus();
+        if (html) document.execCommand('insertHTML', false, pasteCleanHtml(html));
+        else if (text) document.execCommand('insertText', false, text);
+        updatePasteText();
     }
     const closePasteText = () => $('pasteTextModal').classList.remove('active');
     function savePasteText() {
-        const text = $('pasteTextArea').value;
+        const text = pastePlain();
         if (!text.trim() || !drvNote()) return;
         // the name: what was typed, otherwise the first line of the text, otherwise "Text <date>"
         const first = text.trim().split('\n')[0].replace(/\s+/g, ' ').trim().slice(0, 60);
-        const base = drvCleanName($('pasteTextName').value.trim().replace(/\.txt$/i, '')) || drvCleanName(first) || $('pasteTextName').placeholder;
+        const base = drvCleanName($('pasteTextName').value.trim().replace(/\.(txt|html?)$/i, '')) || drvCleanName(first) || $('pasteTextName').placeholder;
+        let file;
+        if ($('pasteTextFormat').value === 'html') {
+            const page = '<!DOCTYPE html>\n<html>\n<head>\n<meta charset="utf-8">\n<meta name="generator" content="Remmin">\n' +
+                `<title>${escapeHtml(base)}</title>\n` +
+                `<style>body{margin:16px;background:${PASTE_BG};color:${PASTE_FG};font:13px/1.5 Consolas,'Courier New',monospace;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4}</style>\n` +
+                `</head>\n<body>${pasteCleanHtml(pasteArea.innerHTML)}</body></html>`;
+            file = new File([page], `${base}.html`, { type: 'text/html' });
+        } else file = new File([text], `${base}.txt`, { type: 'text/plain' });
         closePasteText();
-        driveUpload([{ file: new File([text], `${base}.txt`, { type: 'text/plain' }), dirs: [] }]);
+        driveUpload([{ file, dirs: [] }]);
     }
-    $('pasteTextArea').addEventListener('input', updatePasteText);
-    $('pasteTextArea').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); savePasteText(); } });
-    $('pasteTextName').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('pasteTextArea').focus(); } });
+    const PASTE_BG = '#1e1e1e', PASTE_FG = '#d4d4d4'; // like VS Code (dark)
+    pasteArea.addEventListener('paste', (e) => {
+        const dt = e.clipboardData;
+        if (!dt) return;
+        e.preventDefault();
+        pasteInsert(dt.getData('text/html'), dt.getData('text/plain'));
+    });
+    pasteArea.addEventListener('drop', (e) => { if (e.dataTransfer && e.dataTransfer.files.length) e.preventDefault(); }); // no pictures in here
+    pasteArea.addEventListener('input', updatePasteText);
+    pasteArea.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); savePasteText(); return; }
+        if (e.key === 'Tab' && !e.shiftKey) { e.preventDefault(); document.execCommand('insertText', false, '\t'); } // a tab in the code, not the next button
+    });
+    $('pasteTextFormat').addEventListener('change', () => { pasteFormatChosen = true; });
+    $('pasteTextName').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); pasteArea.focus(); } });
     $('pasteTextClip').addEventListener('click', async () => {
         try {
+            // with colours when the clipboard has them
+            if (navigator.clipboard.read) {
+                const items = await navigator.clipboard.read();
+                for (const it of items) {
+                    if (it.types.includes('text/html')) { pasteInsert(await (await it.getType('text/html')).text(), ''); return; }
+                    if (it.types.includes('text/plain')) { pasteInsert('', await (await it.getType('text/plain')).text()); return; }
+                }
+                toast('The clipboard has no text');
+                return;
+            }
             const clip = await navigator.clipboard.readText();
             if (!clip) { toast('The clipboard has no text'); return; }
-            const area = $('pasteTextArea');
-            area.setRangeText(clip, area.selectionStart, area.selectionEnd, 'end');
-            area.focus();
-            updatePasteText();
+            pasteInsert('', clip);
         } catch (_) { toast('No access to the clipboard: paste with Ctrl+V (or hold and choose Paste)'); }
     });
     $('pasteTextSave').addEventListener('click', savePasteText);
@@ -15863,10 +15975,13 @@ RemminStore.ready.then(() => {
     const DICTATE_PROVIDERS = {
         openai: {
             name: 'ChatGPT (OpenAI)', base: 'https://api.openai.com/v1', stt: 'gpt-4o-mini-transcribe', chat: 'gpt-4.1-mini',
+            // tried next when a model is not available for the key (all of them do speech to text / understand the command)
+            sttFallback: ['gpt-4o-transcribe', 'whisper-1'], chatFallback: ['gpt-4o-mini', 'gpt-4.1'], keyPrefix: 'sk-',
             keyHelp: 'Make a key at platform.openai.com → API keys (it starts with “sk-”). Each command costs a fraction of a cent from your OpenAI credit.'
         },
         mistral: {
             name: 'Mistral', base: 'https://api.mistral.ai/v1', stt: 'voxtral-mini-latest', chat: 'mistral-small-latest',
+            sttFallback: [], chatFallback: ['mistral-medium-latest', 'mistral-large-latest'],
             keyHelp: 'Make a key at console.mistral.ai → API Keys. Each command costs a fraction of a cent from your Mistral account.'
         }
     };
@@ -15886,7 +16001,10 @@ RemminStore.ready.then(() => {
     function dictateService() {
         const c = dictateCfg();
         const def = DICTATE_PROVIDERS[c.provider], v = c[c.provider];
-        return v.key ? { id: c.provider, name: def.name, base: def.base, key: v.key, sttModel: v.stt || def.stt, chatModel: v.chat || def.chat } : null;
+        if (!v.key) return null;
+        const list = (first, more) => [...new Set([first, ...more])];
+        return { id: c.provider, name: def.name, base: def.base, key: v.key,
+            sttModels: list(v.stt || def.stt, def.sttFallback), chatModels: list(v.chat || def.chat, def.chatFallback) };
     }
 
     /* ---- the settings tab ---- */
@@ -15923,10 +16041,38 @@ RemminStore.ready.then(() => {
         const svc = dictateService();
         fillDictateSettings();
         if (!svc) { toast('Saved. Enter an API key to use Dictate'); return; }
-        toast(`Dictate uses ${svc.name}`);
+        const prefix = DICTATE_PROVIDERS[svc.id].keyPrefix;
+        if (prefix && !svc.key.startsWith(prefix)) toast(`Saved, but this does not look like an OpenAI key (they start with “${prefix}”). An Azure OpenAI key does not work here.`);
+        else toast(`Dictate uses ${svc.name}`);
         if (dictateResume) { dictateResume = false; $('settingsModal').classList.remove('active'); openDictate(); }
     });
     $('dictateKey').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('dictateSave').click(); } });
+    // Test: is the key right, is there credit, which models can it use (a tiny request: a fraction of a cent)
+    $('dictateTest').addEventListener('click', async () => {
+        readDictateForm();
+        const p = dictateDraft.provider, def = DICTATE_PROVIDERS[p], v = dictateDraft[p];
+        if (!v.key) { toast('Enter an API key first'); return; }
+        const svc = { id: p, name: def.name, base: def.base, key: v.key,
+            sttModels: [...new Set([v.stt || def.stt, ...def.sttFallback])], chatModels: [...new Set([v.chat || def.chat, ...def.chatFallback])] };
+        const btn = $('dictateTest'), help = $('dictateKeyHelp');
+        btn.disabled = true;
+        help.textContent = `Testing with ${def.name}…`;
+        try {
+            const list = await dictateFetch(svc, '/models', null, undefined);
+            const have = new Set(((list && list.data) || []).map((x) => x && x.id).filter(Boolean));
+            const pick = (models) => models.find((x) => have.has(x));
+            const stt = have.size ? pick(svc.sttModels) : svc.sttModels[0];
+            const chat = have.size ? pick(svc.chatModels) : svc.chatModels[0];
+            if (!stt) throw new Error(`Your key cannot use a speech-to-text model (${svc.sttModels.join(', ')})`);
+            if (!chat) throw new Error(`Your key cannot use a chat model (${svc.chatModels.join(', ')})`);
+            await dictateFetch(svc, '/chat/completions', { model: chat, messages: [{ role: 'user', content: 'Reply with: ok' }] }, undefined); // credit check
+            dictateWorking[`${p}:stt`] = stt;
+            dictateWorking[`${p}:chat`] = chat;
+            help.textContent = `✅ The key works. Speech to text: ${stt} · understanding: ${chat}. Press Save to use it.`;
+        } catch (err) {
+            help.textContent = `❌ ${err instanceof TypeError ? `Could not reach ${def.name}: check your internet connection` : (err && err.message) || 'The test failed'}`;
+        } finally { btn.disabled = false; }
+    });
     $('dictateKeyRemove').addEventListener('click', () => {
         readDictateForm();
         dictateDraft[dictateDraft.provider].key = '';
@@ -16058,31 +16204,62 @@ RemminStore.ready.then(() => {
     });
 
     /* ---- the AI ---- */
-    async function dictateFetch(svc, path, body) {
+    // body: null = GET
+    async function dictateFetch(svc, path, body, signal = dict.abort ? dict.abort.signal : undefined) {
         const form = body instanceof FormData;
         const res = await fetch(svc.base + path, {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${svc.key}`, ...(form ? {} : { 'Content-Type': 'application/json' }) },
-            body: form ? body : JSON.stringify(body),
-            signal: dict.abort ? dict.abort.signal : undefined
+            method: body == null ? 'GET' : 'POST',
+            headers: { Authorization: `Bearer ${svc.key}`, ...(form || body == null ? {} : { 'Content-Type': 'application/json' }) },
+            ...(body == null ? {} : { body: form ? body : JSON.stringify(body) }),
+            signal
         });
         let data = null;
         try { data = await res.json(); } catch (_) { /* no JSON */ }
         if (!res.ok) {
-            const m = data && ((data.error && (data.error.message || data.error)) || data.message || data.detail);
-            throw new Error(res.status === 401 ? `${svc.name} refused the API key: check it in AI settings`
-                : res.status === 429 ? `${svc.name}: too many requests, or no credit left on your account`
-                    : `${svc.name}: ${typeof m === 'string' ? m : `error ${res.status}`}`);
+            const e = (data && data.error && typeof data.error === 'object') ? data.error : {};
+            const raw = e.message || (data && typeof data.error === 'string' && data.error) || (data && (data.message || data.detail)) || '';
+            const m = typeof raw === 'string' ? raw : '';
+            const code = String(e.code || e.type || '');
+            const noCredit = /insufficient_quota|billing/i.test(code) || /quota|billing|credit|payment/i.test(m);
+            const err = new Error(res.status === 401 ? `${svc.name} refused the API key: check it in AI settings${svc.id === 'openai' ? ' (a key from platform.openai.com, starting with “sk-”)' : ''}`
+                : noCredit ? `${svc.name}: no credit on your API account. ${svc.id === 'openai' ? 'Add some at platform.openai.com → Settings → Billing (a ChatGPT Plus subscription does not include API credit).' : 'Check your plan at console.mistral.ai.'}`
+                    : res.status === 429 ? `${svc.name}: too many requests, try again in a moment`
+                        : `${svc.name}: ${m || `error ${res.status}`}`);
+            err.status = res.status;
+            // the model does not exist, or this key may not use it: the next one can be tried
+            err.modelMissing = res.status === 404 || /model_not_found|invalid_model/i.test(code) ||
+                ((res.status === 400 || res.status === 403) && /model/i.test(m) && /not|exist|invalid|support|access|unknown/i.test(m));
+            throw err;
         }
         return data;
+    }
+    // try the models one by one until one is available (remembered for the next time)
+    const dictateWorking = {}; // "openai:stt" → the model that worked
+    async function dictateWithModels(svc, kind, models, run) {
+        const key = `${svc.id}:${kind}`;
+        const order = dictateWorking[key] && models.includes(dictateWorking[key]) ? [dictateWorking[key], ...models.filter((x) => x !== dictateWorking[key])] : models;
+        let last = null;
+        for (const model of order) {
+            try {
+                const out = await run(model);
+                dictateWorking[key] = model;
+                return out;
+            } catch (err) {
+                if (!err || !err.modelMissing) throw err;
+                last = err;
+            }
+        }
+        throw new Error(`${svc.name}: none of these models is available for your key: ${order.join(', ')}${last ? ` (${last.message.replace(`${svc.name}: `, '')})` : ''}`);
     }
     async function dictateTranscribe(svc, blob) {
         const t = blob.type || '';
         const ext = /mp4|aac|m4a/.test(t) ? 'm4a' : /ogg/.test(t) ? 'ogg' : /wav/.test(t) ? 'wav' : 'webm';
-        const form = new FormData();
-        form.append('file', blob, `dictate.${ext}`); // the services recognise the format by its extension
-        form.append('model', svc.sttModel);
-        const data = await dictateFetch(svc, '/audio/transcriptions', form);
+        const data = await dictateWithModels(svc, 'stt', svc.sttModels, (model) => {
+            const form = new FormData();
+            form.append('file', blob, `dictate.${ext}`); // the services recognise the format by its extension
+            form.append('model', model);
+            return dictateFetch(svc, '/audio/transcriptions', form);
+        });
         return String((data && data.text) || '').trim();
     }
     function dictatePrompt() {
@@ -16116,11 +16293,11 @@ RemminStore.ready.then(() => {
         ].join('\n');
     }
     async function dictateInterpret(svc, text) {
-        const data = await dictateFetch(svc, '/chat/completions', {
-            model: svc.chatModel,
+        const data = await dictateWithModels(svc, 'chat', svc.chatModels, (model) => dictateFetch(svc, '/chat/completions', {
+            model,
             messages: [{ role: 'system', content: dictatePrompt() }, { role: 'user', content: text }],
             response_format: { type: 'json_object' }
-        });
+        }));
         const raw = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
         const str = Array.isArray(raw) ? raw.map((p) => (p && p.text) || '').join('') : String(raw || '');
         const m = str.match(/\{[\s\S]*\}/);

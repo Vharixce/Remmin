@@ -15458,7 +15458,7 @@ RemminStore.ready.then(() => {
     function closeModals() {
         if (dialogResolve) { finishDialog(false); return; }
         if ($('voiceModal').classList.contains('active')) resetVoiceModal();
-        if ($('dictateModal').classList.contains('active')) { stopDictate(true); if (dict.abort) dict.abort.abort(); }
+        if ($('dictateModal').classList.contains('active')) { stopDictateSpeech(); stopDictate(true); if (dict.abort) dict.abort.abort(); }
         if ($('camModal').classList.contains('active')) camReset();
         stopAlarmLibPreview();
         if ($('emailHelpModal').classList.contains('active')) { $('emailHelpModal').classList.remove('active'); return; }
@@ -15987,6 +15987,8 @@ RemminStore.ready.then(() => {
         }
     };
     const DICTATE_MAX_MS = 60000; // a command is at most a minute
+    const DICTATE_VOICES = ['nova', 'alloy', 'coral', 'sage', 'shimmer', 'ash', 'echo', 'onyx', 'fable'];
+    const DICTATE_TTS = ['gpt-4o-mini-tts', 'tts-1']; // OpenAI text to speech (Mistral has none: the browser voice then)
     function dictateCfg() {
         let c = {};
         try { c = JSON.parse(RemminStore.get(DICTATE_KEY) || '{}') || {}; } catch (_) { c = {}; }
@@ -15996,6 +15998,8 @@ RemminStore.ready.then(() => {
             const v = (c[p] && typeof c[p] === 'object') ? c[p] : {};
             out[p] = { key: str(v.key), stt: str(v.stt), chat: str(v.chat) };
         });
+        out.speak = ['ai', 'browser', 'off'].includes(c.speak) ? c.speak : 'ai'; // read answers aloud
+        out.voice = DICTATE_VOICES.includes(c.voice) ? c.voice : 'nova';
         return out;
     }
     // the chosen service with its key and models, or null without a key
@@ -16023,6 +16027,17 @@ RemminStore.ready.then(() => {
         $('dictateChatModel').placeholder = def.chat;
         $('dictateKeyHelp').textContent = def.keyHelp;
         $('dictateKeyRemove').disabled = !dictateCfg()[p].key;
+        $('dictateSpeak').value = dictateDraft.speak;
+        $('dictateVoice').value = dictateDraft.voice;
+        updateDictateSpeakUi();
+    }
+    function updateDictateSpeakUi() {
+        const mode = $('dictateSpeak').value, openai = dictateDraft && dictateDraft.provider === 'openai';
+        $('dictateVoice').hidden = mode !== 'ai' || !openai;
+        $('dictateVoiceTry').hidden = mode === 'off';
+        $('dictateSpeakHelp').textContent = mode === 'ai' && !openai ? 'Mistral has no AI voice: the voice of this browser is used.'
+            : mode === 'ai' ? 'A natural voice from OpenAI (costs a fraction of a cent per answer).'
+                : mode === 'browser' ? 'Free and offline; how it sounds depends on your browser and device.' : '';
     }
     function readDictateForm() {
         if (!dictateDraft) dictateDraft = dictateCfg();
@@ -16030,7 +16045,17 @@ RemminStore.ready.then(() => {
         v.key = $('dictateKey').value.trim();
         v.stt = $('dictateSttModel').value.trim();
         v.chat = $('dictateChatModel').value.trim();
+        dictateDraft.speak = $('dictateSpeak').value;
+        dictateDraft.voice = $('dictateVoice').value;
     }
+    $('dictateSpeak').addEventListener('change', () => { readDictateForm(); updateDictateSpeakUi(); });
+    $('dictateVoiceTry').addEventListener('click', () => {
+        readDictateForm();
+        const p = dictateDraft.provider, v = dictateDraft[p], def = DICTATE_PROVIDERS[p];
+        const svc = v.key ? { id: p, name: def.name, base: def.base, key: v.key } : null;
+        primeDictateAudio();
+        speakDictate('Hi! This is how I sound when I read your agenda to you.', 'en', { mode: dictateDraft.speak, voice: dictateDraft.voice, svc, report: true });
+    });
     $('dictateProvider').addEventListener('change', () => {
         readDictateForm();
         dictateDraft.provider = DICTATE_PROVIDERS[$('dictateProvider').value] ? $('dictateProvider').value : 'openai';
@@ -16137,6 +16162,8 @@ RemminStore.ready.then(() => {
     }
     async function startDictate() {
         if (dict.recorder || dict.busy) return;
+        stopDictateSpeech();
+        primeDictateAudio(); // (a click: from now on this page may play the spoken answer)
         if (!window.MediaRecorder || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
             setDictateStatus('This browser cannot record here: type your command below', 'idle');
             return;
@@ -16212,6 +16239,7 @@ RemminStore.ready.then(() => {
         startDictate(); // one tap: it listens right away
     }
     function closeDictate() {
+        stopDictateSpeech();
         stopDictate(true);
         if (dict.abort) dict.abort.abort();
         $('dictateModal').classList.remove('active');
@@ -16230,9 +16258,86 @@ RemminStore.ready.then(() => {
         runDictate({ text });
     });
 
+    /* ---- reading the answer aloud: the OpenAI voice, or the voice of the browser ---- */
+    const dictSpeech = { el: null, url: '', on: false, token: 0, primed: false };
+    // browsers only play sound that follows a click: start (silent) playing in the click, the answer plays later in the same element
+    function primeDictateAudio() {
+        if (!dictSpeech.el) dictSpeech.el = new Audio();
+        const el = dictSpeech.el;
+        if (!dictSpeech.primed && !dictSpeech.on) {
+            try {
+                el.src = URL.createObjectURL(dictateSilentWav());
+                el.play().then(() => { el.pause(); dictSpeech.primed = true; }, () => {});
+            } catch (_) { /* later */ }
+        }
+        if (window.speechSynthesis) { try { speechSynthesis.resume(); } catch (_) { /* fine */ } }
+    }
+    function setDictateSaying(on) {
+        dictSpeech.on = on;
+        const b = document.querySelector('#dictateResult .dictate-say');
+        if (b) { b.textContent = on ? '⏹' : '🔊'; b.title = on ? 'Stop' : 'Read aloud'; }
+    }
+    function stopDictateSpeech() {
+        dictSpeech.token++;
+        if (window.speechSynthesis) { try { speechSynthesis.cancel(); } catch (_) { /* fine */ } }
+        if (dictSpeech.el) dictSpeech.el.pause();
+        setDictateSaying(false);
+    }
+    function speakWithBrowser(text, lang) {
+        if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return false;
+        const u = new SpeechSynthesisUtterance(text);
+        const want = (lang || document.documentElement.lang || 'en').toLowerCase();
+        const voices = speechSynthesis.getVoices();
+        const voice = voices.find((v) => v.lang.toLowerCase().startsWith(want) && /natural|online|google/i.test(v.name)) ||
+            voices.find((v) => v.lang.toLowerCase().startsWith(want));
+        if (voice) { u.voice = voice; u.lang = voice.lang; } else if (lang) u.lang = lang;
+        u.onend = u.onerror = () => setDictateSaying(false);
+        speechSynthesis.cancel();
+        speechSynthesis.speak(u);
+        setDictateSaying(true);
+        return true;
+    }
+    // opts: { mode, voice, svc } (default: the saved settings), report: say it when it can't be heard
+    async function speakDictate(text, lang, opts = {}) {
+        text = String(text || '').trim();
+        if (!text) return;
+        stopDictateSpeech();
+        const cfg = dictateCfg();
+        const mode = opts.mode || cfg.speak;
+        if (mode === 'off') { if (opts.report) toast('Reading aloud is off (AI settings)'); return; }
+        const svc = 'svc' in opts ? opts.svc : dictateService();
+        const token = dictSpeech.token;
+        if (mode === 'ai' && svc && svc.id === 'openai') {
+            setDictateSaying(true);
+            try {
+                const blob = await dictateWithModels(svc, 'tts', DICTATE_TTS, (model) => dictateFetch(svc, '/audio/speech', {
+                    model, voice: opts.voice || cfg.voice, input: text.slice(0, 4000), response_format: 'mp3',
+                    ...(model === 'gpt-4o-mini-tts' ? { instructions: 'Speak like a friendly, calm personal assistant.' } : {})
+                }, undefined, true));
+                if (token !== dictSpeech.token) return; // stopped meanwhile
+                if (!dictSpeech.el) dictSpeech.el = new Audio();
+                const el = dictSpeech.el;
+                if (dictSpeech.url) URL.revokeObjectURL(dictSpeech.url);
+                dictSpeech.url = URL.createObjectURL(blob);
+                el.src = dictSpeech.url;
+                el.onended = () => setDictateSaying(false);
+                await el.play();
+                return;
+            } catch (err) {
+                if (token !== dictSpeech.token) return;
+                setDictateSaying(false);
+                if (err && err.name === 'NotAllowedError') { if (opts.report !== false) toast('Press 🔊 to hear the answer'); return; }
+                // no AI voice (e.g. the key may not use it): the browser's voice
+                if (opts.report) toast(`The AI voice did not work${err && err.message ? `: ${err.message}` : ''}. The browser voice is used.`);
+            }
+        }
+        if (!speakWithBrowser(text, lang) && opts.report) toast('This browser cannot read aloud');
+    }
+    if (window.speechSynthesis) speechSynthesis.getVoices(); // (starts loading the voices)
+
     /* ---- the AI ---- */
     // body: null = GET
-    async function dictateFetch(svc, path, body, signal = dict.abort ? dict.abort.signal : undefined) {
+    async function dictateFetch(svc, path, body, signal = dict.abort ? dict.abort.signal : undefined, asBlob = false) {
         const form = body instanceof FormData;
         const res = await fetch(svc.base + path, {
             method: body == null ? 'GET' : 'POST',
@@ -16240,6 +16345,7 @@ RemminStore.ready.then(() => {
             ...(body == null ? {} : { body: form ? body : JSON.stringify(body) }),
             signal
         });
+        if (asBlob && res.ok) return res.blob();
         let data = null;
         try { data = await res.json(); } catch (_) { /* no JSON */ }
         if (!res.ok) {
@@ -16289,25 +16395,38 @@ RemminStore.ready.then(() => {
         });
         return String((data && data.text) || '').trim();
     }
+    // today in words, for the prompt and for the command itself
+    const dictateLong = (d) => d.toLocaleDateString('en-GB', { weekday: 'long' });
+    const dictateToday = () => { const n = new Date(); return `${dictateLong(n)} ${n.getDate()} ${MONTHS[n.getMonth()]} ${n.getFullYear()} (${dayKey(n)}), ${hm(n)}`; };
     function dictatePrompt() {
         const now = new Date();
-        const long = (d) => d.toLocaleDateString('en-GB', { weekday: 'long' });
+        const long = dictateLong;
+        // every day with what it is to today: weeks run Monday – Sunday, like the calendar
+        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        const monday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - (today.getDay() + 6) % 7);
         const days = [];
-        for (let i = -7; i <= 42; i++) {
-            const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
-            days.push(`${long(d)} ${dayKey(d)}${i === 0 ? ' (today)' : i === 1 ? ' (tomorrow)' : ''}`);
+        for (let i = -7; i <= 56; i++) {
+            const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + i);
+            const week = Math.floor(Math.round((d - monday) / 86400000) / 7);
+            const wk = week === 0 ? 'this week' : week === 1 ? 'next week' : `in ${week} weeks`;
+            const tag = i < 0 ? `PAST, ${-i} day${i === -1 ? '' : 's'} ago` : i === 0 ? 'TODAY' : i === 1 ? `tomorrow, ${wk}` : `in ${i} days, ${wk}`;
+            days.push(`${long(d)} ${dayKey(d)} (${tag})`);
         }
         const folders = folderTree().slice(0, 200).map(({ folder }) => JSON.stringify(folderPath(folder.id)));
         let zone = '';
         try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (_) { /* unknown */ }
         return [
             'You turn a spoken command for the notes and calendar app "Remmin" into JSON. The command can be in any language and may contain small speech-recognition mistakes.',
-            `Now: ${long(now)} ${dayKey(now)} ${hm(now)}, local time${zone ? ` (${zone})` : ''}.`,
-            `Days (use them for "tomorrow", "next Friday", "this weekend", "in two weeks"…):\n${days.join('\n')}`,
+            `TODAY is ${dictateToday()}, local time${zone ? ` (${zone})` : ''}. Weeks run from Monday to Sunday.`,
+            `Days (look the date up here, don't calculate it):\n${days.join('\n')}`,
+            'Dates: a plan is always on TODAY or LATER. Never use a PAST day, unless the user clearly talks about the past ("last Friday", "yesterday"); then set "past": true.',
+            '"Friday", "on Friday", "next Friday", "volgende vrijdag", "nächsten Freitag" = the FIRST Friday after today (if today is Friday: the Friday in 7 days).',
+            '"Friday next week", "volgende week vrijdag", "Freitag nächste Woche" = the Friday marked "next week". "This Friday" / "deze vrijdag" = the Friday marked "this week" (if it has passed: the first one after today).',
+            '"Tomorrow" = the day marked tomorrow, "the day after tomorrow" / "overmorgen" = in 2 days, "in two weeks" = 14 days after today. "This weekend" = the coming Saturday and Sunday.',
             `Folders: ${folders.length ? folders.join(', ') : '(none)'}`,
-            'Answer with only a JSON object: {"actions": [...], "reply": "..."}',
+            'Answer with only a JSON object: {"actions": [...], "reply": "...", "lang": "nl"}  ("lang": the language the user spoke, as a 2-letter code)',
             'Actions:',
-            '1. {"type":"plan","title":string,"text":string|null,"date":"YYYY-MM-DD","time":"HH:MM"|null,"endTime":"HH:MM"|null,"durationMinutes":number|null,"alarm":boolean,"folder":string|null}',
+            '1. {"type":"plan","title":string,"text":string|null,"date":"YYYY-MM-DD","time":"HH:MM"|null,"endTime":"HH:MM"|null,"durationMinutes":number|null,"alarm":boolean,"folder":string|null,"past":boolean}',
             '   A note in the calendar: for anything with a day or time (appointments, reminders, deadlines, birthdays). "alarm": true when the user asks to be reminded, woken or alerted.',
             '2. {"type":"note","title":string,"text":string|null,"folder":string|null}',
             '   A note in the Explorer only, without a date: when the user just wants to write something down, or says it should not go in the calendar.',
@@ -16322,7 +16441,7 @@ RemminStore.ready.then(() => {
     async function dictateInterpret(svc, text) {
         const data = await dictateWithModels(svc, 'chat', svc.chatModels, (model) => dictateFetch(svc, '/chat/completions', {
             model,
-            messages: [{ role: 'system', content: dictatePrompt() }, { role: 'user', content: text }],
+            messages: [{ role: 'system', content: dictatePrompt() }, { role: 'user', content: `(Today is ${dictateToday()}.)\n${text}` }],
             response_format: { type: 'json_object' }
         }));
         const raw = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
@@ -16342,10 +16461,16 @@ RemminStore.ready.then(() => {
     }
     function dictateCreate(a, planned) {
         const title = String(a.title || '').replace(/\s+/g, ' ').trim().slice(0, 200) || 'Untitled';
-        let when = null, timed = false;
+        let when = null, timed = false, movedFrom = null;
         if (planned) {
-            const d = DICT_DATE.test(a.date || '') ? keyToDate(a.date) : null;
+            let d = DICT_DATE.test(a.date || '') ? keyToDate(a.date) : null;
             if (!d || isNaN(d.getTime())) return { error: `“${title}”: no date was understood, so it was not planned` };
+            // a day in the past by mistake ("next Friday" → last Friday): the same weekday, the first time from today on
+            const now = new Date(), today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+            if (d < today && a.past !== true && today - d <= 14 * 86400000) {
+                movedFrom = d;
+                while (d < today) d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 7);
+            }
             const t = DICT_TIME.exec(a.time || '');
             timed = !!t;
             when = new Date(d.getFullYear(), d.getMonth(), d.getDate(), t ? Number(t[1]) : 9, t ? Number(t[2]) : 0, 0);
@@ -16368,7 +16493,7 @@ RemminStore.ready.then(() => {
         state.notes.push(note);
         if (folderId) expandFolderPath(folderId);
         if (note.alarmEnabled) resetAlarmRuntime(note);
-        return { note, when, timed, folderId, missingFolder: !folderId && typeof a.folder === 'string' && a.folder.trim() ? a.folder.trim() : '' };
+        return { note, when, timed, folderId, movedFrom, missingFolder: !folderId && typeof a.folder === 'string' && a.folder.trim() ? a.folder.trim() : '' };
     }
     const dictateDay = (d) => `${d.toLocaleDateString('en-GB', { weekday: 'short' })} ${d.getDate()} ${MONTHS[d.getMonth()]}${d.getFullYear() !== new Date().getFullYear() ? ` ${d.getFullYear()}` : ''}`;
     function dictateCreatedHtml(r) {
@@ -16377,12 +16502,52 @@ RemminStore.ready.then(() => {
         if (r.when) {
             bits.push(`${dictateDay(r.when)}${r.timed ? `, ${hm(r.when)}${endText(n, r.when)}` : ' (no time said: 09:00)'}`);
             if (n.alarmEnabled) bits.push('🔔 alarm');
+            if (r.movedFrom) bits.push(`moved from ${dictateDay(r.movedFrom)} (in the past)`);
         } else bits.push('In the Explorer, not in the calendar');
         if (r.folderId) bits.push(`📁 ${folderPath(r.folderId)}`);
         if (r.missingFolder) bits.push(`no folder “${r.missingFolder}” found`);
         return `<div class="dictate-item"><span class="dictate-icon">${r.when ? '📅' : '📄'}</span>` +
             `<div class="dictate-main"><div class="dictate-title">${escapeHtml(n.title)}</div><div class="dictate-sub">${escapeHtml(bits.join(' · '))}</div></div>` +
             `<button class="btn dictate-open" type="button" data-note-id="${n.id}"${r.when ? ' data-planned="1"' : ''}>Open</button></div>`;
+    }
+    // what is planned on the asked days, for the AI to answer from: titles and times only (private notes hidden)
+    function dictateAgendaData(a) {
+        if (!DICT_DATE.test(a.from || '')) return [];
+        const from = keyToDate(a.from);
+        let to = DICT_DATE.test(a.to || '') ? keyToDate(a.to) : from;
+        if (to < from) to = from;
+        const out = [];
+        for (let d = from, i = 0; d <= to && i < 31; i++, d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)) {
+            out.push({
+                day: `${dictateLong(d)} ${dayKey(d)}`,
+                holidays: holidaysOn(d).map((h) => h.name),
+                notes: notesOnDay(d).map((n) => ({
+                    time: quickTime(n, d),
+                    title: n.private ? '(a private note)' : (n.title.trim() || 'Untitled').replace(/^📝\s*/, '').slice(0, 120),
+                    ...(n.memo ? { memo: true } : {}),
+                    ...(n.alarmEnabled ? { alarm: true } : {})
+                }))
+            });
+        }
+        return out;
+    }
+    async function dictateAnswer(svc, question, agenda, lang) {
+        const data = await dictateWithModels(svc, 'chat', svc.chatModels, (model) => dictateFetch(svc, '/chat/completions', {
+            model,
+            messages: [
+                { role: 'system', content: [
+                    'You are the voice of the notes and calendar app "Remmin". Answer the user\'s question about their agenda, using ONLY the entries below.',
+                    `TODAY is ${dictateToday()}.`,
+                    'It is read aloud and shown as text: plain sentences, no markdown, no lists with dashes, short (at most about 4 sentences; with many entries, mention the most important and say how many there are).',
+                    'Say days the natural way ("on Friday", "tomorrow"), times as they are written (14:00). A "memo" is a small reminder without a fixed time. If nothing is planned, say so kindly.',
+                    `Answer in the language of the question${lang ? ` (${lang})` : ''}.`,
+                    `Entries (JSON): ${JSON.stringify(agenda)}`
+                ].join('\n') },
+                { role: 'user', content: question }
+            ]
+        }));
+        const raw = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+        return (Array.isArray(raw) ? raw.map((p) => (p && p.text) || '').join('') : String(raw || '')).replace(/[*_#`]/g, '').trim().slice(0, 1500);
     }
     function dictateAgendaHtml(a) {
         if (!DICT_DATE.test(a.from || '')) return '<div class="dictate-error">⚠️ No day was understood</div>';
@@ -16428,8 +16593,17 @@ RemminStore.ready.then(() => {
             }
             if (state.prefs.activeTab === 'calendar') renderCalendar();
         }
-        return (reply ? `<div class="dictate-reply">${escapeHtml(reply)}</div>` : '') +
-            (parts.join('') || (reply ? '' : '<div class="dictate-error">⚠️ Nothing to do was understood: try again</div>'));
+        const agendas = actions.filter((a) => a && a.type === 'agenda');
+        return { reply, agendas, lang: out && typeof out.lang === 'string' ? out.lang.slice(0, 8) : '', parts: parts.join('') };
+    }
+    // the answer (shown big, and read aloud) and below it what was done / found
+    function dictateShow(reply, parts, lang) {
+        const host = $('dictateResult');
+        host.innerHTML = (reply ? `<div class="dictate-reply"><span class="dictate-reply-text">${escapeHtml(reply)}</span>` +
+            `<button type="button" class="dictate-say" title="Read aloud" aria-label="Read aloud">🔊</button></div>` : '') +
+            (parts || (reply ? '' : '<div class="dictate-error">⚠️ Nothing to do was understood: try again</div>'));
+        host.dataset.reply = reply || '';
+        host.dataset.lang = lang || '';
     }
     async function runDictate({ audio, text }) {
         const svc = dictateService();
@@ -16456,8 +16630,25 @@ RemminStore.ready.then(() => {
             stage = 'chat';
             const out = await dictateInterpret(svc, text);
             if (abort.signal.aborted) return;
-            $('dictateResult').innerHTML = dictateCarryOut(out);
+            const done = dictateCarryOut(out);
+            let reply = done.reply;
+            if (done.agendas.length) {
+                // a question about the agenda: the list shows right away, the AI's answer follows
+                dictateShow(reply, done.parts, done.lang);
+                setDictateStatus('Looking at your agenda…', 'busy');
+                try {
+                    const agenda = done.agendas.flatMap(dictateAgendaData);
+                    const answer = await dictateAnswer(svc, text, agenda, done.lang);
+                    if (abort.signal.aborted) return;
+                    if (answer) reply = answer;
+                } catch (err) {
+                    if (abort.signal.aborted || (err && err.name === 'AbortError')) return;
+                    /* keep the first reply and the list */
+                }
+            }
+            dictateShow(reply, done.parts, done.lang);
             setDictateStatus('Done. Press ● for another command', 'idle');
+            if (reply && audio) speakDictate(reply, done.lang); // spoken command: spoken answer (typed: press 🔊)
         } catch (err) {
             if (abort.signal.aborted || (err && err.name === 'AbortError')) return;
             let msg = (err && err.message) || 'Something went wrong';
@@ -16477,6 +16668,13 @@ RemminStore.ready.then(() => {
     }
     // open a note from the result
     $('dictateResult').addEventListener('click', (e) => {
+        if (e.target.closest('.dictate-say')) {
+            const host = $('dictateResult');
+            if (dictSpeech.on) { stopDictateSpeech(); return; }
+            primeDictateAudio();
+            speakDictate(host.dataset.reply || '', host.dataset.lang || '', { report: true });
+            return;
+        }
         const b = e.target.closest('[data-note-id]');
         if (!b || !noteById(b.dataset.noteId)) return;
         closeDictate();

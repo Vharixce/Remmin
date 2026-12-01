@@ -3181,3 +3181,13 @@ button.dictate-agenda:hover { border-color: var(--primary); }
 .sidebar-header .sidebar-title { margin-right: auto; min-width: 0; }
 .sidebar-right .sidebar-header #collapseSidebar { order: 2; }
 .sidebar-right .sidebar-header .sidebar-actions { order: 1; }
+/* Explorer: the scrollbar sits in the right margin of the Explorer, next to the notes instead of over them
+   (also with the thin overlay scrollbars of Firefox / Windows 11) */
+.tree { margin-right: -8px; padding-right: 8px; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+/* Dictate: the answer (read aloud) with its 🔊 button */
+.dictate-reply { display: flex; align-items: flex-start; gap: 8px; font-size: 15px; line-height: 1.45; padding: 10px 12px; border-radius: 10px; background: rgba(124, 111, 240, .14); border: 1px solid rgba(124, 111, 240, .35); }
+.dictate-reply-text { flex: 1; min-width: 0; font-weight: 500; white-space: pre-wrap; overflow-wrap: anywhere; }
+.dictate-say { flex: none; width: 34px; height: 30px; border-radius: 8px; border: 1px solid var(--border); background: var(--card); color: var(--text); cursor: pointer; font-size: 15px; }
+.dictate-say:hover { border-color: var(--primary); }
+.dictate-speak-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.dictate-speak-row select[hidden], .dictate-speak-row button[hidden] { display: none; }

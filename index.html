@@ -851,7 +851,7 @@
             </div>
             <div class="settings-section" data-settings-panel="dictate" hidden>
                 <div class="settings-title">🎙️ Dictate (AI)</div>
-                <div class="settings-sub">The Dictate button at the top listens to you and plans or adds notes, or tells you what is planned. It uses your own API key from ChatGPT (OpenAI) or Mistral. Your recording, the date and time, and your folder names are sent to that service. The text of your notes is not. The key is saved on this device only (not synced): enter it on your other devices too.</div>
+                <div class="settings-sub">The Dictate button at the top listens to you and plans or adds notes, or tells you what is planned. It uses your own API key from ChatGPT (OpenAI) or Mistral. Your recording, the date and time, and your folder names are sent to that service. When you ask what is planned, also the titles and times of the notes on those days (private notes stay hidden), so it can answer you. The text inside your notes is never sent. The key is saved on this device only (not synced): enter it on your other devices too.</div>
                 <div class="plan-row">
                     <label for="dictateProvider">AI service</label>
                     <select id="dictateProvider" class="dictate-select">
@@ -864,6 +864,29 @@
                     <input type="password" id="dictateKey" autocomplete="off" spellcheck="false">
                 </div>
                 <div class="settings-sub" id="dictateKeyHelp"></div>
+                <div class="plan-row">
+                    <label for="dictateSpeak">Read answers aloud</label>
+                    <div class="dictate-speak-row">
+                        <select id="dictateSpeak" class="dictate-select">
+                            <option value="ai">With the AI voice (ChatGPT / OpenAI)</option>
+                            <option value="browser">With the voice of this browser (free)</option>
+                            <option value="off">Off (only show the answer)</option>
+                        </select>
+                        <select id="dictateVoice" class="dictate-select" title="The AI voice">
+                            <option value="nova">Nova</option>
+                            <option value="alloy">Alloy</option>
+                            <option value="coral">Coral</option>
+                            <option value="sage">Sage</option>
+                            <option value="shimmer">Shimmer</option>
+                            <option value="ash">Ash</option>
+                            <option value="echo">Echo</option>
+                            <option value="onyx">Onyx</option>
+                            <option value="fable">Fable</option>
+                        </select>
+                        <button class="btn" id="dictateVoiceTry" type="button" title="Hear the voice">▶ Try</button>
+                    </div>
+                </div>
+                <div class="settings-sub" id="dictateSpeakHelp"></div>
                 <details class="dictate-advanced">
                     <summary>Models (advanced)</summary>
                     <div class="plan-row">

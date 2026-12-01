@@ -3096,3 +3096,56 @@ body:has(> .med) .dialog-modal { z-index: 160; }
 .cal-panel-btn:hover { color: var(--text); }
 .cal-panel-btn.active { background: var(--primary); color: #fff; }
 @media (max-width: 760px) { .cal-panel-btn { padding: 4px 7px; font-size: 10px; } }
+/* Phones: the broadcast is not in the top bar but at the top of Settings */
+.settings-broadcast { display: none; width: auto; min-width: 0; margin-top: -4px; }
+@media (max-width: 760px) {
+    .topbar .broadcast { display: none !important; }
+    .settings-broadcast:not([hidden]) { display: block; }
+    .settings-tabs { flex-wrap: wrap; }
+}
+
+/* 🎙️ Dictate */
+.dictate-tab { display: inline-flex; align-items: center; gap: 5px; }
+@media (max-width: 760px) { .dictate-tab { padding-left: 9px; padding-right: 9px; } }
+@media (max-width: 360px) { .dictate-tab-label { display: none; } }
+.dictate-modal { width: 460px; max-width: calc(100vw - 24px); }
+.dictate-modal .voice-rec-btn:disabled { animation: none; }
+.dictate-examples { font-size: 12px; color: var(--text-dim); line-height: 1.5; }
+.dictate-examples[hidden], .dictate-heard[hidden] { display: none; }
+.dictate-heard {
+    font-size: 14px; font-style: italic; padding: 8px 10px; border-radius: 8px;
+    background: rgba(255, 255, 255, .05); border-left: 3px solid var(--primary); word-break: break-word;
+}
+.dictate-result { display: flex; flex-direction: column; gap: 8px; max-height: 45vh; max-height: 45dvh; overflow-y: auto; }
+.dictate-result:empty { display: none; }
+.dictate-reply { font-size: 14px; font-weight: 600; }
+.dictate-error { font-size: 13px; color: #fca5a5; }
+.dictate-item {
+    display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px;
+    background: var(--card); border: 1px solid var(--border);
+}
+.dictate-icon { font-size: 18px; flex: none; }
+.dictate-main { flex: 1; min-width: 0; }
+.dictate-title { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.dictate-sub { font-size: 12px; color: var(--text-dim); }
+.dictate-open { flex: none; padding: 4px 10px; font-size: 12px; }
+.dictate-agenda-box { display: flex; flex-direction: column; gap: 8px; }
+.dictate-agenda-count { font-size: 13px; font-weight: 600; }
+.dictate-day { display: flex; flex-direction: column; gap: 3px; }
+.dictate-day-head { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; color: var(--text-dim); }
+.dictate-agenda {
+    display: block; width: 100%; text-align: left; font: inherit; font-size: 13px; color: var(--text); cursor: pointer;
+    padding: 6px 9px; border-radius: 6px; background: var(--card); border: 1px solid var(--border); overflow-wrap: anywhere;
+}
+button.dictate-agenda:hover { border-color: var(--primary); }
+.dictate-agenda.holiday { cursor: default; color: var(--text-dim); }
+.dictate-agenda-time { font-weight: 700; font-variant-numeric: tabular-nums; margin-right: 4px; }
+.dictate-type { display: flex; gap: 6px; }
+.dictate-type input { flex: 1; min-width: 0; }
+.dictate-select {
+    background: var(--panel); border: 1px solid var(--border); color: var(--text);
+    padding: 6px 8px; border-radius: 6px; font: inherit; font-size: 13px;
+}
+.dictate-advanced { font-size: 13px; color: var(--text-dim); }
+.dictate-advanced summary { cursor: pointer; margin-bottom: 6px; }
+.dictate-advanced .plan-row { margin-top: 6px; }

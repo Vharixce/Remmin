@@ -1385,7 +1385,6 @@ RemminStore.ready.then(() => {
     function newNote(opts = {}) {
         flushEditor();
         setTab('note');
-        const now = new Date().toISOString();
         const folderId = opts.folderId && state.folders.some((f) => f.id === opts.folderId) ? opts.folderId : null;
         state.currentFolderId = folderId;
         if (folderId) expandFolderPath(folderId);
@@ -1396,13 +1395,25 @@ RemminStore.ready.then(() => {
         state.draw.drawing = false;
         state.draw.current = null;
         state.prefs.mode = 'text';
-        const note = {
+        const note = blankNote({ scheduledAt: opts.scheduledAt, folderId });
+        state.notes.push(note);
+        saveNotes();
+        state.currentNoteId = note.id;
+        renderTree();
+        renderEditor();
+        $('noteTitle').focus();
+        if (isMobile()) app.classList.remove('mobile-open');
+    }
+    // an empty note (also used by 🎙️ Dictate)
+    function blankNote({ scheduledAt = null, folderId = null } = {}) {
+        const now = new Date().toISOString();
+        return {
             id: uid(),
             title: '',
             content: '',
             createdAt: now,
             modifiedAt: now,
-            scheduledAt: opts.scheduledAt || null,
+            scheduledAt: scheduledAt || null,
             folderId,
             alarmEnabled: false,
             emailEnabled: false,
@@ -1421,13 +1432,6 @@ RemminStore.ready.then(() => {
             windows: [], // a new note starts without windows: add them with the + button
             order: topOrder()
         };
-        state.notes.push(note);
-        saveNotes();
-        state.currentNoteId = note.id;
-        renderTree();
-        renderEditor();
-        $('noteTitle').focus();
-        if (isMobile()) app.classList.remove('mobile-open');
     }
 
     async function deleteNote(id = state.currentNoteId) {
@@ -15296,6 +15300,7 @@ RemminStore.ready.then(() => {
     function closeModals() {
         if (dialogResolve) { finishDialog(false); return; }
         if ($('voiceModal').classList.contains('active')) resetVoiceModal();
+        if ($('dictateModal').classList.contains('active')) { stopDictate(true); if (dict.abort) dict.abort.abort(); }
         if ($('camModal').classList.contains('active')) camReset();
         stopAlarmLibPreview();
         if ($('emailHelpModal').classList.contains('active')) { $('emailHelpModal').classList.remove('active'); return; }
@@ -15445,8 +15450,10 @@ RemminStore.ready.then(() => {
     $('toggleSidebarMain').addEventListener('click', () => openSettings());
     function openSettings(tab) {
         syncHolidayCheckboxes();
+        if (tab !== 'dictate') dictateResume = false;
         showSettingsTab(tab || state.settingsTab || 'holidays');
         $('settingsModal').classList.add('active');
+        renderBroadcast(); // phones: the broadcast scrolls at the top of Settings (it needs to be on screen to measure)
     }
     function showSettingsTab(tab) {
         state.settingsTab = tab;
@@ -15458,6 +15465,7 @@ RemminStore.ready.then(() => {
         document.querySelectorAll('[data-settings-panel]').forEach((p) => { p.hidden = p.dataset.settingsPanel !== tab; });
         if (tab === 'pass') updatePassPanel();
         if (tab === 'admin') $('broadcastInput').value = broadcastText();
+        if (tab === 'dictate') { dictateDraft = null; fillDictateSettings(); }
     }
 
     /* ---------------- moving lines on the site background ----------------
@@ -15748,9 +15756,13 @@ RemminStore.ready.then(() => {
     const PATCH_NOTE = PATCH_HISTORY[0];
     const DEFAULT_BROADCAST = 'Broadcast: Remmin 1.1: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
+    // the top bar (computers) and the top of Settings (phones)
     function renderBroadcast() {
         const text = broadcastText().replace(/XXX/g, PATCH_NOTE).trim();
-        const box = $('broadcast'), track = $('broadcastTrack');
+        fillBroadcast($('broadcast'), $('broadcastTrack'), text);
+        fillBroadcast($('broadcastSettings'), $('broadcastSettingsTrack'), text);
+    }
+    function fillBroadcast(box, track, text) {
         box.hidden = !text;
         if (!text) { track.innerHTML = ''; return; }
         // the text repeated: two equal halves, so moving one half to the left loops without a jump
@@ -15758,6 +15770,7 @@ RemminStore.ready.then(() => {
         one.textContent = text;
         track.innerHTML = '';
         track.appendChild(one);
+        if (!one.offsetWidth) return; // not on screen (e.g. the top bar on a phone): filled when it shows
         const copies = Math.max(1, Math.ceil((box.clientWidth || 200) / Math.max(1, one.offsetWidth)));
         for (let i = 1; i < copies; i++) track.appendChild(one.cloneNode(true));
         const half = [...track.children].map((n) => n.cloneNode(true));
@@ -15780,6 +15793,10 @@ RemminStore.ready.then(() => {
     }
     $('broadcast').addEventListener('click', openBroadcastInfo);
     $('broadcast').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openBroadcastInfo(); } });
+    // the copy in Settings (phones): Settings closes so the popup is on top
+    const broadcastFromSettings = () => { $('settingsModal').classList.remove('active'); openBroadcastInfo(); };
+    $('broadcastSettings').addEventListener('click', broadcastFromSettings);
+    $('broadcastSettings').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); broadcastFromSettings(); } });
     $('broadcastInfoClose').addEventListener('click', closeModals);
     $('broadcastInfoBackdrop').addEventListener('click', closeModals);
     $('broadcastInfoEdit').addEventListener('click', () => { closeModals(); openSettings('admin'); });
@@ -15792,6 +15809,423 @@ RemminStore.ready.then(() => {
     $('broadcastInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('broadcastSave').click(); } });
     let broadcastResize = null;
     window.addEventListener('resize', () => { clearTimeout(broadcastResize); broadcastResize = setTimeout(renderBroadcast, 200); });
+    /* ---------------- 🎙️ Dictate: voice commands with the user's own ChatGPT (OpenAI) or Mistral key ----------------
+     * Listen → speech to text → the AI turns it into actions (JSON) → Remmin carries them out here:
+     * a planned note, a note in the Explorer only, or "what is planned on …" (answered from the notes on
+     * this device: the notes themselves are never sent). The key is kept on this device, not synced. */
+    const DICTATE_KEY = 'remmin.dictate.v1';
+    const DICTATE_PROVIDERS = {
+        openai: {
+            name: 'ChatGPT (OpenAI)', base: 'https://api.openai.com/v1', stt: 'gpt-4o-mini-transcribe', chat: 'gpt-4.1-mini',
+            keyHelp: 'Make a key at platform.openai.com → API keys (it starts with “sk-”). Each command costs a fraction of a cent from your OpenAI credit.'
+        },
+        mistral: {
+            name: 'Mistral', base: 'https://api.mistral.ai/v1', stt: 'voxtral-mini-latest', chat: 'mistral-small-latest',
+            keyHelp: 'Make a key at console.mistral.ai → API Keys. Each command costs a fraction of a cent from your Mistral account.'
+        }
+    };
+    const DICTATE_MAX_MS = 60000; // a command is at most a minute
+    function dictateCfg() {
+        let c = {};
+        try { c = JSON.parse(RemminStore.get(DICTATE_KEY) || '{}') || {}; } catch (_) { c = {}; }
+        const out = { provider: DICTATE_PROVIDERS[c.provider] ? c.provider : 'openai' };
+        const str = (v) => (typeof v === 'string' ? v.trim() : '');
+        Object.keys(DICTATE_PROVIDERS).forEach((p) => {
+            const v = (c[p] && typeof c[p] === 'object') ? c[p] : {};
+            out[p] = { key: str(v.key), stt: str(v.stt), chat: str(v.chat) };
+        });
+        return out;
+    }
+    // the chosen service with its key and models, or null without a key
+    function dictateService() {
+        const c = dictateCfg();
+        const def = DICTATE_PROVIDERS[c.provider], v = c[c.provider];
+        return v.key ? { id: c.provider, name: def.name, base: def.base, key: v.key, sttModel: v.stt || def.stt, chatModel: v.chat || def.chat } : null;
+    }
+
+    /* ---- the settings tab ---- */
+    let dictateDraft = null;   // the form before Save (both services, so switching keeps what was typed)
+    let dictateResume = false; // the settings were opened by the Dictate button: continue to it after Save
+    function fillDictateSettings() {
+        if (!dictateDraft) dictateDraft = dictateCfg();
+        const p = dictateDraft.provider, def = DICTATE_PROVIDERS[p], v = dictateDraft[p];
+        $('dictateProvider').value = p;
+        $('dictateKey').value = v.key;
+        $('dictateKey').placeholder = p === 'openai' ? 'sk-…' : 'Mistral API key';
+        $('dictateSttModel').value = v.stt;
+        $('dictateSttModel').placeholder = def.stt;
+        $('dictateChatModel').value = v.chat;
+        $('dictateChatModel').placeholder = def.chat;
+        $('dictateKeyHelp').textContent = def.keyHelp;
+        $('dictateKeyRemove').disabled = !dictateCfg()[p].key;
+    }
+    function readDictateForm() {
+        if (!dictateDraft) dictateDraft = dictateCfg();
+        const v = dictateDraft[dictateDraft.provider];
+        v.key = $('dictateKey').value.trim();
+        v.stt = $('dictateSttModel').value.trim();
+        v.chat = $('dictateChatModel').value.trim();
+    }
+    $('dictateProvider').addEventListener('change', () => {
+        readDictateForm();
+        dictateDraft.provider = DICTATE_PROVIDERS[$('dictateProvider').value] ? $('dictateProvider').value : 'openai';
+        fillDictateSettings();
+    });
+    $('dictateSave').addEventListener('click', () => {
+        readDictateForm();
+        RemminStore.set(DICTATE_KEY, JSON.stringify(dictateDraft));
+        const svc = dictateService();
+        fillDictateSettings();
+        if (!svc) { toast('Saved. Enter an API key to use Dictate'); return; }
+        toast(`Dictate uses ${svc.name}`);
+        if (dictateResume) { dictateResume = false; $('settingsModal').classList.remove('active'); openDictate(); }
+    });
+    $('dictateKey').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('dictateSave').click(); } });
+    $('dictateKeyRemove').addEventListener('click', () => {
+        readDictateForm();
+        dictateDraft[dictateDraft.provider].key = '';
+        RemminStore.set(DICTATE_KEY, JSON.stringify(dictateDraft));
+        fillDictateSettings();
+        toast('API key removed from this device');
+    });
+
+    /* ---- listening ---- */
+    const dict = { recorder: null, stream: null, chunks: [], startedAt: 0, timer: null, ctx: null, analyser: null, raf: 0, busy: false, cancelled: false, abort: null };
+    function setDictateStatus(text, mode) { // mode: idle | recording | busy
+        $('dictateStatus').textContent = text;
+        const b = $('dictateRecBtn');
+        b.classList.toggle('recording', mode === 'recording');
+        b.textContent = mode === 'recording' ? '■' : '●';
+        b.title = mode === 'recording' ? 'Stop and carry out' : 'Start listening';
+        b.disabled = mode === 'busy';
+        $('dictateText').disabled = mode === 'busy';
+        $('dictateTypeForm').querySelector('button').disabled = mode === 'busy';
+        if (mode !== 'recording') $('dictateTimer').textContent = '0:00';
+    }
+    function releaseDictate() {
+        clearInterval(dict.timer);
+        dict.timer = null;
+        cancelAnimationFrame(dict.raf);
+        dict.analyser = null;
+        if (dict.ctx) { dict.ctx.close().catch(() => {}); dict.ctx = null; }
+        if (dict.stream) { dict.stream.getTracks().forEach((t) => t.stop()); dict.stream = null; }
+        dict.recorder = null;
+        $('dictateLevelBar').style.width = '0';
+    }
+    // cancel: throw the recording away (closing the window)
+    function stopDictate(cancel = false) {
+        if (dict.recorder && dict.recorder.state !== 'inactive') { dict.cancelled = cancel; dict.recorder.stop(); } else releaseDictate();
+    }
+    async function startDictate() {
+        if (dict.recorder || dict.busy) return;
+        if (!window.MediaRecorder || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            setDictateStatus('This browser cannot record here: type your command below', 'idle');
+            return;
+        }
+        setDictateStatus('Asking for the microphone…', 'busy');
+        try {
+            dict.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+        } catch (err) {
+            setDictateStatus(err && err.name === 'NotAllowedError'
+                ? 'No access to the microphone: allow it in the browser, or type below'
+                : 'Could not start the microphone: type your command below', 'idle');
+            return;
+        }
+        if (!$('dictateModal').classList.contains('active') || dict.busy) { releaseDictate(); return; } // closed, or a typed command, meanwhile
+        const mime = pickVoiceMime();
+        try { dict.recorder = new MediaRecorder(dict.stream, mime ? { mimeType: mime } : {}); } catch (_) { dict.recorder = new MediaRecorder(dict.stream); }
+        const rec = dict.recorder;
+        dict.chunks = [];
+        dict.cancelled = false;
+        rec.ondataavailable = (e) => { if (e.data && e.data.size) dict.chunks.push(e.data); };
+        rec.onstop = () => {
+            const blob = new Blob(dict.chunks, { type: rec.mimeType || mime || 'audio/webm' });
+            const ms = Date.now() - dict.startedAt;
+            const cancelled = dict.cancelled;
+            releaseDictate();
+            if (cancelled) return;
+            if (ms < 700 || !blob.size) { setDictateStatus('That was very short: press ● and speak', 'idle'); return; }
+            runDictate({ audio: blob });
+        };
+        rec.start();
+        dict.startedAt = Date.now();
+        setDictateStatus('Listening… press ■ when you are done', 'recording');
+        dict.timer = setInterval(() => {
+            const ms = Date.now() - dict.startedAt, s = Math.floor(ms / 1000);
+            $('dictateTimer').textContent = `${Math.floor(s / 60)}:${pad(s % 60)}`;
+            if (ms >= DICTATE_MAX_MS) stopDictate();
+        }, 250);
+        // the level bar, so you can see it hears you
+        try {
+            dict.ctx = new (window.AudioContext || window.webkitAudioContext)();
+            dict.analyser = dict.ctx.createAnalyser();
+            dict.analyser.fftSize = 512;
+            dict.ctx.createMediaStreamSource(dict.stream).connect(dict.analyser);
+            const buf = new Uint8Array(dict.analyser.fftSize);
+            const tick = () => {
+                if (!dict.analyser) return;
+                dict.analyser.getByteTimeDomainData(buf);
+                let peak = 0;
+                for (let i = 0; i < buf.length; i++) peak = Math.max(peak, Math.abs(buf[i] - 128));
+                $('dictateLevelBar').style.width = `${Math.min(100, peak / 128 * 160)}%`;
+                dict.raf = requestAnimationFrame(tick);
+            };
+            tick();
+        } catch (_) { /* no level bar */ }
+    }
+    function resetDictateOutput() {
+        $('dictateHeard').hidden = true;
+        $('dictateHeard').textContent = '';
+        $('dictateResult').innerHTML = '';
+        $('dictateExamples').hidden = false;
+        $('dictateText').value = '';
+    }
+    function openDictate() {
+        if (!dictateService()) {
+            dictateResume = true;
+            openSettings('dictate');
+            toast('Choose ChatGPT or Mistral and enter your API key to use Dictate');
+            return;
+        }
+        resetDictateOutput();
+        setDictateStatus('', 'idle');
+        openModal('dictateModal');
+        startDictate(); // one tap: it listens right away
+    }
+    function closeDictate() {
+        stopDictate(true);
+        if (dict.abort) dict.abort.abort();
+        $('dictateModal').classList.remove('active');
+    }
+    $('dictateBtn').addEventListener('click', openDictate);
+    $('dictateRecBtn').addEventListener('click', () => { if (dict.recorder) stopDictate(); else startDictate(); });
+    $('dictateClose').addEventListener('click', closeDictate);
+    $('dictateDone').addEventListener('click', closeDictate);
+    $('dictateBackdrop').addEventListener('click', closeDictate);
+    $('dictateSettingsBtn').addEventListener('click', () => { closeDictate(); dictateResume = true; openSettings('dictate'); });
+    $('dictateTypeForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const text = $('dictateText').value.trim();
+        if (!text || dict.busy) return;
+        stopDictate(true);
+        runDictate({ text });
+    });
+
+    /* ---- the AI ---- */
+    async function dictateFetch(svc, path, body) {
+        const form = body instanceof FormData;
+        const res = await fetch(svc.base + path, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${svc.key}`, ...(form ? {} : { 'Content-Type': 'application/json' }) },
+            body: form ? body : JSON.stringify(body),
+            signal: dict.abort ? dict.abort.signal : undefined
+        });
+        let data = null;
+        try { data = await res.json(); } catch (_) { /* no JSON */ }
+        if (!res.ok) {
+            const m = data && ((data.error && (data.error.message || data.error)) || data.message || data.detail);
+            throw new Error(res.status === 401 ? `${svc.name} refused the API key: check it in AI settings`
+                : res.status === 429 ? `${svc.name}: too many requests, or no credit left on your account`
+                    : `${svc.name}: ${typeof m === 'string' ? m : `error ${res.status}`}`);
+        }
+        return data;
+    }
+    async function dictateTranscribe(svc, blob) {
+        const t = blob.type || '';
+        const ext = /mp4|aac|m4a/.test(t) ? 'm4a' : /ogg/.test(t) ? 'ogg' : /wav/.test(t) ? 'wav' : 'webm';
+        const form = new FormData();
+        form.append('file', blob, `dictate.${ext}`); // the services recognise the format by its extension
+        form.append('model', svc.sttModel);
+        const data = await dictateFetch(svc, '/audio/transcriptions', form);
+        return String((data && data.text) || '').trim();
+    }
+    function dictatePrompt() {
+        const now = new Date();
+        const long = (d) => d.toLocaleDateString('en-GB', { weekday: 'long' });
+        const days = [];
+        for (let i = -7; i <= 42; i++) {
+            const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
+            days.push(`${long(d)} ${dayKey(d)}${i === 0 ? ' (today)' : i === 1 ? ' (tomorrow)' : ''}`);
+        }
+        const folders = folderTree().slice(0, 200).map(({ folder }) => JSON.stringify(folderPath(folder.id)));
+        let zone = '';
+        try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (_) { /* unknown */ }
+        return [
+            'You turn a spoken command for the notes and calendar app "Remmin" into JSON. The command can be in any language and may contain small speech-recognition mistakes.',
+            `Now: ${long(now)} ${dayKey(now)} ${hm(now)}, local time${zone ? ` (${zone})` : ''}.`,
+            `Days (use them for "tomorrow", "next Friday", "this weekend", "in two weeks"…):\n${days.join('\n')}`,
+            `Folders: ${folders.length ? folders.join(', ') : '(none)'}`,
+            'Answer with only a JSON object: {"actions": [...], "reply": "..."}',
+            'Actions:',
+            '1. {"type":"plan","title":string,"text":string|null,"date":"YYYY-MM-DD","time":"HH:MM"|null,"endTime":"HH:MM"|null,"durationMinutes":number|null,"alarm":boolean,"folder":string|null}',
+            '   A note in the calendar: for anything with a day or time (appointments, reminders, deadlines, birthdays). "alarm": true when the user asks to be reminded, woken or alerted.',
+            '2. {"type":"note","title":string,"text":string|null,"folder":string|null}',
+            '   A note in the Explorer only, without a date: when the user just wants to write something down, or says it should not go in the calendar.',
+            '3. {"type":"agenda","from":"YYYY-MM-DD","to":"YYYY-MM-DD"}',
+            '   The user asks what is planned. One day: from = to. "This week" = Monday to Sunday. At most 31 days.',
+            'Rules: "title" is short (at most about 8 words), in the language the user spoke, starting with a capital; longer details, lists and dictated text go in "text".',
+            '"folder" is exactly one of the folder names above when the user names a folder (match loosely), otherwise null. Times are 24-hour.',
+            'Several requests in one command give several actions. If the command is unclear or asks for something else, give "actions": [] and say so in "reply".',
+            '"reply" is one short, friendly sentence in the language the user spoke, saying what was done.'
+        ].join('\n');
+    }
+    async function dictateInterpret(svc, text) {
+        const data = await dictateFetch(svc, '/chat/completions', {
+            model: svc.chatModel,
+            messages: [{ role: 'system', content: dictatePrompt() }, { role: 'user', content: text }],
+            response_format: { type: 'json_object' }
+        });
+        const raw = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+        const str = Array.isArray(raw) ? raw.map((p) => (p && p.text) || '').join('') : String(raw || '');
+        const m = str.match(/\{[\s\S]*\}/);
+        try { return JSON.parse(m ? m[0] : str); } catch (_) { throw new Error('The answer of the AI could not be read: try again'); }
+    }
+
+    /* ---- carrying it out ---- */
+    const DICT_DATE = /^\d{4}-\d{2}-\d{2}$/, DICT_TIME = /^([01]?\d|2[0-3]):([0-5]\d)$/;
+    function dictateFolder(name) {
+        const want = typeof name === 'string' ? name.trim().toLowerCase() : '';
+        if (!want) return null;
+        const all = folderTree().map(({ folder }) => ({ id: folder.id, path: folderPath(folder.id).toLowerCase(), name: String(folder.name || '').toLowerCase() }));
+        const f = all.find((x) => x.path === want) || all.find((x) => x.name === want) || all.find((x) => x.path.endsWith(want));
+        return f ? f.id : null;
+    }
+    function dictateCreate(a, planned) {
+        const title = String(a.title || '').replace(/\s+/g, ' ').trim().slice(0, 200) || 'Untitled';
+        let when = null, timed = false;
+        if (planned) {
+            const d = DICT_DATE.test(a.date || '') ? keyToDate(a.date) : null;
+            if (!d || isNaN(d.getTime())) return { error: `“${title}”: no date was understood, so it was not planned` };
+            const t = DICT_TIME.exec(a.time || '');
+            timed = !!t;
+            when = new Date(d.getFullYear(), d.getMonth(), d.getDate(), t ? Number(t[1]) : 9, t ? Number(t[2]) : 0, 0);
+        }
+        const folderId = dictateFolder(a.folder);
+        const note = blankNote({ scheduledAt: when ? toLocalIso(when) : null, folderId });
+        note.title = title;
+        const body = typeof a.text === 'string' ? a.text.trim().slice(0, 20000) : '';
+        if (body) { note.content = body; note.html = textToHtml(body); }
+        if (when) {
+            let dur = Number.isInteger(a.durationMinutes) ? a.durationMinutes : null;
+            const e = DICT_TIME.exec(a.endTime || '');
+            if (e && timed) {
+                dur = Number(e[1]) * 60 + Number(e[2]) - (when.getHours() * 60 + when.getMinutes());
+                if (dur <= 0) dur += 1440; // ends the next day
+            }
+            if (dur && dur > 0 && dur <= 1440 && dur !== 60) note.durationMin = dur;
+            if (a.alarm === true) note.alarmEnabled = true;
+        }
+        state.notes.push(note);
+        if (folderId) expandFolderPath(folderId);
+        if (note.alarmEnabled) resetAlarmRuntime(note);
+        return { note, when, timed, folderId, missingFolder: !folderId && typeof a.folder === 'string' && a.folder.trim() ? a.folder.trim() : '' };
+    }
+    const dictateDay = (d) => `${d.toLocaleDateString('en-GB', { weekday: 'short' })} ${d.getDate()} ${MONTHS[d.getMonth()]}${d.getFullYear() !== new Date().getFullYear() ? ` ${d.getFullYear()}` : ''}`;
+    function dictateCreatedHtml(r) {
+        const n = r.note;
+        const bits = [];
+        if (r.when) {
+            bits.push(`${dictateDay(r.when)}${r.timed ? `, ${hm(r.when)}${endText(n, r.when)}` : ' (no time said: 09:00)'}`);
+            if (n.alarmEnabled) bits.push('🔔 alarm');
+        } else bits.push('In the Explorer, not in the calendar');
+        if (r.folderId) bits.push(`📁 ${folderPath(r.folderId)}`);
+        if (r.missingFolder) bits.push(`no folder “${r.missingFolder}” found`);
+        return `<div class="dictate-item"><span class="dictate-icon">${r.when ? '📅' : '📄'}</span>` +
+            `<div class="dictate-main"><div class="dictate-title">${escapeHtml(n.title)}</div><div class="dictate-sub">${escapeHtml(bits.join(' · '))}</div></div>` +
+            `<button class="btn dictate-open" type="button" data-note-id="${n.id}"${r.when ? ' data-planned="1"' : ''}>Open</button></div>`;
+    }
+    function dictateAgendaHtml(a) {
+        if (!DICT_DATE.test(a.from || '')) return '<div class="dictate-error">⚠️ No day was understood</div>';
+        const from = keyToDate(a.from);
+        let to = DICT_DATE.test(a.to || '') ? keyToDate(a.to) : from;
+        if (to < from) to = from;
+        const out = [];
+        let total = 0;
+        for (let d = from, i = 0; d <= to && i < 31; i++, d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)) {
+            const notes = notesOnDay(d), holidays = holidaysOn(d);
+            total += notes.length;
+            if (!notes.length && !holidays.length && from.getTime() !== to.getTime()) continue; // a range: only the days with something
+            out.push(`<div class="dictate-day"><div class="dictate-day-head">${escapeHtml(dictateDay(d))}</div>` +
+                holidays.map((h) => `<div class="dictate-agenda holiday">🎉 ${escapeHtml(h.name)}</div>`).join('') +
+                notes.map((n) => `<button type="button" class="dictate-agenda" data-note-id="${n.id}" data-planned="1">` +
+                    `<span class="dictate-agenda-time">${escapeHtml(quickTime(n, d))}</span> ${escapeHtml(markTitle(n, n.title) || 'Untitled')}</button>`).join('') +
+                (notes.length || holidays.length ? '' : '<div class="dictate-sub">Nothing planned</div>') + '</div>');
+        }
+        if (!out.length) out.push(`<div class="dictate-sub">Nothing planned from ${escapeHtml(dictateDay(from))} to ${escapeHtml(dictateDay(to))}</div>`);
+        return `<div class="dictate-agenda-box"><div class="dictate-agenda-count">📅 ${total} note${total === 1 ? '' : 's'} planned</div>${out.join('')}</div>`;
+    }
+    function dictateCarryOut(out) {
+        const actions = Array.isArray(out && out.actions) ? out.actions.slice(0, 12) : [];
+        const reply = out && typeof out.reply === 'string' ? out.reply.trim().slice(0, 400) : '';
+        const parts = [];
+        let changed = false, firstDay = null;
+        actions.forEach((a) => {
+            if (!a || typeof a !== 'object') return;
+            if (a.type === 'plan' || a.type === 'note') {
+                const r = dictateCreate(a, a.type === 'plan');
+                if (r.error) { parts.push(`<div class="dictate-error">⚠️ ${escapeHtml(r.error)}</div>`); return; }
+                changed = true;
+                if (r.when && !firstDay) firstDay = r.when;
+                parts.push(dictateCreatedHtml(r));
+            } else if (a.type === 'agenda') parts.push(dictateAgendaHtml(a));
+        });
+        if (changed) {
+            saveNotes();
+            renderTree();
+            if (firstDay) { // the calendar shows the day of the (first) planned note
+                state.calendarDay = new Date(firstDay.getFullYear(), firstDay.getMonth(), firstDay.getDate());
+                state.calendarCursor = new Date(firstDay.getFullYear(), firstDay.getMonth(), 1);
+            }
+            if (state.prefs.activeTab === 'calendar') renderCalendar();
+        }
+        return (reply ? `<div class="dictate-reply">${escapeHtml(reply)}</div>` : '') +
+            (parts.join('') || (reply ? '' : '<div class="dictate-error">⚠️ Nothing to do was understood: try again</div>'));
+    }
+    async function runDictate({ audio, text }) {
+        const svc = dictateService();
+        if (!svc) { closeDictate(); openDictate(); return; }
+        dict.busy = true;
+        const abort = new AbortController();
+        dict.abort = abort;
+        $('dictateExamples').hidden = true;
+        $('dictateResult').innerHTML = '';
+        try {
+            if (audio) {
+                $('dictateHeard').hidden = true;
+                setDictateStatus(`Writing out what you said (${svc.name})…`, 'busy');
+                text = await dictateTranscribe(svc, audio);
+            }
+            text = String(text || '').trim().slice(0, 4000);
+            if (!text) { setDictateStatus('Nothing was heard: press ● and try again', 'idle'); return; }
+            $('dictateHeard').textContent = `“${text}”`;
+            $('dictateHeard').hidden = false;
+            $('dictateText').value = '';
+            setDictateStatus('Thinking…', 'busy');
+            const out = await dictateInterpret(svc, text);
+            if (abort.signal.aborted) return;
+            $('dictateResult').innerHTML = dictateCarryOut(out);
+            setDictateStatus('Done. Press ● for another command', 'idle');
+        } catch (err) {
+            if (abort.signal.aborted || (err && err.name === 'AbortError')) return;
+            const msg = err instanceof TypeError
+                ? `Could not reach ${svc.name}: check your internet connection`
+                : (err && err.message) || 'Something went wrong';
+            $('dictateResult').innerHTML = `<div class="dictate-error">⚠️ ${escapeHtml(msg)}</div>`;
+            setDictateStatus('Press ● to try again, or type below', 'idle');
+        } finally {
+            dict.busy = false;
+            if (dict.abort === abort) dict.abort = null;
+        }
+    }
+    // open a note from the result
+    $('dictateResult').addEventListener('click', (e) => {
+        const b = e.target.closest('[data-note-id]');
+        if (!b || !noteById(b.dataset.noteId)) return;
+        closeDictate();
+        if (b.dataset.planned) openNoteFromCalendar(b.dataset.noteId);
+        else { setTab('note'); selectNote(b.dataset.noteId); }
+    });
+
     document.querySelectorAll('.settings-tab').forEach((b) => b.addEventListener('click', () => showSettingsTab(b.dataset.tab)));
     $('settingsClose').addEventListener('click', closeModals);
     $('settingsBackdrop').addEventListener('click', closeModals);

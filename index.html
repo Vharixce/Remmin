@@ -84,6 +84,7 @@
                 <div class="tabs">
                     <button class="tab active" id="tabNote">Note</button>
                     <button class="tab" id="tabCalendar">Calendar</button>
+                    <button class="tab dictate-tab" id="dictateBtn" type="button" title="Dictate: plan or add notes, or ask what is planned, with your voice">🎙️<span class="dictate-tab-label">Dictate</span></button>
                 </div>
                 <div class="broadcast-slot">
                     <div class="broadcast" id="broadcast" aria-live="off" role="button" tabindex="0" title="Click for details" hidden>
@@ -768,6 +769,38 @@
         </div>
     </div>
 
+    <!-- 🎙️ Dictate: voice commands through the user's own OpenAI / Mistral key -->
+    <div class="modal" id="dictateModal">
+        <div class="modal-backdrop" id="dictateBackdrop"></div>
+        <div class="modal-content dictate-modal">
+            <div class="modal-header">
+                <div>🎙️ Dictate</div>
+                <button class="icon-btn" id="dictateClose" title="Close">&times;</button>
+            </div>
+            <div class="voice-recorder">
+                <button class="voice-rec-btn" id="dictateRecBtn" type="button" title="Start listening">●</button>
+                <div class="voice-rec-info">
+                    <div class="voice-timer" id="dictateTimer">0:00</div>
+                    <div class="voice-status" id="dictateStatus"></div>
+                    <div class="voice-level"><div class="voice-level-bar" id="dictateLevelBar"></div></div>
+                </div>
+            </div>
+            <div class="dictate-examples" id="dictateExamples">
+                Try: <i>“Dentist on Friday at half past two”</i> · <i>“What do I have planned tomorrow?”</i> · <i>“Add a note to Shopping: buy batteries”</i>
+            </div>
+            <div class="dictate-heard" id="dictateHeard" hidden></div>
+            <div class="dictate-result" id="dictateResult"></div>
+            <form class="dictate-type" id="dictateTypeForm">
+                <input type="text" id="dictateText" autocomplete="off" placeholder="…or type a command">
+                <button class="btn" type="submit">Send</button>
+            </form>
+            <div class="modal-actions">
+                <button class="btn" id="dictateSettingsBtn" type="button">AI settings</button>
+                <button class="btn btn-primary" id="dictateDone" type="button">Done</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Settings Modal -->
     <div class="modal" id="settingsModal">
         <div class="modal-backdrop" id="settingsBackdrop"></div>
@@ -776,10 +809,46 @@
                 <div>Settings</div>
                 <button class="icon-btn" id="settingsClose" title="Close">&times;</button>
             </div>
+            <!-- phones: the broadcast shows here instead of in the top bar -->
+            <div class="broadcast settings-broadcast" id="broadcastSettings" aria-live="off" role="button" tabindex="0" title="Click for details" hidden>
+                <div class="broadcast-track" id="broadcastSettingsTrack"></div>
+            </div>
             <div class="settings-tabs" role="tablist">
                 <button class="settings-tab active" data-tab="holidays" role="tab" type="button">Add Holiday Calendar</button>
                 <button class="settings-tab" data-tab="pass" role="tab" type="button">Private Note Pass</button>
                 <button class="settings-tab" data-tab="admin" role="tab" type="button">Admin Panel</button>
+                <button class="settings-tab" data-tab="dictate" role="tab" type="button">🎙️ Dictate (AI)</button>
+            </div>
+            <div class="settings-section" data-settings-panel="dictate" hidden>
+                <div class="settings-title">🎙️ Dictate (AI)</div>
+                <div class="settings-sub">The Dictate button at the top listens to you and plans or adds notes, or tells you what is planned. It uses your own API key from ChatGPT (OpenAI) or Mistral. Your recording, the date and time, and your folder names are sent to that service. The text of your notes is not. The key is saved on this device only (not synced): enter it on your other devices too.</div>
+                <div class="plan-row">
+                    <label for="dictateProvider">AI service</label>
+                    <select id="dictateProvider" class="dictate-select">
+                        <option value="openai">ChatGPT (OpenAI)</option>
+                        <option value="mistral">Mistral</option>
+                    </select>
+                </div>
+                <div class="plan-row">
+                    <label for="dictateKey">API key</label>
+                    <input type="password" id="dictateKey" autocomplete="off" spellcheck="false">
+                </div>
+                <div class="settings-sub" id="dictateKeyHelp"></div>
+                <details class="dictate-advanced">
+                    <summary>Models (advanced)</summary>
+                    <div class="plan-row">
+                        <label for="dictateSttModel">Speech to text</label>
+                        <input type="text" id="dictateSttModel" autocomplete="off" spellcheck="false">
+                    </div>
+                    <div class="plan-row">
+                        <label for="dictateChatModel">Understanding the command</label>
+                        <input type="text" id="dictateChatModel" autocomplete="off" spellcheck="false">
+                    </div>
+                </details>
+                <div class="modal-actions">
+                    <button class="btn" id="dictateKeyRemove" type="button">Remove key</button>
+                    <button class="btn btn-primary" id="dictateSave" type="button">Save</button>
+                </div>
             </div>
             <div class="settings-section" data-settings-panel="admin" hidden>
                 <div class="settings-title">Admin Panel</div>

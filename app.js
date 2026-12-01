@@ -4121,7 +4121,8 @@ RemminStore.ready.then(() => {
             edit: () => openMediaEditor({
                 kind: 'video', src, name: video.getAttribute('data-title') || 'Video',
                 onSave: (out) => {
-                    if (!editorEl.contains(video)) return;
+                    if (!editorEl.contains(video)) video = [...editorEl.querySelectorAll('.video-embed')].find((x) => x.getAttribute('data-video') === src) || video;
+                    if (!editorEl.contains(video)) throw new Error('gone');
                     recordText();
                     const box = videoBlock(document, mediaIdFor(out), Number(video.getAttribute('data-w')), video.getAttribute('data-loop') === '1', video.getAttribute('data-title') || '', video.getAttribute('data-name') || '');
                     video.replaceWith(box);
@@ -5790,12 +5791,14 @@ RemminStore.ready.then(() => {
         menuAt(e.clientX, e.clientY, 'Audio', textAudioActions(chip, e.clientX, e.clientY));
     });
     function textAudioActions(chip, x, y) {
+        const audioSrc = chip.getAttribute('data-voice');
         return audioMenuActions(chip, {
             x, y,
             edit: () => openMediaEditor({
                 kind: 'audio', src: chip.getAttribute('data-voice'), name: chip.getAttribute('data-name') || 'Audio',
                 onSave: (out, info) => {
-                    if (!editorEl.contains(chip)) return;
+                    if (!editorEl.contains(chip)) chip = [...editorEl.querySelectorAll('[data-voice]')].find((x) => x.getAttribute('data-voice') === audioSrc) || chip;
+                    if (!editorEl.contains(chip)) throw new Error('gone');
                     if (voicePlayingChip === chip) stopVoicePlayback();
                     recordText();
                     chip.setAttribute('data-voice', mediaIdFor(out));
@@ -11350,22 +11353,18 @@ RemminStore.ready.then(() => {
             tool: 'trim', peaks: null, strip: null, busy: false, alive: true
         };
         const e = med;
-        // the length (a WebM recorded in a browser only tells its length after a jump to the end)
-        await new Promise((resolve) => {
-            const ok = () => { e.vw = el.videoWidth || 0; e.vh = el.videoHeight || 0; resolve(); };
-            el.addEventListener('loadedmetadata', () => {
-                if (Number.isFinite(el.duration)) { e.dur = el.duration; ok(); return; }
-                el.addEventListener('seeked', function once() {
-                    if (!Number.isFinite(el.duration)) return;
-                    el.removeEventListener('seeked', once);
-                    e.dur = el.duration; el.currentTime = 0; ok();
-                });
-                el.currentTime = 1e101;
-            }, { once: true });
-            el.addEventListener('error', () => resolve(), { once: true });
-        });
+        q('.med-info').textContent = 'Opening…';
+        await medFindLength(e);
         if (!e.alive) return;
         if (!e.dur) { toast(`This ${kind} cannot be opened in this browser`); closeMediaEditor(true); return; }
+        // audio that can't jump (Firefox, a recording made in the browser): the preview plays a WAV of its sound instead
+        if (kind === 'audio' && e.buffer && !(el.seekable && el.seekable.length && el.seekable.end(0) > 0)) {
+            e.previewUrl = URL.createObjectURL(wavBlob(e.buffer));
+            el.src = e.previewUrl;
+            await new Promise((r) => { el.addEventListener('loadedmetadata', r, { once: true }); el.addEventListener('error', r, { once: true }); setTimeout(r, 3000); });
+            if (!e.alive) return;
+        }
+        q('.med-info').textContent = '';
         e.sel = [0, e.dur];
         medBind(e);
         medRender(e);
@@ -11373,6 +11372,46 @@ RemminStore.ready.then(() => {
         if (kind === 'video') { medMakeStrip(e); medDecodeAudio(e); } else medMakeWave(e); // the sound is read for playing it backwards
     }
 
+    /* the length of the video / audio. A WebM recorded in a browser often says "Infinity": Chrome finds it after a jump
+     * to the end, Firefox can't jump in it at all. Then the sound is read (that has its length), or, without sound,
+     * the video is played very fast to its end. Never waits forever. */
+    async function medFindLength(e) {
+        const el = e.el;
+        const wait = (ms, test, events) => new Promise((resolve) => {
+            let done = false;
+            const fin = () => { if (done) return; done = true; clearTimeout(to); events.forEach((t) => el.removeEventListener(t, check)); resolve(); };
+            const check = () => { if (test()) fin(); };
+            const to = setTimeout(fin, ms);
+            events.forEach((t) => el.addEventListener(t, check));
+            check();
+        });
+        await wait(10000, () => el.readyState >= 1 || !!el.error, ['loadedmetadata', 'error']);
+        if (!e.alive || el.error) return;
+        e.vw = el.videoWidth || 0; e.vh = el.videoHeight || 0;
+        const known = () => Number.isFinite(el.duration) && el.duration > 0;
+        if (!known()) {
+            try { el.currentTime = 1e101; } catch (_) { /* can't jump */ }
+            await wait(2500, known, ['durationchange', 'seeked', 'timeupdate']);
+            try { el.currentTime = 0; } catch (_) { /* fine */ }
+        }
+        if (known()) { e.dur = el.duration; return; }
+        // read the sound (also needed for the wave / playing backwards)
+        const buf = await medDecodeAudio(e);
+        if (!e.alive) return;
+        if (buf && buf.duration > 0) { e.dur = buf.duration; return; }
+        // no sound: play it muted, very fast, to its end
+        if (e.kind === 'video') {
+            const v = document.createElement('video');
+            v.muted = true; v.playsInline = true; v.src = e.url;
+            try {
+                await new Promise((r) => { v.onloadeddata = r; v.onerror = r; setTimeout(r, 5000); });
+                v.playbackRate = 16;
+                await v.play();
+                await new Promise((r) => { v.onended = r; v.onerror = r; const t = setInterval(() => { if (Number.isFinite(v.duration) || !e.alive) { clearInterval(t); r(); } }, 200); setTimeout(() => { clearInterval(t); r(); }, 60000); });
+                e.dur = Number.isFinite(v.duration) ? v.duration : v.currentTime;
+            } catch (_) { /* unknown */ } finally { v.pause(); v.removeAttribute('src'); }
+        }
+    }
     function closeMediaEditor(force = false) {
         const e = med;
         if (!e) return;
@@ -11386,6 +11425,7 @@ RemminStore.ready.then(() => {
         medRevStop(e);
         e.el.pause();
         e.el.removeAttribute('src');
+        if (e.previewUrl) URL.revokeObjectURL(e.previewUrl);
         e.root.remove();
         document.removeEventListener('keydown', e.onKey, true);
         window.removeEventListener('resize', e.onResize);
@@ -11681,20 +11721,24 @@ RemminStore.ready.then(() => {
         window.addEventListener('resize', e.onResize);
         el.addEventListener('loadeddata', () => medPreviewLook(e));
         // make it
-        const make = async (then) => {
+        // close: the editor closes when it is done (Save, Save as copy), also when placing the result goes wrong
+        const make = async (then, close = false) => {
             if (e.busy) return;
             e.busy = true;
             el.pause();
+            medRevStop(e);
             root.classList.add('busy');
             let out = null;
             try { out = e.kind === 'video' ? await medExportVideo(e) : await medExportAudio(e); }
             catch (err) { toast(err && err.message === 'cancelled' ? 'Stopped' : `Could not make the ${e.kind}${err && err.message === 'unsupported' ? ' in this browser' : ''}`); }
             e.busy = false;
             root.classList.remove('busy');
-            if (out && e.alive) then(out);
+            if (!out || !e.alive) return;
+            try { then(out); } catch (err) { console.error(err); toast(`The ${e.kind} was made, but could not be placed in the note`); }
+            if (close && med === e) closeMediaEditor(true);
         };
-        q('.med-save').addEventListener('click', () => make((out) => { e.opts.onSave(out, { dur: medOutLen(e) }); closeMediaEditor(true); toast(`${e.kind === 'video' ? 'Video' : 'Audio'} saved (${mbOf(out).toFixed(2)} MB)`); }));
-        if (q('.med-copy')) q('.med-copy').addEventListener('click', () => make((out) => { e.opts.onCopy(out, { dur: medOutLen(e) }); closeMediaEditor(true); toast('Saved as a new file'); }));
+        q('.med-save').addEventListener('click', () => make((out) => { e.opts.onSave(out, { dur: medOutLen(e) }); toast(`${e.kind === 'video' ? 'Video' : 'Audio'} saved (${mbOf(out).toFixed(2)} MB)`); }, true));
+        if (q('.med-copy')) q('.med-copy').addEventListener('click', () => make((out) => { e.opts.onCopy(out, { dur: medOutLen(e) }); toast('Saved as a new file'); }, true));
         q('.med-download').addEventListener('click', () => make((out) => {
             const mime = (/^data:([^;,]+)/.exec(out) || [])[1] || '';
             const ext = { 'video/mp4': 'mp4', 'video/webm': 'webm', 'audio/aac': 'aac', 'audio/ogg': 'ogg', 'audio/wav': 'wav', 'audio/mp4': 'm4a', 'audio/webm': 'weba' }[mime] || (e.kind === 'video' ? 'mp4' : 'm4a');
@@ -11805,6 +11849,7 @@ RemminStore.ready.then(() => {
         let cancelled = false;
         const total = medOutLen(e);
         const ui = compressProgress('Making the video…', () => { cancelled = true; v.pause(); if (rec.state !== 'inactive') rec.stop(); });
+        const live = medShowLive(e, c); // what is being made, on the stage of the editor
         const draw = (f = 1) => {
             g.fillStyle = '#000';
             g.fillRect(0, 0, c.width, c.height);
@@ -11837,18 +11882,41 @@ RemminStore.ready.then(() => {
                 await v.play();
                 v.playbackRate = e.speed;
                 await new Promise((resolve) => {
-                    const frame = () => {
-                        if (cancelled) { resolve(); return; }
+                    let finished = false, held = false;
+                    const finish = () => { if (finished) return; finished = true; clearInterval(guard); resolve(); };
+                    const step = () => {
+                        if (finished || held) return;
+                        if (cancelled) { finish(); return; }
                         const t = v.currentTime;
                         const outT = doneBefore + (t - a) / e.speed;
                         draw(medFade(e, outT, total));
                         if (gain && ac) gain.gain.setTargetAtTime(level(outT), ac.currentTime, 0.015);
-                        ui.set(outT / total, `Making the video… ${Math.round(outT / total * 100)}% (keep this tab open)`);
-                        if (t >= b - 0.02 || v.ended) { resolve(); return; }
-                        if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(frame); else requestAnimationFrame(frame);
+                        ui.set(outT / total, medProgressText('Making the video…', outT, total));
+                        if (t >= b - 0.02 || v.ended) finish();
                     };
-                    // the end of a part is checked often (a frame callback can come late)
-                    const guard = setInterval(() => { if (v.currentTime >= b - 0.02 || v.ended || cancelled) { clearInterval(guard); resolve(); } }, 20);
+                    const frame = () => {
+                        step();
+                        if (!finished) { if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(frame); else requestAnimationFrame(frame); }
+                    };
+                    // also drawn from here (a frame callback can come late), and the end of a part is checked often;
+                    // in a background tab the browser stops the pictures: then it waits until this tab is back
+                    const guard = setInterval(async () => {
+                        if (finished || held) return;
+                        if (document.hidden) {
+                            held = true;
+                            v.pause();
+                            if (rec.state === 'recording') rec.pause();
+                            ui.set(doneBefore / total, 'Paused: come back to this tab to go on making the video');
+                            await medWaitVisible(() => cancelled);
+                            if (cancelled) { held = false; finish(); return; }
+                            if (rec.state === 'paused') rec.resume();
+                            await v.play().catch(() => {});
+                            v.playbackRate = e.speed;
+                            held = false;
+                            return;
+                        }
+                        step();
+                    }, 20);
                     frame();
                 });
                 v.pause();
@@ -11859,6 +11927,7 @@ RemminStore.ready.then(() => {
             await stopped;
         } finally {
             ui.close();
+            live.remove();
             if (ac) ac.close().catch(() => {});
             stream.getTracks().forEach((t) => t.stop());
             v.removeAttribute('src');
@@ -11867,6 +11936,28 @@ RemminStore.ready.then(() => {
         const out = await blobToDataUrl(new Blob(chunks, { type: mime.split(';')[0] }));
         if (!/^data:video\//.test(out)) throw new Error('failed');
         return out;
+    }
+    // "Making the video… 0:42 / 2:10 · about 1:28 left"
+    function medProgressText(label, done, total) {
+        const t = (s) => { s = Math.max(0, Math.round(s)); return `${Math.floor(s / 60)}:${pad(s % 60)}`; };
+        return `${label} ${t(done)} / ${t(total)} · about ${t(total - done)} left (keep this tab open)`;
+    }
+    // the video being made, live on the stage of the editor (so it is clear something happens)
+    function medShowLive(e, canvas) {
+        const stage = e.root && e.root.querySelector('.med-stage');
+        if (!stage) return { remove() {} };
+        canvas.className = 'med-live';
+        stage.appendChild(canvas);
+        return { remove() { canvas.remove(); } };
+    }
+    // a video is made by playing it: wait until this tab is in front again
+    function medWaitVisible(isCancelled) {
+        return new Promise((resolve) => {
+            const check = () => { if (!document.hidden || isCancelled()) { document.removeEventListener('visibilitychange', check); clearInterval(t); resolve(); } };
+            document.addEventListener('visibilitychange', check);
+            const t = setInterval(check, 500);
+            check();
+        });
     }
 
     /* ---- backwards (−1×) ---- */
@@ -12046,6 +12137,11 @@ RemminStore.ready.then(() => {
             for (const [a, b] of medSegments(e).slice().reverse()) {
                 for (let hi = b; hi > a + 0.001 && !cancelled; hi -= PIECE) {
                     const lo = Math.max(a, hi - PIECE);
+                    if (document.hidden) { // in a background tab the pictures stop: wait until it is back
+                        ui.set((outDone + (b - hi)) / total, 'Paused: come back to this tab to go on making the video');
+                        await medWaitVisible(() => cancelled);
+                        if (cancelled) break;
+                    }
                     const frames = await catchPiece(lo, hi);
                     if (cancelled) { frames.forEach((f) => f.bmp.close()); break; }
                     const len = hi - lo;
@@ -12074,7 +12170,7 @@ RemminStore.ready.then(() => {
                         const fade = medFade(e, outT0 + i / FPS, total);
                         if (fade < 1) { g.fillStyle = `rgba(0, 0, 0, ${1 - fade})`; g.fillRect(0, 0, c.width, c.height); }
                         track.requestFrame();
-                        ui.set((outT0 + i / FPS) / total, `Making the video backwards… ${Math.round((outT0 + i / FPS) / total * 100)}% (keep this tab open)`);
+                        ui.set((outT0 + i / FPS) / total, medProgressText('Making the video backwards…', outT0 + i / FPS, total));
                     }
                     while (now() < t0 + n / FPS) await sleep(3);
                     rec.pause();

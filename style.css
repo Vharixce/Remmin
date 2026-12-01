@@ -3214,3 +3214,5 @@ button.dictate-agenda:hover { border-color: var(--primary); }
 .draw-grow:hover { background: #4ade80; }
 .draw-grow[hidden] { display: none; }
 @media (hover: none) { .draw-grow { width: 30px; height: 30px; font-size: 21px; } }
+/* media editor: the video being made, live on the stage */
+.med-live { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; z-index: 3; }

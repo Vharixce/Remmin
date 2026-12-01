@@ -571,6 +571,9 @@ RemminStore.ready.then(() => {
         scheduleGithubSave();
     }
     const ALARM_SOUND_KEY = 'remmin.alarmSound.v1';
+    // 🗣️ the alarm "sound" that is a voice saying the title of the note (a note's alarmSound, or the sound for all notes)
+    const ALARM_TTS = 'tts:title';
+    const ALARM_TTS_NAME = 'Title text to speech';
     const EMAIL_ADDRESS_KEY = 'remmin.emailAddress.v1';
     function syncedSettings() {
         const p = state.prefs;
@@ -601,7 +604,7 @@ RemminStore.ready.then(() => {
             ['sticky', 'frame', 'arrow'].forEach((k) => { if (/^#[0-9a-f]{6}$/i.test(v.collageColors[k] || '')) out.collageColors[k] = v.collageColors[k]; });
         }
         if (typeof v.email === 'string') out.email = v.email.slice(0, 200);
-        if (typeof v.alarmSound === 'string' && (v.alarmSound === '' || /^data:(?:audio|video)\//.test(v.alarmSound))) out.alarmSound = v.alarmSound;
+        if (typeof v.alarmSound === 'string' && (v.alarmSound === '' || v.alarmSound === ALARM_TTS || /^data:(?:audio|video)\//.test(v.alarmSound))) out.alarmSound = v.alarmSound;
         if (Array.isArray(v.alarmSounds)) {
             out.alarmSounds = v.alarmSounds
                 .filter((x) => x && typeof x.src === 'string' && (isMediaRef(x.src) || /^(?:data:(?:audio|video)\/|https?:\/\/)/.test(x.src)))
@@ -6394,8 +6397,9 @@ RemminStore.ready.then(() => {
     // what the alarm of a note plays: its own sound, the default custom sound, or the standard sound
     const noteOwnSound = (note) => !!(note && note.alarmSound && (!isMediaRef(note.alarmSound) || mediaData(note.alarmSound)));
     function alarmSoundText(note) {
-        if (noteOwnSound(note)) return `🎵 ${note.alarmSoundName || 'Audio'}`;
-        return RemminStore.get(ALARM_SOUND_KEY) ? '🎵 Custom sound (all notes)' : '🔔 Standard sound';
+        if (noteOwnSound(note)) return note.alarmSound === ALARM_TTS ? `🗣️ ${ALARM_TTS_NAME}` : `🎵 ${note.alarmSoundName || 'Audio'}`;
+        const def = RemminStore.get(ALARM_SOUND_KEY);
+        return def === ALARM_TTS ? `🗣️ ${ALARM_TTS_NAME} (all notes)` : def ? '🎵 Custom sound (all notes)' : '🔔 Standard sound';
     }
     function updateAlarmSoundLabel(note) {
         const el = $('edAlarmSound');
@@ -18230,6 +18234,7 @@ RemminStore.ready.then(() => {
 
     function stopAlarmSound() {
         clearTimeout(alarmStopTimer);
+        stopAlarmSpeech();
         if (alarmAudio) { alarmAudio.pause(); alarmAudio.currentTime = 0; alarmAudio = null; }
         if (alarmMaster) {
             try {
@@ -18270,11 +18275,15 @@ RemminStore.ready.then(() => {
     function playAlarmSound(note) {
         stopAlarmSound();
         alarmStopTimer = setTimeout(stopAlarmSound, ALARM_MAX_SOUND_MS);
-        let saved = RemminStore.get('remmin.alarmSound.v1');
-        // a note can have its own alarm sound (one of its audio files)
+        let saved = RemminStore.get(ALARM_SOUND_KEY);
+        // a note can have its own alarm sound (one of its audio files, or its title said aloud)
         if (note && note.alarmSound) {
             const own = isMediaRef(note.alarmSound) ? mediaData(note.alarmSound) : note.alarmSound;
             if (own) saved = own;
+        }
+        if (saved === ALARM_TTS) {
+            speakAlarmTitle(note, 0, { onFail: () => { if (!alarmMaster) playBeepPattern(); } });
+            return;
         }
         if (saved) {
             alarmAudio = new Audio(saved);
@@ -18303,13 +18312,102 @@ RemminStore.ready.then(() => {
         }
     }
 
+    /* 🗣️ Title text to speech: a voice says the title of the note, a short pause, again… until Stop / Snooze
+     * (or the alarm's time is up). The OpenAI voice when it is set up for Dictate (any language sounds native),
+     * otherwise the voice of the browser. */
+    let alarmSpeech = null;              // the title being said: { stopped, el, url, timer, onDone }
+    const alarmTtsCache = new Map();     // voice + title → mp3 of the OpenAI voice (no new request every minute)
+    const alarmTitleText = (note) => (note && note.title && note.title.trim()) || 'Untitled note';
+    async function alarmAiVoice(text) {
+        const cfg = dictateCfg(), svc = dictateService();
+        if (cfg.speak !== 'ai' || !svc || svc.id !== 'openai') return null;
+        const key = `${cfg.voice}|${text}`;
+        if (alarmTtsCache.has(key)) return alarmTtsCache.get(key);
+        const ctl = new AbortController();
+        const late = setTimeout(() => ctl.abort(), 8000); // no answer in time: the browser voice
+        try {
+            const blob = await dictateWithModels(svc, 'tts', DICTATE_TTS, (model) => dictateFetch(svc, '/audio/speech', {
+                model, voice: cfg.voice, input: text.slice(0, 300), response_format: 'mp3',
+                ...(model === 'gpt-4o-mini-tts' ? { instructions: 'This is a reminder alarm. Say it clearly and a bit urgently, in the language of the text with a native accent.' } : {})
+            }, ctl.signal, true));
+            if (alarmTtsCache.size >= 20) alarmTtsCache.delete(alarmTtsCache.keys().next().value);
+            alarmTtsCache.set(key, blob);
+            return blob;
+        } catch (_) { return null; } finally { clearTimeout(late); }
+    }
+    function browserVoiceFor(lang) {
+        const want = String(lang || 'en').toLowerCase().slice(0, 2);
+        const voices = window.speechSynthesis ? speechSynthesis.getVoices() : [];
+        return voices.find((v) => v.lang.toLowerCase().startsWith(want) && /natural|online|google/i.test(v.name)) ||
+            voices.find((v) => v.lang.toLowerCase().startsWith(want)) || null;
+    }
+    // times: how often (0 = until stopped); o.onDone: after it stopped, o.onFail: no voice could be played
+    function speakAlarmTitle(note, times = 0, o = {}) {
+        stopAlarmSpeech();
+        const text = alarmTitleText(note);
+        const run = { stopped: false, el: null, url: '', timer: null, onDone: o.onDone || null };
+        alarmSpeech = run;
+        let said = 0;
+        const fail = () => { if (alarmSpeech !== run) return; stopAlarmSpeech(); if (o.onFail) o.onFail(); };
+        const next = (sayOnce) => {
+            if (run.stopped) return;
+            if (times && said >= times) { stopAlarmSpeech(); return; }
+            said++;
+            sayOnce();
+        };
+        const pause = (sayOnce) => {
+            if (run.stopped) return;
+            if (times && said >= times) { stopAlarmSpeech(); return; } // said often enough: done at once
+            run.timer = setTimeout(() => next(sayOnce), 1300);
+        };
+        const withBrowser = () => {
+            if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return false;
+            said = 0;
+            const sayOnce = () => {
+                const u = new SpeechSynthesisUtterance(text);
+                const voice = browserVoiceFor(navigator.language);
+                if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = navigator.language || 'en';
+                u.onend = () => pause(sayOnce);
+                // not allowed / no voice at the first time: the beeps instead
+                u.onerror = () => { if (!run.stopped) { if (said <= 1) fail(); else pause(sayOnce); } };
+                try { speechSynthesis.cancel(); speechSynthesis.speak(u); } catch (_) { fail(); }
+            };
+            next(sayOnce);
+            return true;
+        };
+        alarmAiVoice(text).then((blob) => {
+            if (run.stopped) return;
+            if (blob) {
+                run.url = URL.createObjectURL(blob);
+                const el = run.el = new Audio(run.url);
+                const sayOnce = () => {
+                    el.currentTime = 0;
+                    el.play().catch(() => { if (!run.stopped) { el.onended = null; if (!withBrowser()) fail(); } });
+                };
+                el.onended = () => pause(sayOnce);
+                next(sayOnce);
+            } else if (!withBrowser()) fail();
+        });
+    }
+    function stopAlarmSpeech() {
+        const run = alarmSpeech;
+        if (!run) return;
+        run.stopped = true;
+        alarmSpeech = null;
+        clearTimeout(run.timer);
+        if (run.el) { run.el.onended = null; run.el.pause(); run.el.removeAttribute('src'); }
+        if (run.url) URL.revokeObjectURL(run.url);
+        if (window.speechSynthesis) { try { speechSynthesis.cancel(); } catch (_) { /* fine */ } }
+        if (run.onDone) run.onDone();
+    }
+
     // Alarm Sound Settings (opened from the sound button next to "Alarm" of a note)
     function refreshAlarmSoundModal() {
         const note = noteById(state.currentNoteId);
         $('alarmSoundStatus').textContent = `This note plays: ${alarmSoundText(note).replace(/^\S+ /, '')}`;
         $('standardAlarmSoundBtn').disabled = !noteOwnSound(note) && !RemminStore.get(ALARM_SOUND_KEY);
         const custom = !!RemminStore.get(ALARM_SOUND_KEY);
-        $('alarmDefaultStatus').textContent = custom ? 'Custom sound' : 'Standard sound';
+        $('alarmDefaultStatus').textContent = RemminStore.get(ALARM_SOUND_KEY) === ALARM_TTS ? ALARM_TTS_NAME : custom ? 'Custom sound' : 'Standard sound';
         $('alarmDefaultReset').hidden = !custom;
         renderAlarmLib(note);
         updateAlarmSoundLabel(note);
@@ -18317,8 +18415,15 @@ RemminStore.ready.then(() => {
     function renderAlarmLib(note) {
         const def = RemminStore.get(ALARM_SOUND_KEY) || '';
         const list = alarmLib();
-        $('alarmLibKeep').hidden = !(noteOwnSound(note) && !alarmLibHas(note.alarmSound));
-        $('alarmLibList').innerHTML = list.length ? list.map((x, i) => {
+        $('alarmLibKeep').hidden = !(noteOwnSound(note) && note.alarmSound !== ALARM_TTS && !alarmLibHas(note.alarmSound));
+        // 🗣️ always first: the voice that says the title (not a file, so it cannot be removed)
+        const ttsMine = !!(note && note.alarmSound === ALARM_TTS), ttsAll = def === ALARM_TTS;
+        const ttsRow = `<div class="alarm-lib-item alarm-lib-tts${ttsMine ? ' on' : ''}" data-i="tts">` +
+            `<button type="button" class="alarm-lib-play" title="Listen: says the title of this note" aria-label="Listen">${alarmLibPlaying === ALARM_TTS ? '⏸' : '▶'}</button>` +
+            `<span class="alarm-lib-name" title="A voice says the title of the note">🗣️ ${ALARM_TTS_NAME} <span class="dim">(says the title)</span></span>` +
+            `<button type="button" class="btn alarm-lib-use${ttsMine ? ' active' : ''}" title="${ttsMine ? 'Click: this note plays the standard sound again' : 'The alarm of this note says its title'}"${note ? '' : ' disabled'}>${ttsMine ? '✓ This note' : 'This note'}</button>` +
+            `<button type="button" class="btn alarm-lib-all${ttsAll ? ' active' : ''}" title="${ttsAll ? 'Click: notes without their own sound play the standard sound again' : 'Notes without their own sound say their title'}">${ttsAll ? '✓ All notes' : 'All notes'}</button></div>`;
+        $('alarmLibList').innerHTML = ttsRow + (list.length ? list.map((x, i) => {
             const data = isMediaRef(x.src) ? mediaData(x.src) : x.src;
             const missing = !data;
             const mine = !!(note && note.alarmSound === x.src);
@@ -18329,25 +18434,34 @@ RemminStore.ready.then(() => {
                 `<button type="button" class="btn alarm-lib-use${mine ? ' active' : ''}" title="${mine ? 'Click: this note plays the standard sound again' : 'The alarm of this note plays this sound'}"${note && !missing ? '' : ' disabled'}>${mine ? '✓ This note' : 'This note'}</button>` +
                 `<button type="button" class="btn alarm-lib-all${all ? ' active' : ''}" title="${all ? 'Click: notes without their own sound play the standard sound again' : 'Notes without their own sound play this sound'}"${missing ? ' disabled' : ''}>${all ? '✓ All notes' : 'All notes'}</button>` +
                 '<button type="button" class="alarm-lib-del" title="Remove from this list (an audio file or video in a note stays there)" aria-label="Remove">✕</button></div>';
-        }).join('') : '<div class="alarm-lib-empty">No saved sounds yet. Click an audio file or video in a note and choose 📌, or choose a sound file above.</div>';
+        }).join('') : '<div class="alarm-lib-empty">No saved sounds yet. Click an audio file or video in a note and choose 📌, or choose a sound file above.</div>');
     }
     // ▶ listen to a saved sound
     let alarmLibAudio = null, alarmLibPlaying = '';
     function stopAlarmLibPreview() {
         if (alarmLibAudio) { alarmLibAudio.pause(); alarmLibAudio.removeAttribute('src'); }
         alarmLibAudio = null;
+        const tts = alarmLibPlaying === ALARM_TTS;
         alarmLibPlaying = '';
+        if (tts) stopAlarmSpeech();
     }
     $('alarmLibList').addEventListener('click', (e) => {
         const row = e.target.closest('.alarm-lib-item');
-        const x = row && alarmLib()[Number(row.dataset.i)];
+        const x = row && (row.dataset.i === 'tts' ? { src: ALARM_TTS, name: ALARM_TTS_NAME } : alarmLib()[Number(row.dataset.i)]);
         if (!x) return;
         const note = noteById(state.currentNoteId);
         const data = isMediaRef(x.src) ? mediaData(x.src) : x.src;
         if (e.target.closest('.alarm-lib-play')) {
             const again = alarmLibPlaying === x.src;
             stopAlarmLibPreview();
-            if (!again && data) {
+            if (!again && x.src === ALARM_TTS) {
+                // ▶ says the title of this note once
+                alarmLibPlaying = ALARM_TTS;
+                speakAlarmTitle(note, 1, {
+                    onDone: () => { if (alarmLibPlaying !== ALARM_TTS) return; alarmLibPlaying = ''; if ($('alarmSoundModal').classList.contains('active')) refreshAlarmSoundModal(); },
+                    onFail: () => toast('This browser cannot read aloud')
+                });
+            } else if (!again && data) {
                 alarmLibAudio = new Audio(data);
                 alarmLibPlaying = x.src;
                 const audio = alarmLibAudio;
@@ -18427,7 +18541,8 @@ RemminStore.ready.then(() => {
         refreshAlarmSoundModal();
     });
     $('testAlarmSoundBtn').addEventListener('click', () => {
-        if (alarmAudio || alarmMaster) {
+        if (alarmLibPlaying === ALARM_TTS) stopAlarmLibPreview(); // (the ▶ of the title, not a test)
+        if (alarmAudio || alarmMaster || alarmSpeech) {
             stopAlarmSound();
             $('testAlarmSoundBtn').textContent = 'Test sound';
             return;

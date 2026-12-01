@@ -2562,7 +2562,7 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
 .mini-close:hover { background: var(--danger); color: #fff; }
 .mini-body { display: flex; background: #000; }
 .mini-body img, .mini-body video { display: block; width: 100%; height: auto; max-height: 85vh; object-fit: contain; }
-.mini-body iframe { display: block; width: 100%; aspect-ratio: 16 / 9; height: auto; border: 0; }
+.mini-body iframe { display: block; width: 100%; aspect-ratio: 16 / 9; height: auto; max-height: 85vh; border: 0; }
 .mini-audio .mini-body { background: var(--panel); padding: 4px; }
 .mini-body audio { display: block; width: 100%; min-width: 0; }
 .mini-moving iframe, .mini-moving video { pointer-events: none; }

@@ -5339,14 +5339,14 @@ RemminStore.ready.then(() => {
 
     /* ---------------- 🪟 mini-player ----------------
      * A picture, audio or video from a note in a small window that stays on screen: drag it by
-     * its bar, resize it with the corner (1/20 to 1/2 of the screen width), close it with ✕.
+     * its bar, resize it with the corner (1/20 of the screen width up to the whole width), close it with ✕.
      * There can be several at once. They are not part of a note, so they keep playing when you
      * open another note or the Calendar. Click one to get its options above it, like in a note.
      */
     const MINI_KEY = 'remmin-mini-player'; // where the last window was and how wide (this device only)
     const minis = []; // { box, media, kind, src, name }
     let miniActive = null; // the window whose options are shown
-    const miniBounds = (m) => ({ min: Math.max(64, window.innerWidth / 20), max: m && m.kind === 'text' ? Math.max(160, window.innerWidth - 8) : Math.max(120, window.innerWidth / 2) });
+    const miniBounds = () => ({ min: Math.max(64, window.innerWidth / 20), max: Math.max(120, window.innerWidth) });
     function miniSaved() {
         try { return JSON.parse(localStorage.getItem(MINI_KEY)) || {}; } catch (_) { return {}; }
     }
@@ -5355,7 +5355,7 @@ RemminStore.ready.then(() => {
         const b = m.box;
         try { localStorage.setItem(MINI_KEY, JSON.stringify({ x: parseFloat(b.style.left) || 0, y: parseFloat(b.style.top) || 0, w: b.offsetWidth })); } catch (_) { /* full */ }
     }
-    // keep the size within 1/20 – 1/2 of the screen and the window on the screen
+    // keep the size within 1/20 of the screen – the whole screen width, and the window on the screen
     function miniFit(m) {
         const box = m.box;
         const { min, max } = miniBounds(m);

@@ -18282,7 +18282,7 @@ RemminStore.ready.then(() => {
             if (own) saved = own;
         }
         if (saved === ALARM_TTS) {
-            speakAlarmTitle(note, 0, { onFail: () => { if (!alarmMaster) playBeepPattern(); } });
+            speakAlarmTitle(note, 0, { intro: true, onFail: () => { if (!alarmMaster) playBeepPattern(); } });
             return;
         }
         if (saved) {
@@ -18341,12 +18341,29 @@ RemminStore.ready.then(() => {
         return voices.find((v) => v.lang.toLowerCase().startsWith(want) && /natural|online|google/i.test(v.name)) ||
             voices.find((v) => v.lang.toLowerCase().startsWith(want)) || null;
     }
-    // times: how often (0 = until stopped); o.onDone: after it stopped, o.onFail: no voice could be played
+    // first a short bit of the alarm tune ("bi-bi-bi-bieeep", under 1 s), so it is clear an alarm goes off before the voice starts
+    const ALARM_INTRO = [[1046.5, 0.00, 0.09], [1318.5, 0.14, 0.09], [1568.0, 0.28, 0.09], [2093.0, 0.42, 0.35]];
+    const ALARM_INTRO_MS = 1000; // the voice starts after this (the tune ends at ~0.8 s)
+    function playAlarmIntro() {
+        const ctx = getAudioContext();
+        if (!ctx) return null;
+        const out = ctx.createGain();
+        out.gain.value = 0.16;
+        out.connect(ctx.destination);
+        const start = ctx.currentTime + 0.05;
+        ALARM_INTRO.forEach(([freq, offset, dur]) => beep(ctx, out, freq, start + offset, dur));
+        return out;
+    }
+    // times: how often (0 = until stopped); o.intro: the tune first; o.onDone: after it stopped, o.onFail: no voice could be played
     function speakAlarmTitle(note, times = 0, o = {}) {
         stopAlarmSpeech();
         const text = alarmTitleText(note);
-        const run = { stopped: false, el: null, url: '', timer: null, onDone: o.onDone || null };
+        const run = { stopped: false, el: null, url: '', timer: null, intro: null, onDone: o.onDone || null };
         alarmSpeech = run;
+        if (o.intro) run.intro = playAlarmIntro();
+        const voiceFrom = Date.now() + (run.intro ? ALARM_INTRO_MS : 0);
+        // the first time: after the tune (the OpenAI voice is fetched meanwhile)
+        const begin = (fn) => { const wait = voiceFrom - Date.now(); if (wait > 0) run.timer = setTimeout(fn, wait); else fn(); };
         let said = 0;
         const fail = () => { if (alarmSpeech !== run) return; stopAlarmSpeech(); if (o.onFail) o.onFail(); };
         const next = (sayOnce) => {
@@ -18372,7 +18389,7 @@ RemminStore.ready.then(() => {
                 u.onerror = () => { if (!run.stopped) { if (said <= 1) fail(); else pause(sayOnce); } };
                 try { speechSynthesis.cancel(); speechSynthesis.speak(u); } catch (_) { fail(); }
             };
-            next(sayOnce);
+            begin(() => next(sayOnce));
             return true;
         };
         alarmAiVoice(text).then((blob) => {
@@ -18385,7 +18402,7 @@ RemminStore.ready.then(() => {
                     el.play().catch(() => { if (!run.stopped) { el.onended = null; if (!withBrowser()) fail(); } });
                 };
                 el.onended = () => pause(sayOnce);
-                next(sayOnce);
+                begin(() => next(sayOnce));
             } else if (!withBrowser()) fail();
         });
     }
@@ -18397,6 +18414,7 @@ RemminStore.ready.then(() => {
         clearTimeout(run.timer);
         if (run.el) { run.el.onended = null; run.el.pause(); run.el.removeAttribute('src'); }
         if (run.url) URL.revokeObjectURL(run.url);
+        if (run.intro) { try { run.intro.gain.value = 0; run.intro.disconnect(); } catch (_) { /* done */ } }
         if (window.speechSynthesis) { try { speechSynthesis.cancel(); } catch (_) { /* fine */ } }
         if (run.onDone) run.onDone();
     }
@@ -18457,7 +18475,7 @@ RemminStore.ready.then(() => {
             if (!again && x.src === ALARM_TTS) {
                 // ▶ says the title of this note once
                 alarmLibPlaying = ALARM_TTS;
-                speakAlarmTitle(note, 1, {
+                speakAlarmTitle(note, 1, { intro: true,
                     onDone: () => { if (alarmLibPlaying !== ALARM_TTS) return; alarmLibPlaying = ''; if ($('alarmSoundModal').classList.contains('active')) refreshAlarmSoundModal(); },
                     onFail: () => toast('This browser cannot read aloud')
                 });

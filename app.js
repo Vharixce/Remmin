@@ -6437,7 +6437,8 @@ RemminStore.ready.then(() => {
         $('calendarWeekdays').hidden = view !== 'month';
         $('calendarGrid').hidden = view !== 'month';
         // Month: the chosen day below the month in the same time grid as the Day view
-        $('calendarTime').hidden = view === 'month' && !state.calendarDay;
+        // (or, with the toggle next to the date, the Quick overview instead)
+        $('calendarTime').hidden = view === 'month' && (!state.calendarDay || monthQuick());
         $('calendarPane').classList.toggle('cal-month-mode', view === 'month');
         $('calPrev').title = `Previous ${view}`;
         $('calNext').title = `Next ${view}`;
@@ -6516,11 +6517,14 @@ RemminStore.ready.then(() => {
         if (!o) return formatTime(n.scheduledAt);
         return `${hm(o)}${n.memo ? '' : ` – ${hm(noteEnd(n, o))}`}`;
     }
+    // Month: under the date either the "Day overview" (time grid) or the "Quick overview" (list)
+    const monthQuick = () => state.prefs.calendarMonthPanel === 'quick';
     function renderCalendarDay() {
         const host = $('calendarDayNotes');
         const quick = $('calendarQuick'); // the "Quick overview": what is planned on the chosen day
         const day = state.calendarDay;
-        quick.hidden = !day;
+        const month = calView() === 'month';
+        quick.hidden = !day || (month && !monthQuick());
         if (!day) {
             host.innerHTML = '<div class="calendar-hint">Click a day to view scheduled notes.</div>';
             quick.innerHTML = '';
@@ -6529,7 +6533,12 @@ RemminStore.ready.then(() => {
         const notes = notesOnDay(day);
         const holidays = holidaysOn(day);
         const label = `${day.getDate()} ${MONTHS[day.getMonth()]} ${day.getFullYear()}`;
-        const head = `<div class="calendar-day-head"><div class="calendar-day-title">${label}</div>` +
+        const toggle = month
+            ? `<div class="cal-panel-toggle" role="group" aria-label="Show under the date">` +
+              `<button type="button" class="cal-panel-btn${monthQuick() ? '' : ' active'}" data-panel="day" aria-pressed="${!monthQuick()}">Day overview</button>` +
+              `<button type="button" class="cal-panel-btn${monthQuick() ? ' active' : ''}" data-panel="quick" aria-pressed="${monthQuick()}">Quick overview</button></div>`
+            : '';
+        const head = `<div class="calendar-day-head"><div class="calendar-day-label">${toggle}<div class="calendar-day-title">${label}</div></div>` +
             `<div class="calendar-day-buttons">` +
             `<button class="btn calendar-pick-note" id="calendarPickNote" type="button" title="Put an existing note on this day">Add existing</button>` +
             `<button class="btn btn-primary calendar-add-note" id="calendarAddNote" type="button" title="New note on this day">+ Note</button></div></div>`;
@@ -8107,6 +8116,13 @@ RemminStore.ready.then(() => {
 
     // the date with its buttons, and the Quick overview below it
     ['calendarDayNotes', 'calendarQuick'].forEach((id) => $(id).addEventListener('click', (e) => {
+        const panelBtn = e.target.closest('.cal-panel-btn');
+        if (panelBtn) {
+            state.prefs.calendarMonthPanel = panelBtn.dataset.panel === 'quick' ? 'quick' : 'day';
+            savePrefs();
+            renderCalendar();
+            return;
+        }
         if (e.target.closest('#calendarPickNote')) { openNotePicker(); return; }
         if (e.target.closest('#calendarAddNote')) {
             const d = state.calendarDay;

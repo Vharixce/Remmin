@@ -2715,8 +2715,10 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
     .ct-hour { right: 10px; font-size: 10px; }
     .ct-range-btn { font-size: 10px; padding: 2px 3px; }
     .ct-min { display: none; }
-    .ct-week .ct-event { padding: 1px 2px; font-size: 9px; }
-    .ct-week .ct-event .ct-title { display: none; }
+    /* the week columns are narrow: the start time small on top, then as much of the title as fits */
+    .ct-week .ct-event { padding: 1px 2px; font-size: 9px; white-space: normal; }
+    .ct-week .ct-event .ct-time { display: block; font-size: 8px; line-height: 10px; }
+    .ct-week .ct-event .ct-title { display: block; line-height: 10px; overflow-wrap: anywhere; }
     .ct-num { font-size: 14px; width: 24px; height: 24px; line-height: 24px; }
     .ct-wd { font-size: 9px; }
     .ct-chip { font-size: 9px; padding: 1px 2px; }
@@ -3083,3 +3085,14 @@ body:has(> .med) .dialog-modal { z-index: 160; }
     font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; color: var(--text-dim);
 }
 @media (max-width: 760px) { .ct-label { font-size: 10px; left: calc(var(--ct-axis) + 6px); } }
+/* Month: the "Day overview / Quick overview" toggle to the left of the date */
+.calendar-day-label { display: flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap; }
+.cal-panel-toggle { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; flex: none; }
+.cal-panel-btn {
+    padding: 4px 9px; border: 0; background: var(--card); color: var(--text-dim); font: inherit;
+    font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; cursor: pointer;
+}
+.cal-panel-btn + .cal-panel-btn { border-left: 1px solid var(--border); }
+.cal-panel-btn:hover { color: var(--text); }
+.cal-panel-btn.active { background: var(--primary); color: #fff; }
+@media (max-width: 760px) { .cal-panel-btn { padding: 4px 7px; font-size: 10px; } }

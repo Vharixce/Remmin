@@ -13739,7 +13739,7 @@ RemminStore.ready.then(() => {
                 return;
             }
             const r = cbRect(it);
-            x1 = Math.min(x1, r.x - (it.type === 'frame' ? 0 : 0)); y1 = Math.min(y1, r.y - (it.type === 'frame' ? 24 : 0));
+            x1 = Math.min(x1, r.x - (it.type === 'frame' ? 0 : 0)); y1 = Math.min(y1, r.y - (it.type === 'frame' || it.type === 'video' || (it.type === 'image' && it.title) ? 24 / cb.view.s : 0));
             x2 = Math.max(x2, r.x + r.w); y2 = Math.max(y2, r.y + r.h);
         });
         return x1 === Infinity ? null : { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
@@ -13928,7 +13928,7 @@ RemminStore.ready.then(() => {
     cbWorld.appendChild(cbInkLive);
     const cbInkD = (pts) => (pts.length === 1 ? `M${pts[0][0]} ${pts[0][1]}l0.01 0` : `M${pts.map((q) => `${q[0]} ${q[1]}`).join('L')}`);
     function cbInkPaint(el, it) {
-        const key = `${it.vw}|${it.vh}|${it.color}|${it.size}`;
+        const key = `${it.vw}|${it.vh}|${it.color}|${it.size}|${it.fill || ''}`;
         if (el._ink === it.pts && el._inkKey === key) return;
         el._ink = it.pts; el._inkKey = key;
         const svg = el.firstChild, d = cbInkD(it.pts || []);
@@ -13939,6 +13939,8 @@ RemminStore.ready.then(() => {
         line.setAttribute('d', d);
         line.setAttribute('stroke', it.color || '#ffffff');
         line.setAttribute('stroke-width', String(it.size || 4));
+        line.style.fill = it.fill || 'none';
+        hit.classList.toggle('filled', !!it.fill); // a filled shape can be clicked anywhere inside
     }
     const cbPenColor = () => state.draw.color || '#ffffff';
     function cbInkStart(p) {
@@ -13985,6 +13987,50 @@ RemminStore.ready.then(() => {
         hits.forEach((id) => cb.sel.delete(id));
         cbRender();
     }
+    /* 🪣 bucket: click inside a drawn shape to fill it with the pen colour; click a line, sticky note, frame,
+     * text or arrow to give it the pen colour (the top-most thing under the pointer) */
+    // is a board point inside a drawn line that (nearly) closes on itself?
+    function cbInkInside(it, p) {
+        const pts = it.pts || [];
+        if (pts.length < 3) return false;
+        const kx = (it.vw || it.w) / it.w, ky = (it.vh || it.h) / it.h;
+        const x = (p.x - it.x) * kx, y = (p.y - it.y) * ky;
+        const a = pts[0], b = pts[pts.length - 1];
+        const gap = Math.hypot(a[0] - b[0], a[1] - b[1]);
+        if (gap > Math.max(30, 0.25 * Math.max(it.vw || it.w, it.vh || it.h))) return false; // an open line: nothing to fill
+        let inside = false;
+        for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+            const [xi, yi] = pts[i], [xj, yj] = pts[j];
+            if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+        }
+        return inside;
+    }
+    function cbBucket(e, p) {
+        const color = cbPenColor();
+        const order = (id) => cb.items.findIndex((it) => it.id === id) + (cbById(id) && cbById(id).type === 'frame' ? -1e6 : 0);
+        let best = null; // { it, how: 'fill' | 'color', z }
+        const consider = (it, how) => { const z = order(it.id); if (!best || z > best.z) best = { it, how, z }; };
+        // what is under the pointer on screen (lines, sticky notes, frames, texts, arrows)
+        document.elementsFromPoint(e.clientX, e.clientY).forEach((el) => {
+            if (!cbBoard.contains(el)) return;
+            const g = el.closest && el.closest('[data-arrow]');
+            const item = el.closest && el.closest('.cb-item');
+            const it = g ? cbById(g.dataset.arrow) : item ? cbById(item.dataset.id) : null;
+            if (!it || ['image', 'video', 'audio'].includes(it.type)) return;
+            if (it.type === 'ink') { if (!el.classList.contains('filled') || !cbInkInside(it, p)) consider(it, 'color'); return; }
+            consider(it, 'color');
+        });
+        // inside a drawn shape
+        cb.items.forEach((it) => { if (it.type === 'ink' && cbInkInside(it, p)) consider(it, 'fill'); });
+        if (!best) { toast('🪣 Click inside a drawn shape to fill it, or on a line, sticky note, frame, text or arrow to colour it'); return; }
+        const it = best.it;
+        if (best.how === 'fill' ? it.fill === color : it.color === color) return;
+        cbRecord();
+        if (best.how === 'fill') it.fill = color; else it.color = color;
+        cbRender();
+        cbSave();
+    }
+
     function cbPenSize(v) {
         state.draw.size = v;
         $('brushSize').value = String(v); $('brushSizeLabel').textContent = String(v);
@@ -13993,6 +14039,7 @@ RemminStore.ready.then(() => {
     $('cbInkSize').addEventListener('input', () => cbPenSize(Number($('cbInkSize').value)));
     $('brushSize').addEventListener('input', () => cbPenSize(Number($('brushSize').value)));
     $('cbInkColor').style.background = cbPenColor();
+    requestAnimationFrame(() => cbBoard.style.setProperty('--bucket-cursor', BUCKET_CURSOR));
 
     /* ---- adding things ---- */
     function cbAdd(item, select = true) {
@@ -14130,7 +14177,7 @@ RemminStore.ready.then(() => {
         const one = items.length === 1 && isMedia(items[0]) ? items[0] : null;
         cbCtx.show({
             key: `${ids.join(',')}|${cb.editing || ''}|${one ? `${!!one.loop}|${(one.src || '').length}|${one.name || ''}` : ''}`,
-            anchor: () => rectOf(ids.flatMap((id) => { const el = cbEls.get(id); return el ? [el, el.querySelector(':scope > .cb-frame-title')] : [cbBoard.querySelector(`[data-arrow="${id}"]`)]; })),
+            anchor: () => rectOf(ids.flatMap((id) => { const el = cbEls.get(id); return el ? [el, el.querySelector(':scope > .cb-frame-title, :scope > .cb-caption, :scope > .cb-video-bar')] : [cbBoard.querySelector(`[data-arrow="${id}"]`)]; })),
             busy: () => !!cbAct && cbPointers.size > 0,
             groups,
             after: updateCbCtx,
@@ -14650,6 +14697,7 @@ RemminStore.ready.then(() => {
         const tool = cb.tool;
         if (tool === 'pen') { cbInkStart(p); return; }
         if (tool === 'eraser') { cbAct = { type: 'erase', recorded: false }; cbEraseAt(e); return; }
+        if (tool === 'fill') { cbBucket(e, p); return; }
         if (tool === 'sticky') { cbSetTool('select'); cbNewSticky(p); return; }
         if (tool === 'text') { cbSetTool('select'); cbNewText(p); return; }
         if (tool === 'frame') { cbAct = { type: 'newframe', start: p, id: null }; return; }
@@ -14955,7 +15003,7 @@ RemminStore.ready.then(() => {
         if (mod && (e.key === '=' || e.key === '+')) { e.preventDefault(); cbZoomAt(cbBoard.clientWidth / 2, cbBoard.clientHeight / 2, 1.25); return; }
         if (mod && e.key === '-') { e.preventDefault(); cbZoomAt(cbBoard.clientWidth / 2, cbBoard.clientHeight / 2, 0.8); return; }
         if (mod || e.altKey) return;
-        const tools = { v: 'select', h: 'hand', n: 'sticky', t: 'text', f: 'frame', a: 'arrow', l: 'arrow', p: 'pen', e: 'eraser' };
+        const tools = { v: 'select', h: 'hand', n: 'sticky', t: 'text', f: 'frame', a: 'arrow', l: 'arrow', p: 'pen', e: 'eraser', b: 'fill' };
         if (tools[k]) {
             e.preventDefault();
             if (k === 'f' && cbFrameSelection()) return;

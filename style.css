@@ -3235,3 +3235,19 @@ button.dictate-agenda:hover { border-color: var(--primary); }
 .cb-ink-live { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; z-index: 5; }
 .cb-ink-live path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
 #cbInkSize { width: 72px; }
+
+/* Collage: 🪣 and filled shapes */
+.collage-board[data-tool="fill"], .collage-board[data-tool="fill"] * { cursor: var(--bucket-cursor, copy) !important; }
+.cb-ink-hit.filled { pointer-events: all; }
+/* Collage: the title of a picture or video keeps its size on screen while zooming, like the title of a frame */
+.cb-caption {
+    left: 50%; right: auto; transform: translateX(-50%); min-width: 100%; overflow: visible; text-overflow: clip;
+    font-size: calc(14px / var(--cbs)); margin-bottom: calc(4px / var(--cbs));
+}
+.cb-video { overflow: visible; }
+.cb-video iframe, .cb-video video { border-radius: 6px; }
+.cb-video-bar {
+    position: absolute; left: 0; bottom: 100%; min-width: 100%; box-sizing: border-box; white-space: nowrap;
+    font-size: calc(12px / var(--cbs)); line-height: calc(22px / var(--cbs)); padding: 0 calc(8px / var(--cbs));
+    border-radius: calc(6px / var(--cbs)) calc(6px / var(--cbs)) 0 0;
+}

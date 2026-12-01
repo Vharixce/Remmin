@@ -1654,6 +1654,7 @@ RemminStore.ready.then(() => {
             editorEl.innerHTML = '';
             $('noteFolder').innerHTML = folderOptions('');
             state.draw.strokes = [];
+            loadDrawView(null);
             loadCollage(null);
             loadProject(null);
             loadDrive(null);
@@ -1677,6 +1678,7 @@ RemminStore.ready.then(() => {
 
         drawSel = null;
         state.draw.strokes = note.strokes.map(copyStroke);
+        loadDrawView(note);
         loadCollage(note);
         loadProject(note);
         loadDrive(note);
@@ -8774,59 +8776,82 @@ RemminStore.ready.then(() => {
         const w = Math.max(1, cssWidth);
         return Math.max(0.5, Math.min(k, 3200 / w, Math.sqrt(16000000 / (w * w * aspect))));
     }
-    /* + (green, bottom right of the drawing): the field twice as tall, at most two times (×2, ×4).
-     * Everything keeps its place and size: the drawing is stored relative to the field, so it is scaled along. */
-    const DRAW_MAX_SIZE = 4;
+    // (an old drawing made bigger with the former + button: its height unit stays 0.75 × 2 or 4, so it keeps its shape)
     const drawSizeOf = (note) => (note && (note.drawSize === 2 || note.drawSize === 4) ? note.drawSize : 1);
-    function updateDrawGrow() {
-        const note = noteById(state.currentNoteId);
-        const size = drawSizeOf(note);
-        const b = $('drawGrow');
-        b.hidden = !note || isPrivateLocked(note) || size >= DRAW_MAX_SIZE;
-        b.title = `Make the drawing field twice as big (${size === 1 ? 'the first of 2 times' : 'the last time'})`;
-    }
-    function growDrawing() {
-        const note = noteById(state.currentNoteId);
-        if (!note || isPrivateLocked(note)) return;
-        const size = drawSizeOf(note);
-        if (size >= DRAW_MAX_SIZE) return;
-        pushDrawUndo();
-        const k = 0.5; // twice as tall: every height and place from the top halves, so it stays where it was
-        state.draw.strokes = state.draw.strokes.map((s) => {
-            const c = copyStroke(s);
-            if (c.image) { c.y *= k; c.h *= k; } else c.points = c.points.map((p) => ({ x: p.x, y: p.y * k }));
-            return c;
-        });
-        note.drawSize = size * 2;
-        drawSel = null;
-        drawPick = [];
-        updatePickBar();
-        touch(note);
-        fitCanvas();
-        renderStrokes();
-        flushEditor();
-        toast(note.drawSize >= DRAW_MAX_SIZE ? 'The drawing field is 4× as big now (the most)' : 'The drawing field is twice as big now: press + again for 4×');
-    }
 
-    /* ---------------- tekenen ---------------- */
+    /* ---------------- tekenen ----------------
+     * The drawing is a board without edges, like Collage: the canvas is a window on it.
+     * Move: middle mouse button, ✋ or Space + drag, Shift + scroll, two fingers on a phone.
+     * Zoom: Ctrl + scroll (or right button + scroll), pinch, Ctrl + / −. ⛶ shows everything.
+     * Items keep their units: x as part of DRAW_UNIT board px, y as part of DRAW_UNIT × aspect
+     * (the old fixed field was exactly 1 × 1 of these, so old drawings keep their shape). */
 
     const canvas = $('drawCanvas');
     const ctx = canvas.getContext('2d');
     const drawContainer = $('drawContainer');
+    const DRAW_UNIT = 1000;
+    const DRAW_MIN_ZOOM = 0.1, DRAW_MAX_ZOOM = 8;
+    const dv = { x: 0, y: 0, s: 1 };   // the view: where 0,0 of the drawing is (CSS px in the canvas), and the zoom
+    const drawViews = new Map();        // note id → its view while the app is open (like Collage)
+    let dvNeedFit = true;
+    let drawDpr = 1;                    // canvas pixels per CSS pixel
+    const drawAspect = () => 0.75 * drawSizeOf(noteById(state.currentNoteId));
+    const dCW = () => DRAW_UNIT * dv.s;                 // CSS px per unit across
+    const dCH = () => DRAW_UNIT * dv.s * drawAspect();  // CSS px per unit down
+    const dW = () => dCW() * drawDpr;                   // canvas px per unit
+    const dH = () => dCH() * drawDpr;
+    // the part of the drawing that is in view (units)
+    function drawVisible() {
+        const w = canvas.clientWidth || 1, h = canvas.clientHeight || 1;
+        return { x0: -dv.x / dCW(), y0: -dv.y / dCH(), x1: (w - dv.x) / dCW(), y1: (h - dv.y) / dCH() };
+    }
+    function loadDrawView(note) {
+        const v = note && drawViews.get(note.id);
+        if (v) { Object.assign(dv, v); dvNeedFit = false; } else dvNeedFit = true;
+    }
 
     function fitCanvas() {
         if (!drawContainer || drawContainer.style.display === 'none') return;
-        updateDrawGrow();
-        const aspect = 0.75 * drawSizeOf(noteById(state.currentNoteId));
-        const cssW = Math.max(200, drawContainer.clientWidth);
-        const width = Math.round(cssW * backingScale(cssW, aspect));
-        const height = Math.round(width * aspect);
-        if (canvas.width !== width || canvas.height !== height) {
-            canvas.width = width;
-            canvas.height = height;
-            renderStrokes();
+        const cssW = Math.max(100, canvas.clientWidth), cssH = Math.max(100, canvas.clientHeight);
+        drawDpr = Math.min(2.5, Math.max(1, window.devicePixelRatio || 1));
+        const width = Math.round(cssW * drawDpr), height = Math.round(cssH * drawDpr);
+        if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
+        if (dvNeedFit) drawFit(); else applyDrawView();
+    }
+    // the field changes size (window, sidebar, hubs…): the canvas follows, so it is never stretched
+    if (window.ResizeObserver) new ResizeObserver(() => fitCanvas()).observe(drawContainer);
+    let drawRenderRaf = 0;
+    function applyDrawView(now = true) {
+        $('drawZoomBtn').textContent = `${Math.round(dv.s * 100)}%`;
+        if (state.currentNoteId) drawViews.set(state.currentNoteId, { ...dv });
+        if (now) { renderStrokes(); return; }
+        // while moving / zooming: at most once a frame
+        if (!drawRenderRaf) drawRenderRaf = requestAnimationFrame(() => { drawRenderRaf = 0; renderStrokes(); });
+    }
+    function drawZoomAt(mx, my, k) {
+        const s0 = dv.s, s1 = Math.min(DRAW_MAX_ZOOM, Math.max(DRAW_MIN_ZOOM, s0 * k));
+        dv.x = mx - (mx - dv.x) * s1 / s0;
+        dv.y = my - (my - dv.y) * s1 / s0;
+        dv.s = s1;
+        applyDrawView(false);
+    }
+    // ⛶ Show everything: the whole drawing in view, in the middle (never bigger than 100%)
+    function drawFit() {
+        const W = canvas.clientWidth, H = canvas.clientHeight;
+        if (!W || !H || drawContainer.style.display === 'none') { dvNeedFit = true; return; }
+        dvNeedFit = false;
+        const boxes = state.draw.strokes.filter((st) => st.image || (st.points && st.points.length)).map(itemBox);
+        if (!boxes.length) { dv.s = 1; dv.x = 0; dv.y = 0; }
+        else {
+            const b = boxes.reduce((p, q) => ({ x0: Math.min(p.x0, q.x0), y0: Math.min(p.y0, q.y0), x1: Math.max(p.x1, q.x1), y1: Math.max(p.y1, q.y1) }));
+            const a = drawAspect();
+            const bx = b.x0 * DRAW_UNIT, by = b.y0 * DRAW_UNIT * a, bw = (b.x1 - b.x0) * DRAW_UNIT, bh = (b.y1 - b.y0) * DRAW_UNIT * a;
+            const k = Math.min(1, Math.max(DRAW_MIN_ZOOM, Math.min((W - 80) / Math.max(1, bw), (H - 80) / Math.max(1, bh))));
+            dv.s = k;
+            dv.x = W / 2 - (bx + bw / 2) * k;
+            dv.y = H / 2 - (by + bh / 2) * k;
         }
-        drawZoom.apply();
+        applyDrawView();
     }
 
     // A pinch started while the first finger was drawing: drop that stroke
@@ -8844,15 +8869,131 @@ RemminStore.ready.then(() => {
         state.draw.current = null;
         renderStrokes();
     }
-    const drawZoom = createZoom(drawContainer, canvas, cancelStroke);
+
+    /* ---- moving and zooming the drawing ---- */
+    let drawSpace = false, drawPan = null, drawPinch = null, drawPinchLock = false;
+    const drawTouches = new Map();
+    const drawLocal = (e) => { const r = canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+    function drawPinchInfo() {
+        const [p, q] = [...drawTouches.values()];
+        return { mid: { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }, dist: Math.hypot(p.x - q.x, p.y - q.y) || 1 };
+    }
+    function startDrawPinch() {
+        const { mid, dist } = drawPinchInfo();
+        drawPinch = { s0: dv.s, x0: dv.x, y0: dv.y, mid0: mid, d0: dist };
+    }
+    // capture phase: before the drawing's own handlers
+    drawContainer.addEventListener('pointerdown', (e) => {
+        if (e.target !== canvas) return;
+        if (e.pointerType === 'touch') {
+            drawTouches.set(e.pointerId, drawLocal(e));
+            if (drawTouches.size >= 2) {
+                // two fingers: move + zoom (never draws)
+                e.stopPropagation();
+                e.preventDefault();
+                if (!drawPinchLock) cancelStroke();
+                if (drawPan) { drawPan = null; drawContainer.classList.remove('panning'); }
+                drawPinchLock = true;
+                startDrawPinch();
+                return;
+            }
+            if (drawPinchLock) { e.stopPropagation(); return; }
+        }
+        const hand = e.button === 1 || (e.button === 0 && (drawSpace || state.draw.tool === 'hand'));
+        if (!hand) return;
+        e.stopPropagation();
+        e.preventDefault();
+        drawPan = { id: e.pointerId, x: e.clientX, y: e.clientY, vx: dv.x, vy: dv.y };
+        try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* fine */ }
+        drawContainer.classList.add('panning');
+    }, true);
+    drawContainer.addEventListener('pointermove', (e) => {
+        if (drawTouches.has(e.pointerId)) {
+            drawTouches.set(e.pointerId, drawLocal(e));
+            if (drawPinchLock) {
+                e.stopPropagation();
+                e.preventDefault();
+                if (drawPinch && drawTouches.size >= 2) {
+                    const { mid, dist } = drawPinchInfo();
+                    const k = Math.min(DRAW_MAX_ZOOM, Math.max(DRAW_MIN_ZOOM, drawPinch.s0 * dist / drawPinch.d0));
+                    const px = (drawPinch.mid0.x - drawPinch.x0) / drawPinch.s0, py = (drawPinch.mid0.y - drawPinch.y0) / drawPinch.s0;
+                    dv.s = k;
+                    dv.x = mid.x - px * k;
+                    dv.y = mid.y - py * k;
+                    applyDrawView(false);
+                }
+                return;
+            }
+        }
+        if (drawPan && e.pointerId === drawPan.id) {
+            e.stopPropagation();
+            e.preventDefault();
+            dv.x = drawPan.vx + (e.clientX - drawPan.x);
+            dv.y = drawPan.vy + (e.clientY - drawPan.y);
+            applyDrawView(false);
+        }
+    }, true);
+    function drawPointerEnd(e) {
+        if (drawTouches.has(e.pointerId)) {
+            drawTouches.delete(e.pointerId);
+            if (drawPinchLock) e.stopPropagation();
+            if (drawTouches.size >= 2) startDrawPinch(); else drawPinch = null;
+            if (!drawTouches.size) drawPinchLock = false;
+        }
+        if (drawPan && e.pointerId === drawPan.id) {
+            e.stopPropagation();
+            drawPan = null;
+            drawContainer.classList.remove('panning');
+        }
+    }
+    drawContainer.addEventListener('pointerup', drawPointerEnd, true);
+    drawContainer.addEventListener('pointercancel', drawPointerEnd, true);
+    // no auto-scroll circle / paste-on-middle-click on the drawing
+    drawContainer.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); });
+    drawContainer.addEventListener('auxclick', (e) => { if (e.button === 1) e.preventDefault(); });
+    drawContainer.addEventListener('wheel', (e) => {
+        if (state.prefs.mode !== 'draw') return;
+        const rz = rightZoomWheel(e);
+        if (e.ctrlKey || e.metaKey || rz) {
+            // Ctrl + scroll (or right button + scroll): zoom in small steps
+            e.preventDefault();
+            if (rz) cancelStroke(); // no erasing while zooming with the right button
+            const l = drawLocal(e);
+            drawZoomAt(l.x, l.y, wheelZoomFactor(e));
+        } else if (e.shiftKey) {
+            // Shift + scroll: move sideways
+            e.preventDefault();
+            dv.x -= wheelSideways(e);
+            applyDrawView(false);
+        }
+        // plain scrolling is left alone: it moves the page up and down
+    }, { passive: false });
+    // hold Space: drag to move; Ctrl + / Ctrl − zoom
+    document.addEventListener('keydown', (e) => {
+        if (!drawPickActive() || drawContainer.style.display === 'none') return;
+        if (e.key === ' ') {
+            e.preventDefault();
+            if (!e.repeat) { drawSpace = true; drawContainer.classList.add('space-pan'); }
+            return;
+        }
+        const mod = e.ctrlKey || e.metaKey;
+        const W = canvas.clientWidth / 2, H = canvas.clientHeight / 2;
+        if (mod && (e.key === '=' || e.key === '+')) { e.preventDefault(); drawZoomAt(W, H, 1.25); }
+        else if (mod && e.key === '-') { e.preventDefault(); drawZoomAt(W, H, 0.8); }
+    });
+    const drawSpaceOff = () => { drawSpace = false; drawContainer.classList.remove('space-pan'); };
+    document.addEventListener('keyup', (e) => { if (e.key === ' ') drawSpaceOff(); });
+    window.addEventListener('blur', drawSpaceOff);
+    $('drawZoomBtn').addEventListener('click', () => drawZoomAt(canvas.clientWidth / 2, canvas.clientHeight / 2, 1 / dv.s));
+    $('drawFit').addEventListener('click', drawFit);
 
     function renderStrokes() {
         const note = noteById(state.currentNoteId);
-        ctx.save();
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.fillStyle = note ? (note.canvasBackground || DEFAULT_CANVAS_BG) : DEFAULT_CANVAS_BG;
         ctx.fillRect(0, 0, canvas.width, canvas.height);
-        ctx.restore();
+        // from here on: drawing units × dW()/dH(), shifted by the view (also for the line being drawn)
+        ctx.setTransform(1, 0, 0, 1, dv.x * drawDpr, dv.y * drawDpr);
         state.draw.strokes.forEach((item) => drawStroke(item));
         drawSelectionFrame();
         drawPickFrame();
@@ -8861,7 +9002,7 @@ RemminStore.ready.then(() => {
     }
 
     // draws one item; by default on the drawing itself, or on another canvas (g, size W×H, shifted by ox/oy)
-    function drawStroke(stroke, g = ctx, W = canvas.width, H = canvas.height, ox = 0, oy = 0) {
+    function drawStroke(stroke, g = ctx, W = dW(), H = dH(), ox = 0, oy = 0) {
         if (stroke.image && stroke.video) {
             // a video: its current frame (it plays muted, over and over); the first frame until it is ready
             const v = drawVideoEl(stroke.video);
@@ -8900,17 +9041,19 @@ RemminStore.ready.then(() => {
     function bucketFill(pos) {
         const note = noteById(state.currentNoteId);
         if (!note) return;
+        // (what is in view: the drawing has no edges, so the open area ends at the edge of the screen)
         const W = canvas.width, H = canvas.height;
+        const UW = dW(), UH = dH(), ox = dv.x * drawDpr, oy = dv.y * drawDpr;
         // a clean picture of the drawing (no selection frames)
         const off = document.createElement('canvas');
         off.width = W; off.height = H;
         const g = off.getContext('2d', { willReadFrequently: true });
         g.fillStyle = note.canvasBackground || DEFAULT_CANVAS_BG;
         g.fillRect(0, 0, W, H);
-        state.draw.strokes.forEach((s) => drawStroke(s, g, W, H));
+        state.draw.strokes.forEach((s) => drawStroke(s, g, UW, UH, ox, oy));
         const data = g.getImageData(0, 0, W, H).data;
-        const sx = Math.min(W - 1, Math.max(0, Math.floor(pos.x * W)));
-        const sy = Math.min(H - 1, Math.max(0, Math.floor(pos.y * H)));
+        const sx = Math.min(W - 1, Math.max(0, Math.floor(pos.x * UW + ox)));
+        const sy = Math.min(H - 1, Math.max(0, Math.floor(pos.y * UH + oy)));
         const i0 = (sy * W + sx) * 4;
         const r0 = data[i0], g0 = data[i0 + 1], b0 = data[i0 + 2];
         const fill = parseInt(state.draw.color.slice(1), 16);
@@ -8959,7 +9102,7 @@ RemminStore.ready.then(() => {
             }
         }
         og.putImageData(img, 0, 0);
-        const item = { image: out.toDataURL('image/png'), x: x0 / W, y: y0 / H, w: bw / W, h: bh / H, points: [], fill: true };
+        const item = { image: out.toDataURL('image/png'), x: (x0 - ox) / UW, y: (y0 - oy) / UH, w: bw / UW, h: bh / UH, points: [], fill: true };
         drawImageCache.set(item.image, out); // draw it right away (no waiting for the picture to load)
         pushDrawUndo();
         // fills go above earlier fills but below the lines drawn after them
@@ -8984,7 +9127,7 @@ RemminStore.ready.then(() => {
     function itemBox(s) {
         if (s.image) return { x0: s.x, y0: s.y, x1: s.x + s.w, y1: s.y + s.h };
         const r = (s.thicknessRatio || 0) / 2;
-        const ry = r * canvas.width / (canvas.height || 1);
+        const ry = r * dW() / (dH() || 1);
         let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
         s.points.forEach((p) => { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); });
         return { x0: x0 - r, y0: y0 - ry, x1: x1 + r, y1: y1 + ry };
@@ -8997,14 +9140,14 @@ RemminStore.ready.then(() => {
     }
     // the top-most item under a point (pen lines count when you are close to them)
     function itemAt(pos) {
-        const tol = 10 / (canvas.clientWidth || 1);
+        const tol = 10 / (dCW() || 1);
         for (let i = state.draw.strokes.length - 1; i >= 0; i--) {
             const s = state.draw.strokes[i];
             if (s.image) {
                 if (pos.x >= s.x && pos.x <= s.x + s.w && pos.y >= s.y && pos.y <= s.y + s.h) return s;
             } else {
                 const r = (s.thicknessRatio || 0) / 2 + tol;
-                if (s.points.some((p) => Math.hypot(p.x - pos.x, (p.y - pos.y) * canvas.height / canvas.width) <= r)) return s;
+                if (s.points.some((p) => Math.hypot(p.x - pos.x, (p.y - pos.y) * dH() / dW()) <= r)) return s;
             }
         }
         return null;
@@ -9040,8 +9183,8 @@ RemminStore.ready.then(() => {
 
     function drawPickFrame() {
         drawPick = drawPick.filter((s) => state.draw.strokes.includes(s));
-        const W = canvas.width, H = canvas.height;
-        const px = W / (canvas.clientWidth || W);
+        const W = dW(), H = dH();
+        const px = W / (dCW() || W);
         ctx.save();
         ctx.lineWidth = 1.5 * px;
         ctx.setLineDash([6 * px, 4 * px]);
@@ -9077,7 +9220,7 @@ RemminStore.ready.then(() => {
     // is the pointer on the resize handle (bottom-right corner of the selection)?
     function onScaleHandle(pos, box) {
         if (!box) return false;
-        const cw = canvas.clientWidth || 1, ch = canvas.clientHeight || 1;
+        const cw = dCW() || 1, ch = dCH() || 1;
         const cx = box.x1 + 6 / cw, cy = box.y1 + 6 / ch;
         return Math.abs(pos.x - cx) * cw <= 12 && Math.abs(pos.y - cy) * ch <= 12;
     }
@@ -9108,7 +9251,7 @@ RemminStore.ready.then(() => {
             renderStrokes();
             return;
         }
-        const pad = 6 / (canvas.clientWidth || 1);
+        const pad = 6 / (dCW() || 1);
         const inBox = box && pos.x >= box.x0 - pad && pos.x <= box.x1 + pad && pos.y >= box.y0 - pad && pos.y <= box.y1 + pad;
         const hit = inBox ? null : itemAt(pos);
         if (!inBox && hit) drawPick = [hit]; // press on an item: select it and move it right away
@@ -9136,7 +9279,7 @@ RemminStore.ready.then(() => {
             const bw = Math.max(box.x1 - box.x0, 0.001), bh = Math.max(box.y1 - box.y0, 0.001);
             // same factor for width and height (keeps the shape); never smaller than 3% of the canvas
             let f = Math.max((bw + pos.x - start.x) / bw, (bh + pos.y - start.y) / bh);
-            f = Math.max(f, 0.03 / Math.max(bw, bh));
+            f = Math.max(f, (30 / dCW()) / Math.max(bw, bh));
             if (Math.abs(f - 1) > 0.002) pickDrag.moved = true;
             const ax = box.x0, ay = box.y0; // the top-left corner stays put
             drawPick.forEach((s, i) => {
@@ -9190,7 +9333,7 @@ RemminStore.ready.then(() => {
         const y0 = Math.min(marquee.a.y, marquee.b.y), y1 = Math.max(marquee.a.y, marquee.b.y);
         const base = marquee.base || [];
         marquee = null;
-        if (x1 - x0 < 0.004 && y1 - y0 < 0.004) { drawPick = base; renderStrokes(); return; }
+        if ((x1 - x0) * dCW() < 4 && (y1 - y0) * dCH() < 4) { drawPick = base; renderStrokes(); return; }
         // everything that touches the box (plus what was already selected, with Shift)
         const inside = state.draw.strokes.filter((s) => {
             if (s.image) return s.x < x1 && s.x + s.w > x0 && s.y < y1 && s.y + s.h > y0;
@@ -9211,13 +9354,14 @@ RemminStore.ready.then(() => {
         return true;
     }
     // put copies of the items in the drawing, a little to the right and down, and select them
-    function placeCopies(items, offset = 0.03) {
+    function placeCopies(items, offset = 24) {
         if (!items || !items.length) return;
         pushDrawUndo();
+        const ox = offset / dCW(), oy = offset / dCH(); // (screen px)
         const copies = items.map((s) => {
             const c = cloneItem(s);
-            if (c.image) { c.x += offset; c.y += offset; }
-            else c.points.forEach((p) => { p.x += offset; p.y += offset; });
+            if (c.image) { c.x += ox; c.y += oy; }
+            else c.points.forEach((p) => { p.x += ox; p.y += oy; });
             return c;
         });
         state.draw.strokes = state.draw.strokes.concat(copies);
@@ -9240,7 +9384,7 @@ RemminStore.ready.then(() => {
         const box = pickBox();
         if (!box) return null;
         const note = noteById(state.currentNoteId);
-        const W = canvas.width, H = canvas.height;
+        const W = DRAW_UNIT * 1.5 * Math.max(1, dv.s), H = W * drawAspect();
         const pad = 8;
         let x0 = Math.floor(box.x0 * W) - pad, y0 = Math.floor(box.y0 * H) - pad;
         let bw = Math.ceil((box.x1 - box.x0) * W) + 2 * pad, bh = Math.ceil((box.y1 - box.y0) * H) + 2 * pad;
@@ -9287,12 +9431,10 @@ RemminStore.ready.then(() => {
         else toast(`Copied${drawPick.every((st) => st.image) ? '' : drawCopyBg() ? ' (with background)' : ' (transparent background)'} — Ctrl+V pastes it here, or as a picture in the text`);
     }));
 
-    function pointerPos(e, unclamped) {
+    // where a pointer is, in drawing units (the drawing has no edges: no clamping)
+    function pointerPos(e) {
         const rect = canvas.getBoundingClientRect();
-        const x = (e.clientX - rect.left) / rect.width;
-        const y = (e.clientY - rect.top) / rect.height;
-        if (unclamped) return { x, y };
-        return { x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)) };
+        return { x: (e.clientX - rect.left - dv.x) / dCW(), y: (e.clientY - rect.top - dv.y) / dCH() };
     }
 
     /* ---------------- animated GIFs in the drawing ----------------
@@ -9470,12 +9612,12 @@ RemminStore.ready.then(() => {
     }
 
     // size of the corner handle, as part of the canvas width / height
-    const handleSize = () => ({ x: 18 / (canvas.clientWidth || 1), y: 18 / (canvas.clientHeight || 1) });
+    const handleSize = () => ({ x: 18 / (dCW() || 1), y: 18 / (dCH() || 1) });
 
     function drawSelectionFrame() {
         if (!drawSel || !state.draw.strokes.includes(drawSel)) { drawSel = null; return; }
-        const W = canvas.width, H = canvas.height;
-        const px = W / (canvas.clientWidth || W);
+        const W = dW(), H = dH();
+        const px = W / (dCW() || W);
         const x = drawSel.x * W, y = drawSel.y * H, w = drawSel.w * W, h = drawSel.h * H;
         ctx.save();
         ctx.lineWidth = 2 * px;
@@ -9506,14 +9648,13 @@ RemminStore.ready.then(() => {
         const { mode, start, orig } = drawSelDrag;
         const dx = pos.x - start.x, dy = pos.y - start.y;
         if (mode === 'move') {
-            // keep at least a bit of the picture on the canvas
-            drawSel.x = Math.min(0.95, Math.max(0.05 - orig.w, orig.x + dx));
-            drawSel.y = Math.min(0.95, Math.max(0.05 - orig.h, orig.y + dy));
+            drawSel.x = orig.x + dx;
+            drawSel.y = orig.y + dy;
         } else {
             // resize from the corner, keeping the picture's shape
             const ratio = orig.h / orig.w;
             const grow = Math.max(dx, dy / ratio);
-            drawSel.w = Math.max(0.04, orig.w + grow);
+            drawSel.w = Math.max(20 / dCW(), orig.w + grow);
             drawSel.h = drawSel.w * ratio;
         }
         renderStrokes();
@@ -9596,17 +9737,14 @@ RemminStore.ready.then(() => {
             if (!isMediaRef(ref)) { toast('YouTube / Vimeo videos cannot go in a drawing, only video files'); continue; }
             let poster;
             try { poster = await videoPoster(await mediaUrl(ref)); } catch (err) { toast('This video cannot be played in the browser'); continue; }
-            const W = canvas.clientWidth || canvas.width, H = canvas.clientHeight || canvas.height;
-            let w = Math.min(0.6, poster.width / W);
+            const W = dCW(), H = dCH(), vr = drawVisible();
+            // at most 60% of the width and 80% of the height in view
+            let w = Math.min(0.6 * (vr.x1 - vr.x0), poster.width / W);
             let h = w * W * (poster.height / poster.width) / H;
-            if (h > 0.8) { w *= 0.8 / h; h = 0.8; }
-            const cx = at ? at.x : 0.5, cy = at ? at.y : 0.5;
-            const item = {
-                image: poster.image, video: ref,
-                x: Math.min(1 - w, Math.max(0, cx - w / 2)) + i * 0.03,
-                y: Math.min(1 - h, Math.max(0, cy - h / 2)) + i * 0.03,
-                w, h, points: []
-            };
+            const maxH = 0.8 * (vr.y1 - vr.y0);
+            if (h > maxH) { w *= maxH / h; h = maxH; }
+            const cx = at ? at.x : (vr.x0 + vr.x1) / 2, cy = at ? at.y : (vr.y0 + vr.y1) / 2;
+            const item = { image: poster.image, video: ref, x: cx - w / 2 + i * 24 / W, y: cy - h / 2 + i * 24 / H, w, h, points: [] };
             if (!added) pushDrawUndo();
             state.draw.strokes.push(item);
             added = item;
@@ -9648,9 +9786,9 @@ RemminStore.ready.then(() => {
             dvc.hidden = true; dvcItem = null; return;
         }
         const r = canvas.getBoundingClientRect();
-        const w = Math.max(300, dvcItem.w * r.width);
-        const left = Math.max(4, Math.min(window.innerWidth - w - 4, r.left + dvcItem.x * r.width));
-        const top = Math.min(window.innerHeight - 44, r.top + (dvcItem.y + dvcItem.h) * r.height - 40);
+        const w = Math.max(300, dvcItem.w * dCW());
+        const left = Math.max(4, Math.min(window.innerWidth - w - 4, r.left + dv.x + dvcItem.x * dCW()));
+        const top = Math.min(window.innerHeight - 44, r.top + dv.y + (dvcItem.y + dvcItem.h) * dCH() - 40);
         dvc.style.left = `${left}px`;
         dvc.style.top = `${Math.max(4, top)}px`;
         dvc.style.width = `${w}px`;
@@ -9764,7 +9902,8 @@ RemminStore.ready.then(() => {
     function drawRectOf(x0, y0, x1, y1) {
         const r = canvas.getBoundingClientRect();
         if (!r.width) return null;
-        const left = r.left + x0 * r.width, top = r.top + y0 * r.height, right = r.left + x1 * r.width, bottom = r.top + y1 * r.height;
+        const left = r.left + dv.x + x0 * dCW(), top = r.top + dv.y + y0 * dCH();
+        const right = r.left + dv.x + x1 * dCW(), bottom = r.top + dv.y + y1 * dCH();
         return { left, top, right, bottom, width: right - left, height: bottom - top };
     }
     function updateDrawCtx() {
@@ -9800,18 +9939,14 @@ RemminStore.ready.then(() => {
                 await new Promise((resolve) => { img.addEventListener('load', resolve, { once: true }); img.addEventListener('error', resolve, { once: true }); });
             }
             if (!img.naturalWidth) { toast('Could not read that picture'); continue; }
-            const W = canvas.clientWidth || canvas.width, H = canvas.clientHeight || canvas.height;
-            // at most 60% of the width and 80% of the height, never bigger than the picture itself
-            let w = Math.min(0.6, img.naturalWidth / W);
+            const W = dCW(), H = dCH(), vr = drawVisible();
+            // at most 60% of the width and 80% of the height in view, never bigger than the picture itself
+            let w = Math.min(0.6 * (vr.x1 - vr.x0), img.naturalWidth / W);
             let h = w * W * (img.naturalHeight / img.naturalWidth) / H;
-            if (h > 0.8) { w *= 0.8 / h; h = 0.8; }
-            const cx = at ? at.x : 0.5, cy = at ? at.y : 0.5;
-            const item = {
-                image: src,
-                x: Math.min(1 - w, Math.max(0, cx - w / 2)) + i * 0.03,
-                y: Math.min(1 - h, Math.max(0, cy - h / 2)) + i * 0.03,
-                w, h, points: []
-            };
+            const maxH = 0.8 * (vr.y1 - vr.y0);
+            if (h > maxH) { w *= maxH / h; h = maxH; }
+            const cx = at ? at.x : (vr.x0 + vr.x1) / 2, cy = at ? at.y : (vr.y0 + vr.y1) / 2;
+            const item = { image: src, x: cx - w / 2 + i * 24 / W, y: cy - h / 2 + i * 24 / H, w, h, points: [] };
             if (!added) pushDrawUndo();
             state.draw.strokes.push(item);
             added = item;
@@ -9923,7 +10058,7 @@ RemminStore.ready.then(() => {
     const drawToolNow = () => (rightErase ? 'eraser' : state.draw.tool);
 
     function startStroke(e) {
-        if (state.prefs.mode !== 'draw' || drawZoom.isPinching()) return;
+        if (state.prefs.mode !== 'draw' || drawPinchLock || drawPan) return;
         e.preventDefault();
         const note = noteById(state.currentNoteId);
         if (!note) return;
@@ -9941,7 +10076,7 @@ RemminStore.ready.then(() => {
             eraseAt(pointerPos(e));
             return;
         }
-        if (e.button > 0) return;
+        if (e.button > 0 || state.draw.tool === 'hand') return;
 
         // A selected picture: drag it to move, drag the corner to resize, click elsewhere when done
         if (drawSel) {
@@ -9987,7 +10122,7 @@ RemminStore.ready.then(() => {
         }
         state.draw.current = {
             color: state.draw.color,
-            thicknessRatio: state.draw.size / (canvas.clientWidth || canvas.width),
+            thicknessRatio: state.draw.size / (dCW() || dW()),
             points: [pos]
         };
         pushDrawUndo();
@@ -10013,16 +10148,16 @@ RemminStore.ready.then(() => {
         const current = state.draw.current;
         if (!current) return;
         const last = current.points[current.points.length - 1];
-        if (last && Math.hypot(pos.x - last.x, pos.y - last.y) < 0.0015) return;
+        if (last && Math.hypot((pos.x - last.x) * dCW(), (pos.y - last.y) * dCH()) < 1.5) return;
         current.points.push(pos);
         // only draw the new piece instead of repainting everything
         ctx.strokeStyle = current.color;
-        ctx.lineWidth = Math.max(1, current.thicknessRatio * canvas.width);
+        ctx.lineWidth = Math.max(1, current.thicknessRatio * dW());
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
         ctx.beginPath();
-        ctx.moveTo(last.x * canvas.width, last.y * canvas.height);
-        ctx.lineTo(pos.x * canvas.width, pos.y * canvas.height);
+        ctx.moveTo(last.x * dW(), last.y * dH());
+        ctx.lineTo(pos.x * dW(), pos.y * dH());
         ctx.stroke();
     }
 
@@ -10037,7 +10172,7 @@ RemminStore.ready.then(() => {
         // a click (no drag) on a picture or video: select it, so its options show above it
         if (cur && cur.points && state.draw.tool === 'pen' && cur.points.length <= 2) {
             const p0 = cur.points[0], p1 = cur.points[cur.points.length - 1];
-            const pic = Math.hypot(p1.x - p0.x, p1.y - p0.y) < 0.004 ? pictureAt(p0) : null;
+            const pic = Math.hypot((p1.x - p0.x) * dCW(), (p1.y - p0.y) * dCH()) < 4 ? pictureAt(p0) : null;
             if (pic) {
                 state.draw.strokes = state.draw.strokes.filter((st) => st !== cur);
                 if (drawUndo.length) drawUndo.pop();
@@ -10053,10 +10188,11 @@ RemminStore.ready.then(() => {
     function eraseAt(pos) {
         const note = noteById(state.currentNoteId);
         if (!note) return;
-        const radius = Math.max(0.006, (state.draw.size / 2) / (canvas.clientWidth || canvas.width));
+        const radius = Math.max(6, state.draw.size / 2); // screen px
         const before = state.draw.strokes;
+        const kx = dCW(), ky = dCH();
         const after = before.filter((stroke) =>
-            !stroke.points.some((p) => Math.hypot(p.x - pos.x, p.y - pos.y) <= radius)
+            !stroke.points.some((p) => Math.hypot((p.x - pos.x) * kx, (p.y - pos.y) * ky) <= radius)
         );
         if (after.length !== before.length) {
             if (!eraseSaved) { pushDrawUndo(); eraseSaved = true; }
@@ -10066,7 +10202,6 @@ RemminStore.ready.then(() => {
         }
     }
 
-    $('drawGrow').addEventListener('click', growDrawing);
     canvas.addEventListener('pointerdown', startStroke);
     canvas.addEventListener('contextmenu', (e) => e.preventDefault()); // right button = eraser
     canvas.addEventListener('pointermove', moveStroke);
@@ -10083,7 +10218,8 @@ RemminStore.ready.then(() => {
         $('toolPen').classList.toggle('active', tool === 'pen');
         $('toolEraser').classList.toggle('active', tool === 'eraser');
         $('toolFill').classList.toggle('active', tool === 'fill');
-        canvas.style.cursor = tool === 'eraser' ? 'cell' : tool === 'fill' ? BUCKET_CURSOR : tool === 'select' ? 'default' : 'crosshair';
+        $('toolHand').classList.toggle('active', tool === 'hand');
+        canvas.style.cursor = tool === 'eraser' ? 'cell' : tool === 'fill' ? BUCKET_CURSOR : tool === 'select' ? 'default' : tool === 'hand' ? 'grab' : 'crosshair';
     }
 
     $('toolImage').addEventListener('click', () => $('drawImageFile').click());
@@ -10094,6 +10230,7 @@ RemminStore.ready.then(() => {
     });
     $('toolPen').addEventListener('click', () => setTool('pen'));
     $('toolSelect').addEventListener('click', () => setTool('select'));
+    $('toolHand').addEventListener('click', () => setTool('hand'));
     $('pickCopy').addEventListener('click', () => duplicatePick());
     drawCtx = makeCtxBar($('drawToolbar'), [$('pickActions')]);
     // (a drawing holds pictures, GIFs and video files; no YouTube links or audio)
@@ -10235,6 +10372,8 @@ RemminStore.ready.then(() => {
         $('zoomHint').style.display = mode === 'text' || mode === 'project' || mode === 'files' ? 'none' : 'block';
         $('zoomHint').textContent = mode === 'collage'
             ? 'Ctrl + scroll to zoom · Shift + scroll to move sideways · drag with the middle mouse button (or hold Space) to move · double-click to add a sticky note · pinch with two fingers on a phone'
+            : mode === 'draw'
+            ? 'Ctrl + scroll to zoom · Shift + scroll to move sideways · drag with the middle mouse button, ✋ or hold Space to move · two fingers on a phone to move and zoom · ⛶ shows everything'
             : 'Pinch with two fingers to zoom and move · on a computer: Ctrl + scroll to zoom, Shift + scroll to move sideways, middle mouse button to move';
         if (mode === 'collage') requestAnimationFrame(cbShow);
         if (mode === 'draw') {

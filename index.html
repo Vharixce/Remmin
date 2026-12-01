@@ -198,6 +198,7 @@
                             <input type="range" id="brushSize" min="1" max="40" value="6" title="Thickness">
                             <span class="step-value" id="brushSizeLabel">6</span>
                             <button class="tool-btn" id="toolSelect" title="Select: drag a box around parts of the drawing, then move, copy (Ctrl+C / Ctrl+D) or delete them">⬚</button>
+                            <button class="tool-btn" id="toolHand" type="button" title="Move the drawing – or drag with the middle mouse button / hold Space">✋</button>
                             <button class="tool-btn active" id="toolPen" title="Pen">✎</button>
                             <button class="tool-btn" id="toolEraser" title="Eraser">⌫</button>
                             <button class="tool-btn" id="toolFill" title="Bucket: click an area to fill it with the current colour">🪣</button>
@@ -210,6 +211,8 @@
                             <button class="tool-btn" id="toolClear" title="Clear all">✕</button>
                             <button class="tool-btn" id="toolCanvasBg" title="Canvas background">◧</button>
                             <button class="tool-btn mode-grid-btn" id="modeGrid" type="button" title="Grid: colour in cells on a grid (triangles, squares, hexagons, octagons)">▦ Grid</button>
+                            <button class="tool-btn cb-zoom" type="button" id="drawZoomBtn" title="Back to 100%">100%</button>
+                            <button class="tool-btn" type="button" id="drawFit" title="Show everything">⛶</button>
                             <span class="pick-actions" id="pickActions" hidden>
                                 <span class="pick-count" id="pickCount"></span>
                                 <button class="tool-btn pick-btn" id="pickCopy" type="button" title="Make a copy (Ctrl+D)" hidden>⧉ Copy</button>
@@ -364,8 +367,6 @@
                         </div>
                         <div class="draw-container zoom-viewport" id="drawContainer" style="display:none;">
                             <canvas id="drawCanvas" width="800" height="600"></canvas>
-                            <button class="zoom-reset" type="button" hidden title="Reset zoom">1:1</button>
-                            <button class="draw-grow" id="drawGrow" type="button" title="Make the drawing field twice as big" aria-label="Make the drawing field twice as big">+</button>
                         </div>
                         <div class="draw-container zoom-viewport" id="gridContainer" style="display:none;">
                             <canvas id="gridCanvas" width="800" height="800"></canvas>

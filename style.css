@@ -3175,3 +3175,9 @@ button.dictate-agenda:hover { border-color: var(--primary); }
 .mini-textview a { color: #7cb7ff; }
 .mini-textview img { max-width: 100%; height: auto; }
 #pasteTextClip[hidden] { display: none; }
+/* the collapse button of the Explorer in its outer top corner (left, or right when the sidebar is on the right),
+   on the same spot as the expand button, like the hubs' button */
+.sidebar-header { gap: 8px; }
+.sidebar-header .sidebar-title { margin-right: auto; min-width: 0; }
+.sidebar-right .sidebar-header #collapseSidebar { order: 2; }
+.sidebar-right .sidebar-header .sidebar-actions { order: 1; }

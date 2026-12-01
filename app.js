@@ -15586,8 +15586,9 @@ RemminStore.ready.then(() => {
         app.classList.toggle('sidebar-collapsed', collapsed);
         $('toggleSidebarSide').title = isMobile() ? 'Close sidebar' : 'Move sidebar left or right';
         $('expandSidebar').style.display = collapsed ? 'block' : 'none';
-        $('expandSidebar').style.left = state.prefs.sidebarSide === 'right' ? 'auto' : '8px';
-        $('expandSidebar').style.right = state.prefs.sidebarSide === 'right' ? '8px' : 'auto';
+        // exactly where the collapse button is (the outer top corner of the sidebar)
+        $('expandSidebar').style.left = state.prefs.sidebarSide === 'right' ? 'auto' : '12px';
+        $('expandSidebar').style.right = state.prefs.sidebarSide === 'right' ? '12px' : 'auto';
         $('expandSidebar').textContent = String.fromCharCode(state.prefs.sidebarSide === 'right' ? 8249 : 8250);
         $('collapseSidebar').textContent = String.fromCharCode(state.prefs.sidebarSide === 'right' ? 8250 : 8249);
     }

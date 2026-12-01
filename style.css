@@ -3216,3 +3216,11 @@ button.dictate-agenda:hover { border-color: var(--primary); }
 @media (hover: none) { .draw-grow { width: 30px; height: 30px; font-size: 21px; } }
 /* media editor: the video being made, live on the stage */
 .med-live { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; z-index: 3; }
+
+/* Note + Calendar: one joined pair of buttons (round corners only on the outside, no gap, the borders overlap into one line) */
+#tabNote, #tabCalendar { position: relative; }
+#tabNote { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+#tabCalendar { border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: -7px; } /* -(gap 6px) - 1px shared border */
+#tabNote.active, #tabCalendar.active { z-index: 1; }
+#tabNote:hover, #tabCalendar:hover { z-index: 2; }
+@media (max-width: 760px) { #tabCalendar { margin-left: -5px; } } /* (the gap is 4px on a phone) */

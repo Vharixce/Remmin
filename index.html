@@ -202,17 +202,17 @@
                             <button class="tool-btn active" id="toolPen" title="Pen">✎</button>
                             <button class="tool-btn" id="toolEraser" title="Eraser">⌫</button>
                             <button class="tool-btn" id="toolFill" title="Bucket: click an area to fill it with the current colour">🪣</button>
+                            <button class="tool-btn" id="toolUndo" title="Undo">↶</button>
+                            <button class="tool-btn" id="toolClear" title="Clear all">✕</button>
+                            <button class="tool-btn" id="toolCanvasBg" title="Canvas background">◧</button>
+                            <button class="tool-btn cb-zoom" type="button" id="drawZoomBtn" title="Back to 100%">100%</button>
+                            <button class="tool-btn" type="button" id="drawFit" title="Show everything">⛶</button>
                             <button class="tool-btn add-btn" id="drawAddBtn" type="button" title="Add a picture or GIF (or paste / drop one)">+ Add</button>
                             <button class="tool-btn add-btn paste-btn" id="drawPasteBtn" type="button" title="Paste (Ctrl+V)">📋 Paste</button>
                             <button class="tool-btn add-src" id="toolImage" title="Add a picture or GIF (or paste one with Ctrl+V)" hidden>🖼</button>
                             <button class="tool-btn add-src" id="toolGif" type="button" title="Search GIFs on KLIPY" hidden>GIF</button>
                             <input type="file" id="drawImageFile" accept="image/*" multiple hidden>
-                            <button class="tool-btn" id="toolUndo" title="Undo">↶</button>
-                            <button class="tool-btn" id="toolClear" title="Clear all">✕</button>
-                            <button class="tool-btn" id="toolCanvasBg" title="Canvas background">◧</button>
                             <button class="tool-btn mode-grid-btn" id="modeGrid" type="button" title="Grid: colour in cells on a grid (triangles, squares, hexagons, octagons)">▦ Grid</button>
-                            <button class="tool-btn cb-zoom" type="button" id="drawZoomBtn" title="Back to 100%">100%</button>
-                            <button class="tool-btn" type="button" id="drawFit" title="Show everything">⛶</button>
                             <span class="pick-actions" id="pickActions" hidden>
                                 <span class="pick-count" id="pickCount"></span>
                                 <button class="tool-btn pick-btn" id="pickCopy" type="button" title="Make a copy (Ctrl+D)" hidden>⧉ Copy</button>
@@ -292,6 +292,12 @@
                             <button class="tool-btn" type="button" id="cbRedo" title="Redo (Ctrl+Y)" disabled>↷</button>
                             <button class="tool-btn cb-zoom" type="button" id="cbZoom" title="Back to 100%">100%</button>
                             <button class="tool-btn" type="button" id="cbFit" title="Show everything">⛶</button>
+                            <span class="tool-divider" aria-hidden="true">|</span>
+                            <button class="swatch" type="button" id="cbInkColor" title="Pen colour"></button>
+                            <input type="range" id="cbInkSize" min="1" max="40" value="6" title="Thickness of the pen and eraser">
+                            <span class="step-value" id="cbInkSizeLabel">6</span>
+                            <button class="tool-btn" type="button" data-cb-tool="pen" title="Pen (P) – draw on the board; lines move and zoom with it">✎</button>
+                            <button class="tool-btn" type="button" data-cb-tool="eraser" title="Eraser (E) – takes away drawn lines you touch">⌫</button>
                         </div>
                     </div>
 

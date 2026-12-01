@@ -10281,10 +10281,6 @@ RemminStore.ready.then(() => {
         flushEditor();
     });
 
-    $('brushSize').addEventListener('input', () => {
-        state.draw.size = Number($('brushSize').value);
-        $('brushSizeLabel').textContent = state.draw.size;
-    });
 
     /* ---- the windows of a note (Text, Collage, Draw, Project, File Drive): a new note has none, + adds them ---- */
     const ALL_WINDOWS = ['text', 'collage', 'draw', 'project', 'files'];
@@ -10371,7 +10367,7 @@ RemminStore.ready.then(() => {
         $('gridToolbar').style.display = mode === 'grid' ? 'block' : 'none';
         $('zoomHint').style.display = mode === 'text' || mode === 'project' || mode === 'files' ? 'none' : 'block';
         $('zoomHint').textContent = mode === 'collage'
-            ? 'Ctrl + scroll to zoom · Shift + scroll to move sideways · drag with the middle mouse button (or hold Space) to move · double-click to add a sticky note · pinch with two fingers on a phone'
+            ? 'Ctrl + scroll to zoom · Shift + scroll to move sideways · drag with the middle mouse button (or hold Space) to move · double-click to add a sticky note · ✎ (P) draws on the board, ⌫ (E) erases lines · pinch with two fingers on a phone'
             : mode === 'draw'
             ? 'Ctrl + scroll to zoom · Shift + scroll to move sideways · drag with the middle mouse button, ✋ or hold Space to move · two fingers on a phone to move and zoom · ⛶ shows everything'
             : 'Pinch with two fingers to zoom and move · on a computer: Ctrl + scroll to zoom, Shift + scroll to move sideways, middle mouse button to move';
@@ -13832,6 +13828,7 @@ RemminStore.ready.then(() => {
                         '<button class="voice-loop" type="button" title="Loop: play again and again">🔁</button>' +
                         '<span class="voice-vol-icon" title="Volume">🔊</span><input class="voice-vol" type="range" min="0" max="100" value="100" title="Volume"><span class="voice-name"></span><span class="voice-time"></span></span>'
                     : it.type === 'video' ? `<div class="cb-video-bar" title="Drag here to move">▶ Video</div>${isVideoSrc(it.src) ? videoFrameHtml(it.src) : ''}`
+                    : it.type === 'ink' ? '<svg class="cb-ink-svg" preserveAspectRatio="none"><path class="cb-ink-hit"/><path class="cb-ink-line"/></svg>'
                     : '<div class="cb-text"></div>';
                 cbEls.set(it.id, el);
             }
@@ -13867,6 +13864,7 @@ RemminStore.ready.then(() => {
             }
             if (it.type === 'text') el.style.color = it.color || '';
             if (it.type === 'image') { const img = el.firstChild; if (img.getAttribute('src') !== it.src) img.src = it.src; }
+            if (it.type === 'ink') cbInkPaint(el, it);
             if (it.type === 'video') { const pl = el.querySelector('video'); if (pl) pl.loop = !!it.loop; }
             if (it.type === 'video') {
                 // the title in the bar above the video (drag it to move the video)
@@ -13921,6 +13919,80 @@ RemminStore.ready.then(() => {
         cb.tool = tool;
         cbUpdateToolbar();
     }
+
+    /* ---- ✎ drawing on the board: a line is an item ({ type: 'ink', x, y, w, h, vw, vh, pts, color, size }),
+     * so it can be selected, moved, scaled, coloured, copied and undone like the rest.
+     * pts are board units inside the box as it was drawn (vw × vh); the box may be scaled since. */
+    const cbInkLive = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    cbInkLive.setAttribute('class', 'cb-ink-live');
+    cbWorld.appendChild(cbInkLive);
+    const cbInkD = (pts) => (pts.length === 1 ? `M${pts[0][0]} ${pts[0][1]}l0.01 0` : `M${pts.map((q) => `${q[0]} ${q[1]}`).join('L')}`);
+    function cbInkPaint(el, it) {
+        const key = `${it.vw}|${it.vh}|${it.color}|${it.size}`;
+        if (el._ink === it.pts && el._inkKey === key) return;
+        el._ink = it.pts; el._inkKey = key;
+        const svg = el.firstChild, d = cbInkD(it.pts || []);
+        svg.setAttribute('viewBox', `0 0 ${it.vw || it.w} ${it.vh || it.h}`);
+        const [hit, line] = svg.children;
+        hit.setAttribute('d', d);
+        hit.setAttribute('stroke-width', String(Math.max(it.size || 4, 14)));
+        line.setAttribute('d', d);
+        line.setAttribute('stroke', it.color || '#ffffff');
+        line.setAttribute('stroke-width', String(it.size || 4));
+    }
+    const cbPenColor = () => state.draw.color || '#ffffff';
+    function cbInkStart(p) {
+        // the thickness is what you see on screen now; on the board it zooms along
+        cbAct = { type: 'ink', pts: [p], color: cbPenColor(), size: Math.max(0.5, (state.draw.size || 6) / cb.view.s) };
+        cbInkDrawLive();
+    }
+    function cbInkMove(p) {
+        const pts = cbAct.pts, last = pts[pts.length - 1];
+        if (Math.hypot(p.x - last.x, p.y - last.y) * cb.view.s < 1.5) return;
+        pts.push(p);
+        cbInkDrawLive();
+    }
+    function cbInkDrawLive() {
+        const a = cbAct;
+        cbInkLive.innerHTML = `<path d="${cbInkD(a.pts.map((q) => [q.x, q.y]))}" stroke="${escapeHtml(a.color)}" stroke-width="${a.size}"/>`;
+    }
+    function cbInkFinish(a) {
+        cbInkLive.innerHTML = '';
+        if (!a.pts.length) return;
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        a.pts.forEach((q) => { x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y); x1 = Math.max(x1, q.x); y1 = Math.max(y1, q.y); });
+        const pad = a.size / 2 + 1;
+        const x = x0 - pad, y = y0 - pad, w = x1 - x0 + 2 * pad, h = y1 - y0 + 2 * pad;
+        const r = (v) => Math.round(v * 10) / 10;
+        cbRecord();
+        cbAdd({ type: 'ink', x, y, w, h, vw: w, vh: h, pts: a.pts.map((q) => [r(q.x - x), r(q.y - y)]), color: a.color, size: r(a.size) || 0.5 }, false);
+        cbRender();
+        cbSave();
+    }
+    // ⌫ the eraser takes away whole lines it touches (only drawn lines: sticky notes, pictures… stay)
+    function cbEraseAt(e) {
+        const rad = Math.max(6, (state.draw.size || 6) / 2);
+        const hits = new Set();
+        [[0, 0], [rad, 0], [-rad, 0], [0, rad], [0, -rad]].forEach(([dx, dy]) => {
+            document.elementsFromPoint(e.clientX + dx, e.clientY + dy).forEach((el) => {
+                const item = el.closest && el.closest('.cb-ink');
+                if (item && cbBoard.contains(item)) hits.add(item.dataset.id);
+            });
+        });
+        if (!hits.size) return;
+        if (!cbAct.recorded) { cbRecord(); cbAct.recorded = true; }
+        cb.items = cb.items.filter((it) => !hits.has(it.id));
+        hits.forEach((id) => cb.sel.delete(id));
+        cbRender();
+    }
+    function cbPenSize(v) {
+        state.draw.size = v;
+        $('brushSize').value = String(v); $('brushSizeLabel').textContent = String(v);
+        $('cbInkSize').value = String(v); $('cbInkSizeLabel').textContent = String(v);
+    }
+    $('cbInkSize').addEventListener('input', () => cbPenSize(Number($('cbInkSize').value)));
+    $('brushSize').addEventListener('input', () => cbPenSize(Number($('brushSize').value)));
+    $('cbInkColor').style.background = cbPenColor();
 
     /* ---- adding things ---- */
     function cbAdd(item, select = true) {
@@ -14333,6 +14405,7 @@ RemminStore.ready.then(() => {
             case 'cbBack': cbOrder(false); break;
             case 'cbDelete': cbDelete(); break;
             case 'cbZoom': cbZoomAt(cbBoard.clientWidth / 2, cbBoard.clientHeight / 2, 1 / cb.view.s); break;
+            case 'cbInkColor': openModal('colorModal'); break;
             case 'cbFit': cbFit(); break;
         }
     });
@@ -14557,6 +14630,7 @@ RemminStore.ready.then(() => {
         if (cbPointers.size === 2) {
             // two fingers: zoom and move
             if (cbAct && cbAct.recorded && cbAct.type !== 'pan') { cb.items = cbUnsnap(cb.undo.pop()); cbRender(); }
+            cbInkLive.innerHTML = ''; // (a line being drawn with the first finger is dropped)
             const [a, b] = [...cbPointers.values()];
             const r = cbBoard.getBoundingClientRect();
             cbAct = { type: 'pinch', d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, cx: (a.x + b.x) / 2 - r.left, cy: (a.y + b.y) / 2 - r.top, v0: { ...cb.view } };
@@ -14574,6 +14648,8 @@ RemminStore.ready.then(() => {
         if (e.button === 1 || (e.button === 0 && (cb.tool === 'hand' || cbSpace))) { e.preventDefault(); cbStartPan(e); return; }
         if (e.button !== 0) return;
         const tool = cb.tool;
+        if (tool === 'pen') { cbInkStart(p); return; }
+        if (tool === 'eraser') { cbAct = { type: 'erase', recorded: false }; cbEraseAt(e); return; }
         if (tool === 'sticky') { cbSetTool('select'); cbNewSticky(p); return; }
         if (tool === 'text') { cbSetTool('select'); cbNewText(p); return; }
         if (tool === 'frame') { cbAct = { type: 'newframe', start: p, id: null }; return; }
@@ -14669,6 +14745,8 @@ RemminStore.ready.then(() => {
             return;
         }
         const p = cbWorldPt(e);
+        if (cbAct.type === 'ink') { cbInkMove(p); return; }
+        if (cbAct.type === 'erase') { cbEraseAt(e); return; }
         const dx = p.x - (cbAct.start ? cbAct.start.x : p.x), dy = p.y - (cbAct.start ? cbAct.start.y : p.y);
         const far = Math.hypot(dx, dy) * cb.view.s > 3;
         if (cbAct.type === 'move') {
@@ -14699,16 +14777,18 @@ RemminStore.ready.then(() => {
                     return;
                 }
                 it.x = sx(o.x); it.y = sy(o.y);
-                it.w = Math.max(20, o.w * f);
-                if (o.h != null) it.h = Math.max(20, o.h * f);
+                const mn = it.type === 'ink' ? 0.5 : 20; // (a drawn line keeps its shape)
+                it.w = Math.max(mn, o.w * f);
+                if (o.h != null) it.h = Math.max(mn, o.h * f);
             });
             cbRender();
         } else if (cbAct.type === 'resize') {
             const it = cbById(cbAct.id);
             if (!it) return;
             if (!cbAct.recorded) { cbRecord(); cbAct.recorded = true; }
-            it.w = Math.max(40, cbAct.w + dx);
-            if (it.type === 'image' || it.type === 'video' || e.shiftKey) it.h = Math.max(20, it.w * cbAct.ratio);
+            it.w = Math.max(it.type === 'ink' ? 6 : 40, cbAct.w + dx);
+            if (it.type === 'ink') it.h = it.w * cbAct.ratio;
+            else if (it.type === 'image' || it.type === 'video' || e.shiftKey) it.h = Math.max(20, it.w * cbAct.ratio);
             else if (it.type !== 'text') it.h = Math.max(it.type === 'frame' ? 60 : 40, cbAct.h + dy);
             cbRender();
         } else if (cbAct.type === 'newframe') {
@@ -14766,6 +14846,8 @@ RemminStore.ready.then(() => {
         cbAct = null;
         cbBoard.classList.remove('panning');
         cbMarquee.hidden = true;
+        if (act.type === 'ink') { cbInkFinish(act); return; }
+        if (act.type === 'erase') { if (act.recorded) cbSave(); return; }
         const p = cbWorldPt(e);
         let tapped = false;
         if (act.type === 'move') {
@@ -14873,7 +14955,7 @@ RemminStore.ready.then(() => {
         if (mod && (e.key === '=' || e.key === '+')) { e.preventDefault(); cbZoomAt(cbBoard.clientWidth / 2, cbBoard.clientHeight / 2, 1.25); return; }
         if (mod && e.key === '-') { e.preventDefault(); cbZoomAt(cbBoard.clientWidth / 2, cbBoard.clientHeight / 2, 0.8); return; }
         if (mod || e.altKey) return;
-        const tools = { v: 'select', h: 'hand', n: 'sticky', t: 'text', f: 'frame', a: 'arrow', l: 'arrow' };
+        const tools = { v: 'select', h: 'hand', n: 'sticky', t: 'text', f: 'frame', a: 'arrow', l: 'arrow', p: 'pen', e: 'eraser' };
         if (tools[k]) {
             e.preventDefault();
             if (k === 'f' && cbFrameSelection()) return;
@@ -15978,9 +16060,13 @@ RemminStore.ready.then(() => {
         if (e.key === 'Enter') { e.preventDefault(); finishDialog(true); }
     });
 
+    // the pen colour (Draw and ✎ in Collage)
+    function penColorChosen() { if (state.prefs.mode === 'collage') cbSetTool('pen'); }
     buildPalette($('palette'), (color) => {
         state.draw.color = color;
         $('colorSwatch').style.background = color;
+        $('cbInkColor').style.background = color;
+        penColorChosen();
         $('gridColorSwatch').style.background = color;
         $('colorCustom').value = color;
         setTool('pen');
@@ -16004,6 +16090,8 @@ RemminStore.ready.then(() => {
     $('colorCustom').addEventListener('input', (e) => {
         state.draw.color = e.target.value;
         $('colorSwatch').style.background = e.target.value;
+        $('cbInkColor').style.background = e.target.value;
+        penColorChosen();
         $('gridColorSwatch').style.background = e.target.value;
         setTool('pen');
         setGridTool('pen');

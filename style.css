@@ -3220,3 +3220,18 @@ button.dictate-agenda:hover { border-color: var(--primary); }
 #drawCanvas { height: 100%; }
 #drawContainer.space-pan #drawCanvas { cursor: grab !important; }
 #drawContainer.panning #drawCanvas { cursor: grabbing !important; }
+
+/* Collage: | divider in the bar, and lines drawn with ✎ */
+.tool-divider { color: var(--text-dim); opacity: .6; padding: 0 2px; user-select: none; align-self: center; }
+.collage-board[data-tool="pen"] { cursor: crosshair; }
+.collage-board[data-tool="eraser"] { cursor: cell; }
+.cb-ink { pointer-events: none; }
+.cb-ink > .cb-handle { pointer-events: auto; }
+.cb-ink-svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.cb-ink-svg path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.cb-ink-hit { stroke: transparent; pointer-events: stroke; }
+.collage-board[data-tool="pen"] .cb-ink-hit, .collage-board[data-tool="hand"] .cb-ink-hit { pointer-events: none; }
+.cb-ink-line { pointer-events: none; }
+.cb-ink-live { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; z-index: 5; }
+.cb-ink-live path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+#cbInkSize { width: 72px; }

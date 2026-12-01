@@ -397,6 +397,7 @@ RemminStore.ready.then(() => {
     }
     // the media used by these notes and trash; only those are kept and synced
     function pickMedia(media, notes, trash, sounds) {
+        if (!media || !Object.keys(media).length) return {}; // nothing to look for
         const used = new Set();
         const re = /media:([a-z0-9]{4,40})/g;
         // also the sounds saved in Alarm Sound Settings
@@ -1944,19 +1945,34 @@ RemminStore.ready.then(() => {
             content = htmlToText(html);
         }
         const folderId = $('noteFolder').value || null;
-        const strokes = state.draw.strokes.map(copyStroke);
+        const strokesSame = sameStrokes(state.draw.strokes, note.strokes);
         textDirty = false;
-        const changed = note.title !== title || note.html !== html || note.folderId !== folderId ||
-            JSON.stringify(note.strokes) !== JSON.stringify(strokes);
+        const changed = note.title !== title || note.html !== html || note.folderId !== folderId || !strokesSame;
         if (!changed) return;
         note.title = title;
         note.html = html;
         note.content = content;
         note.folderId = folderId;
-        note.strokes = strokes;
+        if (!strokesSame) note.strokes = state.draw.strokes.map(copyStroke);
         note.modifiedAt = new Date().toISOString();
         saveNotes();
         renderTree();
+    }
+
+    /* Are the drawing's lines (state.draw.strokes) the same as the ones saved in the note? Point by point, and it
+     * stops at the first difference (turning a big drawing into text twice, on every save and every sync, took a while) */
+    function sameStrokes(live, saved) {
+        if (!Array.isArray(saved) || live.length !== saved.length) return false;
+        for (let i = 0; i < live.length; i++) {
+            const a = live[i], b = saved[i];
+            if (!a || !b) return false;
+            if (a.image || b.image) { if (JSON.stringify(copyStroke(a)) !== JSON.stringify(b)) return false; continue; }
+            if (a.color !== b.color || a.thicknessRatio !== b.thicknessRatio) return false;
+            const p = a.points || [], q = b.points || [];
+            if (p.length !== q.length) return false;
+            for (let j = 0; j < p.length; j++) if (p[j].x !== q[j].x || p[j].y !== q[j].y) return false;
+        }
+        return true;
     }
 
     $('noteTitle').addEventListener('input', queueSave);
@@ -17462,7 +17478,9 @@ RemminStore.ready.then(() => {
     }
 
     function decodeGithubFile(encoded) {
-        const bytes = Uint8Array.from(atob(encoded.replace(/\s/g, '')), (c) => c.charCodeAt(0));
+        const bin = atob(encoded.replace(/\s/g, ''));
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
         return new TextDecoder().decode(bytes);
     }
 
@@ -17491,22 +17509,56 @@ RemminStore.ready.then(() => {
         return JSON.stringify(value === undefined ? null : value);
     }
 
-    const snapshotKey = (snap) => stableStringify({ notes: snap.notes, folders: snap.folders, deleted: snap.deleted, privatePass: snap.privatePass || null, settings: snap.settings || null,
-        trash: (snap.trash || []).map((t) => [t.note.id, t.deletedAt]), trashGone: snap.trashGone || {},
-        media: Object.keys(snap.media || {}).sort().map((k) => `${k}:${snap.media[k].length}`) });
+    /* Is the data the same? (The order of the keys doesn't matter: another device can write them in another order.)
+     * It stops at the first difference, and looks at the plain values first, so a changed title is found without
+     * walking through a whole drawing. (Turning every note into sorted JSON text on every sync froze the page for
+     * a moment right after fetching.) */
+    function sameData(a, b) {
+        if (a === b) return true;
+        if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return Number.isNaN(a) && Number.isNaN(b);
+        if (Array.isArray(a) !== Array.isArray(b)) return false;
+        if (Array.isArray(a)) {
+            if (a.length !== b.length) return false;
+            for (let i = 0; i < a.length; i++) if (!sameData(a[i], b[i])) return false;
+            return true;
+        }
+        const ka = Object.keys(a).filter((k) => a[k] !== undefined);
+        let nb = 0;
+        for (const k in b) if (Object.prototype.hasOwnProperty.call(b, k) && b[k] !== undefined) nb++;
+        if (ka.length !== nb) return false;
+        for (const k of ka) if ((typeof a[k] !== 'object' || a[k] === null) && !sameData(a[k], b[k])) return false;
+        for (const k of ka) if (typeof a[k] === 'object' && a[k] !== null && !sameData(a[k], b[k])) return false;
+        return true;
+    }
+    const sameList = (a, b) => (a || []).length === (b || []).length && (a || []).every((x, i) => sameData(x, b[i]));
+    const mediaSig = (m) => Object.keys(m || {}).sort().map((k) => `${k}:${m[k].length}`).join(',');
+    function sameSnapshot(a, b) {
+        return sameList(a.notes, b.notes) && sameList(a.folders, b.folders)
+            && sameData(a.deleted, b.deleted) && sameData(a.privatePass || null, b.privatePass || null)
+            && sameData(a.settings || null, b.settings || null)
+            && sameList((a.trash || []).map((t) => [t.note.id, t.deletedAt]), (b.trash || []).map((t) => [t.note.id, t.deletedAt]))
+            && sameData(a.trashGone || {}, b.trashGone || {})
+            && mediaSig(a.media) === mediaSig(b.media);
+    }
+    // everything a sync sends, as one text (to see later whether anything changed here since that sync)
+    const syncSig = (s) => JSON.stringify([s.notes, s.folders, s.deleted, s.privatePass || null, s.settings || null,
+        (s.trash || []).map((t) => [t.note.id, t.deletedAt]), s.trashGone || {}, mediaSig(s.media)]);
 
+    /* This device's data as it is right now. No deep copy (that took a while with big drawings): merging never
+     * changes these objects. (An edit made while a push is on its way can end up in that push: no harm, it is
+     * newer, and the edit starts its own sync anyway.) */
     function localSnapshot() {
-        return JSON.parse(JSON.stringify({
-            notes: state.notes,
-            folders: state.folders,
+        return {
+            notes: [...state.notes],
+            folders: [...state.folders],
             deleted: state.deleted,
             privatePass: privatePass || null,
             settings: syncedSettings(),
-            trash: state.trash,
+            trash: [...state.trash],
             trashGone: state.trashGone,
             updatedAt: state.updatedAt,
             media: pickMedia(state.media, state.notes, state.trash)
-        }));
+        };
     }
 
     function normalizeSnapshot(data) {
@@ -17614,7 +17666,7 @@ RemminStore.ready.then(() => {
 
     // Put a merged snapshot into the app without counting it as a new local change
     function applySnapshot(snap) {
-        const before = stableStringify(noteById(state.currentNoteId) || null);
+        const before = noteById(state.currentNoteId) || null;
         const knownFolders = new Set(state.folders.map((f) => f.id));
         const incomingIds = new Set(snap.notes.map((n) => n.id));
         state.notes.filter((n) => !incomingIds.has(n.id)).forEach((n) => {
@@ -17663,7 +17715,7 @@ RemminStore.ready.then(() => {
             state.currentFolderId = noteById(state.currentNoteId)?.folderId || null;
         }
         renderTree();
-        if (stableStringify(noteById(state.currentNoteId) || null) !== before) {
+        if (!sameData(noteById(state.currentNoteId) || null, before)) {
             // drawing / painting / dragging right now: redraw the note once you let go
             if (pointerHeld) pendingEditorRender = true; else renderEditor();
         }
@@ -17718,9 +17770,11 @@ RemminStore.ready.then(() => {
     const PIC_TOKEN_RE = /remmin-pic:(p[0-9a-z]{4,40})/g;
     const picCache = new Map(); // id → data:image text (pictures seen this session)
     let picCacheSeeded = false;
+    const picIdOf = new Map(); // data:image text → id (so a picture is only counted through once per session)
     function picsOut(text, pics) {
         return text.replace(PIC_RE, (m) => {
-            const id = `p${mediaHash(m)}`;
+            let id = picIdOf.get(m);
+            if (!id) { id = `p${mediaHash(m)}`; picIdOf.set(m, id); }
             pics[id] = m;
             picCache.set(id, m);
             return `remmin-pic:${id}`;
@@ -17843,6 +17897,7 @@ RemminStore.ready.then(() => {
             throw err;
         }
         updateGithubStatus('GitHub: pushing…');
+        await new Promise((r) => setTimeout(r, 0)); // a breath for the page between putting the file together and sending it
         const jsonBlob = await githubRequest('POST', { content: fileText, encoding: 'utf-8' }, ghRepoUrl('/git/blobs'));
         // 3) one commit with the new file, the new media files, and without the media nobody uses any more
         const dir = ghMediaDir();
@@ -17974,10 +18029,19 @@ RemminStore.ready.then(() => {
         github: {
             id: 'github',
             label: 'GitHub',
+            quickCheck: true, // see fetch(): skips the download when GitHub has nothing new
+            synced: null, // { rev, sig, cfg }: what the last sync left on GitHub
             configured: () => githubConfigured(),
             cfg: () => githubConfig,
             save: () => writeJSON(STORAGE.github, githubConfig),
             async fetch() {
+                /* GitHub still holds exactly the commit of our last sync: no need to download and read through the
+                 * whole file again (with big drawings that took a while, and froze the page for a moment) */
+                const s = this.synced;
+                if (s && s.cfg === githubConfig && !githubConfig.legacyPath) {
+                    const head = await ghHead();
+                    if (head && head === s.rev) return { rev: head, unchanged: true };
+                }
                 const r = await fetchRemote();
                 // coming from the old remindate.json / notes.json: always write remmin.json once
                 if (r && r.legacy) return { rev: null, data: r.data, forcePush: true };
@@ -18034,32 +18098,41 @@ RemminStore.ready.then(() => {
         githubBusy = true;
         let pulled = false, pushed = false;
         try {
-            if (options.flush !== false) flushEditor();
             for (let attempt = 0; attempt < 4; attempt++) {
                 updateGithubStatus(`${p.label}: fetching…`);
-                const local = localSnapshot();
                 const remote = await p.fetch();
-                // You edited something while we were fetching: start over with the new data
-                if (state.updatedAt !== local.updatedAt) continue;
-
-                // the file was written by a newer Remmin: only take its changes, never overwrite it with this older version
-                const newerElsewhere = remote && remote.data && !Array.isArray(remote.data) && typeof remote.data.appBuild === 'string' && remote.data.appBuild > APP_BUILD;
-                if (newerElsewhere && !warnedOldVersion) {
-                    warnedOldVersion = true;
-                    toast('Remmin was updated on another device: reload this page (Ctrl+F5) to get the new version. Until then this device only fetches.', { persistent: true, key: 'old-version', buttons: [{ label: 'Reload', onClick: () => location.reload() }] });
+                /* Take this device's data only now, after fetching, and merge it straight away (nothing can change
+                 * in between). First save what you typed or drew during the fetch: otherwise a text you were just
+                 * writing could be replaced by the version from before it. */
+                flushEditor();
+                const local = localSnapshot();
+                let merged = local, remoteSnap = null, newerElsewhere = false, needPush, sig = null;
+                if (remote && remote.unchanged) {
+                    // the other side still has exactly what the last sync left there: only send what changed here since
+                    sig = syncSig(local);
+                    needPush = sig !== p.synced.sig;
+                } else {
+                    // the file was written by a newer Remmin: only take its changes, never overwrite it with this older version
+                    newerElsewhere = !!(remote && remote.data && !Array.isArray(remote.data) && typeof remote.data.appBuild === 'string' && remote.data.appBuild > APP_BUILD);
+                    if (newerElsewhere && !warnedOldVersion) {
+                        warnedOldVersion = true;
+                        toast('Remmin was updated on another device: reload this page (Ctrl+F5) to get the new version. Until then this device only fetches.', { persistent: true, key: 'old-version', buttons: [{ label: 'Reload', onClick: () => location.reload() }] });
+                    }
+                    if (remote) {
+                        remoteSnap = normalizeSnapshot(remote.data);
+                        merged = mergeSnapshots(local, remoteSnap);
+                        p.cfg().remoteUpdatedAt = remoteSnap.updatedAt;
+                    }
+                    if (!sameSnapshot(merged, local)) {
+                        applySnapshot(merged);
+                        pulled = true;
+                    }
+                    needPush = !newerElsewhere && (!remote || !!remote.forcePush || !sameSnapshot(merged, remoteSnap));
+                    // what this sync leaves on the other side (taken now, before anything can be edited again)
+                    if (p.quickCheck && !newerElsewhere) sig = syncSig(merged);
                 }
-                let merged = local;
-                let remoteSnap = null;
-                if (remote) {
-                    remoteSnap = normalizeSnapshot(remote.data);
-                    merged = mergeSnapshots(local, remoteSnap);
-                    p.cfg().remoteUpdatedAt = remoteSnap.updatedAt;
-                }
-                if (snapshotKey(merged) !== snapshotKey(local)) {
-                    applySnapshot(merged);
-                    pulled = true;
-                }
-                if (!newerElsewhere && (!remote || remote.forcePush || snapshotKey(merged) !== snapshotKey(remoteSnap))) {
+                let rev = remote ? remote.rev : null;
+                if (needPush) {
                     // safety: many pushes in a short time means something keeps undoing them: pause auto-sync
                     const now = Date.now();
                     pushTimes = pushTimes.filter((t) => now - t < 3 * 60000);
@@ -18071,17 +18144,19 @@ RemminStore.ready.then(() => {
                     }
                     pushTimes.push(now);
                     updateGithubStatus(`${p.label}: pushing…`);
+                    // let the page breathe (draw your stroke, show your typing) before the push is put together
+                    await new Promise((r) => setTimeout(r, 0));
                     try {
-                        p.setRev(await p.push(merged, remote && remote.rev));
+                        rev = await p.push(merged, rev);
                         pushed = true;
                     } catch (err) {
                         // Someone else pushed in between: fetch again and retry
-                        if (p.isConflict(err)) continue;
+                        if (p.isConflict(err)) { p.synced = null; continue; }
                         throw err;
                     }
-                } else {
-                    p.setRev(remote.rev);
                 }
+                p.setRev(rev);
+                p.synced = sig != null && rev ? { rev, sig, cfg: p.cfg() } : null;
                 p.cfg().lastSyncAt = new Date().toISOString();
                 p.save();
                 updateGithubStatus();

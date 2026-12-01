@@ -16343,7 +16343,7 @@ RemminStore.ready.then(() => {
             try {
                 const blob = await dictateWithModels(svc, 'tts', DICTATE_TTS, (model) => dictateFetch(svc, '/audio/speech', {
                     model, voice: opts.voice || cfg.voice, input: text.slice(0, 4000), response_format: 'mp3',
-                    ...(model === 'gpt-4o-mini-tts' ? { instructions: 'Speak like a friendly, calm personal assistant.' } : {})
+                    ...(model === 'gpt-4o-mini-tts' ? { instructions: 'Speak like a friendly, calm personal assistant, in the language of the text with a native accent.' } : {})
                 }, undefined, true));
                 if (token !== dictSpeech.token) return; // stopped meanwhile
                 if (!dictSpeech.el) dictSpeech.el = new Audio();
@@ -16455,7 +16455,9 @@ RemminStore.ready.then(() => {
             '"Friday next week", "volgende week vrijdag", "Freitag nächste Woche" = the Friday marked "next week". "This Friday" / "deze vrijdag" = the Friday marked "this week" (if it has passed: the first one after today).',
             '"Tomorrow" = the day marked tomorrow, "the day after tomorrow" / "overmorgen" = in 2 days, "in two weeks" = 14 days after today. "This weekend" = the coming Saturday and Sunday.',
             `Folders: ${folders.length ? folders.join(', ') : '(none)'}`,
-            'Answer with only a JSON object: {"actions": [...], "reply": "...", "lang": "nl"}  ("lang": the language the user spoke, as a 2-letter code)',
+            'Answer with only a JSON object: {"lang": "xx", "actions": [...], "reply": "..."}',
+            'LANGUAGE: first decide which language the user\'s own words are in. These instructions, the examples and the date line come from the app and are in English: they don\'t count. Put the ISO 639-1 code in "lang" ("en", "nl", "de", "fr", "es", …).',
+            'Write "reply" and every "title" and "text" in exactly that language, including day and month names. An English command gets an English reply, a Dutch command a Dutch reply, and so on: never switch languages.',
             'Actions:',
             '1. {"type":"plan","title":string,"text":string|null,"date":"YYYY-MM-DD","time":"HH:MM"|null,"endTime":"HH:MM"|null,"durationMinutes":number|null,"alarm":boolean,"folder":string|null,"past":boolean}',
             '   A note in the calendar: for anything with a day or time (appointments, reminders, deadlines, birthdays). "alarm": true when the user asks to be reminded, woken or alerted.',
@@ -16466,13 +16468,17 @@ RemminStore.ready.then(() => {
             'Rules: "title" is short (at most about 8 words), in the language the user spoke, starting with a capital; longer details, lists and dictated text go in "text".',
             '"folder" is exactly one of the folder names above when the user names a folder (match loosely), otherwise null. Times are 24-hour.',
             'Several requests in one command give several actions. If the command is unclear or asks for something else, give "actions": [] and say so in "reply".',
-            '"reply" is one short, friendly sentence in the language the user spoke, saying what was done.'
+            '"reply" is one short, friendly sentence in the "lang" language, saying what was done.'
         ].join('\n');
     }
     async function dictateInterpret(svc, text) {
         const data = await dictateWithModels(svc, 'chat', svc.chatModels, (model) => dictateFetch(svc, '/chat/completions', {
             model,
-            messages: [{ role: 'system', content: dictatePrompt() }, { role: 'user', content: `(Today is ${dictateToday()}.)\n${text}` }],
+            messages: [
+                { role: 'system', content: dictatePrompt() },
+                { role: 'system', content: `Today is ${dictateToday()}. The next message is the user's command, in their own language.` },
+                { role: 'user', content: text }
+            ],
             response_format: { type: 'json_object' }
         }));
         const raw = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
@@ -16562,6 +16568,17 @@ RemminStore.ready.then(() => {
         }
         return out;
     }
+    // "nl" → "Dutch" (to name the language in the prompt)
+    function dictateLangName(code) {
+        if (!code) return '';
+        try { return new Intl.DisplayNames(['en'], { type: 'language' }).of(code) || ''; } catch (_) { return ''; }
+    }
+    function dictateLangRule(lang) {
+        const name = dictateLangName(lang);
+        return name
+            ? `LANGUAGE: answer only in ${name} ("${lang}"), the language of the question. Also translate the day and month names of the entries (they are in English) into ${name}.`
+            : 'LANGUAGE: answer in exactly the language of the user\'s question. The entries and these instructions are in English: translate day and month names into the language of the question.';
+    }
     async function dictateAnswer(svc, question, agenda, lang) {
         const data = await dictateWithModels(svc, 'chat', svc.chatModels, (model) => dictateFetch(svc, '/chat/completions', {
             model,
@@ -16571,7 +16588,7 @@ RemminStore.ready.then(() => {
                     `TODAY is ${dictateToday()}.`,
                     'It is read aloud and shown as text: plain sentences, no markdown, no lists with dashes, short (at most about 4 sentences; with many entries, mention the most important and say how many there are).',
                     'Say days the natural way ("on Friday", "tomorrow"), times as they are written (14:00). A "memo" is a small reminder without a fixed time. If nothing is planned, say so kindly.',
-                    `Answer in the language of the question${lang ? ` (${lang})` : ''}.`,
+                    dictateLangRule(lang),
                     `Entries (JSON): ${JSON.stringify(agenda)}`
                 ].join('\n') },
                 { role: 'user', content: question }
@@ -16625,7 +16642,8 @@ RemminStore.ready.then(() => {
             if (state.prefs.activeTab === 'calendar') renderCalendar();
         }
         const agendas = actions.filter((a) => a && a.type === 'agenda');
-        return { reply, agendas, lang: out && typeof out.lang === 'string' ? out.lang.slice(0, 8) : '', parts: parts.join('') };
+        const lang = out && typeof out.lang === 'string' && /^[a-z]{2,3}(?:-[a-z]{2})?$/i.test(out.lang.trim()) ? out.lang.trim().toLowerCase() : '';
+        return { reply, agendas, lang, parts: parts.join('') };
     }
     // the answer (shown big, and read aloud) and below it what was done / found
     function dictateShow(reply, parts, lang) {

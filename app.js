@@ -11401,18 +11401,17 @@ RemminStore.ready.then(() => {
 
 
     /* ---------------- 🎙 Record Meeting: a long recording in pieces of 2 minutes, each with its text ----------------
-     * note.meeting = { sessions: [{ id, start: ms, recs: [{ id, off, dur, src: 'media:…', text, ts, err }] }] }
-     *   off: seconds from the start of the session, dur: seconds;
-     *   ts: 'ok' (has text) | 'empty' (no speech heard) | 'err' (err: why) | absent (no text yet).
+     * note.meeting = { sessions: [{ id, start: ms, recs: [{ id, off, dur, src: 'media:…', segs, text, ts, err }], voices, names }] }
+     *   off: seconds from the start of the session, dur: seconds; segs: what was said, per speaker (see below);
+     *   ts: 'ok' (has text) | 'empty' (no speech heard) | 'err' (err: why) | absent (no text yet);
+     *   voices: [{ n, ref: 'media:…' }] a few seconds of each speaker; names: { n: 'Name' } given by the user.
      * One press records until Stop. Every 2 minutes the next piece starts on the same microphone stream just
      * before the previous one stops, so nothing is lost in between. Each piece is saved as audio (synced with the
      * note) and turned into text with the speech to text of AI settings (the user's own OpenAI or Mistral key).
-     * The window shows the time from the start on the left (a mark every 15 s, the minutes written) and every
-     * piece at the time it began, with its text under the player. */
+     * The window shows the pieces under each other with the time from the start on the left (a mark every 15 s,
+     * the minutes written); under each piece what was said: ▷ time, speaker, text. */
     const MTG_SEG_MS = 2 * 60 * 1000;
-    const MTG_PX = 2.4;     // pixels per second: 15 s = 36 px, 1 minute = 144 px, a piece of 2 minutes = 288 px
-    const MTG_MIN_H = 108;  // a short (last) piece still has room for its player
-    const MTG_PAD = 24;     // room under the last piece
+    const MTG_PX = 2.4;     // at least this many pixels per second: 15 s = 36 px, a piece of 2 minutes = 288 px
     const mtg = { noteId: null, sessionId: null, sessionStart: 0, stream: null, cur: null, timer: null, wake: null, starting: false };
     const mtgBusy = new Set(); // pieces being turned into text now (this visit only: never saved as "busy")
     const meetingRead = (note) => (note && note.meeting && Array.isArray(note.meeting.sessions) ? note.meeting.sessions.filter((s) => s && s.id) : []);
@@ -11570,99 +11569,239 @@ RemminStore.ready.then(() => {
     // closing the page while recording loses the piece that is being recorded: ask first
     window.addEventListener('beforeunload', (e) => { if (mtg.stream) { e.preventDefault(); e.returnValue = ''; } });
 
-    /* ---- speech to text (AI settings) ---- */
-    async function mtgTranscribe(noteId, sessionId, recId, blob) {
-        let f = mtgFind(noteId, sessionId, recId);
-        if (!f || !f.rec) { mtgBusy.delete(recId); return; }
-        const svc = dictateService();
-        if (!svc) {
+    /* ---- speech to text with speakers (AI settings) ----
+     * OpenAI: gpt-4o-transcribe-diarize. The first time a voice is heard, a few seconds of it are kept
+     * (session.voices, at most 4) and sent with the next pieces, so "Speaker 1" stays the same person through the
+     * whole meeting. Mistral: Voxtral with diarize (its speakers are numbered per piece).
+     * When speakers can't be told apart (e.g. the key may not use that model), the plain text comes back as one part.
+     * A piece: rec.segs = [{ s, e: seconds in the piece, sp: speaker number (0 = unknown), t: text }] */
+    const MTG_DIARIZE = { openai: ['gpt-4o-transcribe-diarize'], mistral: ['voxtral-mini-transcribe-3', 'voxtral-mini-latest'] };
+    const MTG_MAX_VOICES = 4;
+    const MTG_COLORS = ['#f4511e', '#a855f7', '#0ea5e9', '#22c55e', '#eab308', '#ec4899', '#14b8a6', '#f97316'];
+    const mtgQueues = new Map(); // session id → its transcriptions, one after the other (they share the voices)
+    const mtgVoiceList = (session) => (session && Array.isArray(session.voices) ? session.voices.filter((v) => v && v.n > 0 && isMediaRef(v.ref)) : []);
+    const mtgSpeakerName = (session, n) => {
+        const v = session && session.names && typeof session.names === 'object' ? session.names[n] : '';
+        return typeof v === 'string' && v.trim() ? v.trim() : `Speaker ${n}`;
+    };
+    const mtgSegs = (r) => (Array.isArray(r.segs) && r.segs.length ? r.segs.filter((g) => g && g.t)
+        : r.ts === 'ok' && r.text ? [{ s: 0, e: 0, sp: 0, t: r.text }] : []); // (pieces from before speakers)
+    const mtgExt = (blob) => { const t = blob.type || ''; return /mp4|aac|m4a/.test(t) ? 'm4a' : /ogg/.test(t) ? 'ogg' : /wav/.test(t) ? 'wav' : /mpeg|mp3/.test(t) ? 'mp3' : 'webm'; };
+    // a failure that trying without speakers won't solve (key, credit, network, stopped)
+    const mtgHardError = (err) => err instanceof TypeError || (err && (err.name === 'AbortError' || err.status === 401 || err.status === 429 || /credit|billing|quota/i.test(err.message || '')));
+    // voices: [{ n, data: 'data:audio/wav;base64,…' }] → { segs: [{ s, e, who, t }], refs: whether the voices were used }
+    async function mtgSpeech(svc, blob, voices) {
+        const form = (model) => {
+            const f = new FormData();
+            f.append('file', blob, `meeting.${mtgExt(blob)}`); // the services recognise the format by its extension
+            f.append('model', model);
+            return f;
+        };
+        for (const vs of voices.length ? [voices, []] : [[]]) {
+            try {
+                const out = await dictateWithModels(svc, 'diarize', MTG_DIARIZE[svc.id] || [], (model) => {
+                    const f = form(model);
+                    if (svc.id === 'openai') {
+                        f.append('response_format', 'diarized_json');
+                        f.append('chunking_strategy', 'auto');
+                        vs.forEach((v) => { f.append('known_speaker_names[]', `S${v.n}`); f.append('known_speaker_references[]', v.data); });
+                    } else {
+                        f.append('diarize', 'true');
+                        f.append('timestamp_granularities', 'segment');
+                    }
+                    return dictateFetch(svc, '/audio/transcriptions', f, null); // (not stopped by closing Dictate)
+                });
+                const segs = (out && Array.isArray(out.segments) ? out.segments : []).map((g) => ({
+                    s: Math.max(0, +g.start || 0), e: Math.max(0, +g.end || 0),
+                    who: String(g.speaker != null ? g.speaker : g.speaker_id != null ? g.speaker_id : ''), t: String(g.text || '').trim()
+                })).filter((g) => g.t);
+                if (segs.length) return { segs, refs: vs.length > 0 };
+                const text = String((out && out.text) || '').trim();
+                return { segs: text ? [{ s: 0, e: 0, who: '', t: text }] : [], refs: false };
+            } catch (err) {
+                if (mtgHardError(err)) throw err;
+                // a refused voice clip or model: next with fewer extras
+            }
+        }
+        const out = await dictateWithModels(svc, 'stt', svc.sttModels, (model) => dictateFetch(svc, '/audio/transcriptions', form(model), null));
+        const text = String((out && out.text) || '').trim();
+        return { segs: text ? [{ s: 0, e: 0, who: '', t: text }] : [], refs: false };
+    }
+    // the labels of the service ("S2", "A", "speaker_1") → the speaker numbers of this meeting
+    function mtgNumberSpeakers(session, segs, known) {
+        const used = new Set(mtgVoiceList(session).map((v) => v.n));
+        mtgRecs(session).forEach((r) => (Array.isArray(r.segs) ? r.segs : []).forEach((g) => { if (g && g.sp > 0) used.add(g.sp); }));
+        // with voices: new voices get the next free number; without: numbered in the order they speak
+        let next = known.size ? Math.max(0, ...used) + 1 : 1;
+        const map = new Map();
+        segs.forEach((g) => {
+            const m = /^S(\d+)$/.exec(g.who);
+            if (!g.who) g.sp = 0;
+            else if (m && known.has(+m[1])) g.sp = +m[1];
+            else { if (!map.has(g.who)) map.set(g.who, next++); g.sp = map.get(g.who); }
+        });
+    }
+    // a few seconds of each new voice (16 kHz mono WAV, 2–10 s), to recognise it in the next pieces
+    async function mtgVoiceClips(blob, segs, have, room) {
+        const best = new Map();
+        segs.forEach((g) => {
+            if (!(g.sp > 0) || have.has(g.sp) || g.e - g.s < 2.4) return;
+            const cur = best.get(g.sp);
+            if (!cur || g.e - g.s > cur.e - cur.s) best.set(g.sp, g);
+        });
+        const want = [...best.values()].slice(0, room);
+        if (!want.length) return [];
+        const AC = window.AudioContext || window.webkitAudioContext, OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+        if (!AC || !OAC) return [];
+        const ctx = new AC();
+        let buf;
+        try { buf = await ctx.decodeAudioData(await blob.arrayBuffer()); } finally { ctx.close().catch(() => {}); }
+        const out = [];
+        for (const g of want) {
+            const from = Math.min(g.s + 0.15, buf.duration), to = Math.min(g.e, g.s + 9.5, buf.duration);
+            if (to - from < 2.1) continue;
+            const rate = 16000, off = new OAC(1, Math.round((to - from) * rate), rate);
+            const src = off.createBufferSource();
+            src.buffer = buf;
+            src.connect(off.destination);
+            src.start(0, from, to - from);
+            const pcm = (await off.startRendering()).getChannelData(0);
+            const ab = new ArrayBuffer(44 + pcm.length * 2), v = new DataView(ab);
+            const str = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+            str(0, 'RIFF'); v.setUint32(4, 36 + pcm.length * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
+            v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true);
+            v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, 'data'); v.setUint32(40, pcm.length * 2, true);
+            for (let i = 0; i < pcm.length; i++) v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, pcm[i])) * 0x7fff, true);
+            out.push({ n: g.sp, ref: mediaIdFor(await blobToDataUrl(new Blob([ab], { type: 'audio/wav' }))) });
+        }
+        return out;
+    }
+    function mtgTranscribe(noteId, sessionId, recId, blob) {
+        if (!dictateService()) {
             mtgBusy.delete(recId);
             renderMeeting();
             toast('Enter your OpenAI or Mistral key in AI settings to turn the recording into text');
             openSettings('dictate');
             return;
         }
-        if (!blob) {
-            const data = mediaData(f.rec.src);
-            if (!data) { toast('This audio is not on this device yet'); return; }
-            blob = dataUrlToBlob(data);
-        }
         mtgBusy.add(recId);
         renderMeeting();
-        let text = '', err = '';
-        try {
-            const t = blob.type || '';
-            const ext = /mp4|aac|m4a/.test(t) ? 'm4a' : /ogg/.test(t) ? 'ogg' : /wav/.test(t) ? 'wav' : /mpeg|mp3/.test(t) ? 'mp3' : 'webm';
-            const out = await dictateWithModels(svc, 'stt', svc.sttModels, (model) => {
-                const form = new FormData();
-                form.append('file', blob, `meeting.${ext}`); // the services recognise the format by its extension
-                form.append('model', model);
-                return dictateFetch(svc, '/audio/transcriptions', form, null); // (not stopped by closing Dictate)
-            });
-            text = String((out && out.text) || '').trim();
-        } catch (e) {
+        const run = (mtgQueues.get(sessionId) || Promise.resolve()).then(() => mtgTranscribeNow(noteId, sessionId, recId, blob));
+        const tail = run.catch(() => {});
+        mtgQueues.set(sessionId, tail);
+        tail.then(() => { if (mtgQueues.get(sessionId) === tail) mtgQueues.delete(sessionId); });
+    }
+    async function mtgTranscribeNow(noteId, sessionId, recId, blob) {
+        const svc = dictateService();
+        let f = mtgFind(noteId, sessionId, recId);
+        const done = () => { mtgBusy.delete(recId); renderMeeting(); };
+        if (!f || !f.rec || !svc) { done(); return; }
+        if (!blob) {
+            const data = mediaData(f.rec.src);
+            if (!data) { done(); toast('This audio is not on this device yet'); return; }
+            blob = dataUrlToBlob(data);
+        }
+        const voices = svc.id === 'openai' ? mtgVoiceList(f.session).slice(0, MTG_MAX_VOICES).map((v) => ({ n: v.n, data: mediaData(v.ref) })).filter((v) => v.data) : [];
+        let res = null, err = '', clips = [];
+        try { res = await mtgSpeech(svc, blob, voices); } catch (e) {
             err = e instanceof TypeError ? dictateBlockedMsg(svc, 'audio') : (e && e.message) || 'Could not turn this into text';
+        }
+        f = mtgFind(noteId, sessionId, recId);
+        if (res && f) {
+            mtgNumberSpeakers(f.session, res.segs, new Set(res.refs ? voices.map((v) => v.n) : []));
+            const have = new Set(mtgVoiceList(f.session).map((v) => v.n));
+            if (svc.id === 'openai' && have.size < MTG_MAX_VOICES) {
+                try { clips = await mtgVoiceClips(blob, res.segs, have, MTG_MAX_VOICES - have.size); } catch (_) { clips = []; } // (only the next pieces miss them)
+            }
         }
         mtgBusy.delete(recId);
         f = mtgFind(noteId, sessionId, recId);
         if (!f || !f.rec) { renderMeeting(); return; }
-        if (err) { f.rec.ts = 'err'; f.rec.err = err.slice(0, 400); } else { f.rec.text = text; f.rec.ts = text ? 'ok' : 'empty'; delete f.rec.err; }
+        if (err) { f.rec.ts = 'err'; f.rec.err = err.slice(0, 400); } else {
+            const r2 = (x) => Math.round(x * 100) / 100;
+            f.rec.segs = res.segs.map((g) => ({ s: r2(g.s), e: r2(g.e), sp: g.sp || 0, t: g.t }));
+            f.rec.text = res.segs.map((g) => g.t).join(' ');
+            f.rec.ts = res.segs.length ? 'ok' : 'empty';
+            delete f.rec.err;
+            if (clips.length) {
+                if (!Array.isArray(f.session.voices)) f.session.voices = [];
+                clips.forEach((c) => { if (mtgVoiceList(f.session).length < MTG_MAX_VOICES && !f.session.voices.some((v) => v && v.n === c.n)) f.session.voices.push(c); });
+            }
+        }
         touch(f.note);
         renderMeeting();
     }
 
-    /* ---- the window ---- */
-    const mtgLabels = (from, to) => {
+    /* ---- the window: the pieces under each other, the time on the left (a mark every 15 s, the minutes written) ---- */
+    // the marks of the time axis next to a piece: where they are in the piece (a longer text stretches the piece)
+    function mtgTicksHtml(off, dur, live) {
         let html = '';
-        for (let m = from; m < to; m++) html += `<span class="mtg-lab" style="top:${m * 60 * MTG_PX}px">${m} min</span>`;
+        for (let t = Math.ceil(off / 15 - 1e-6) * 15; t < off + dur - 1e-6; t += 15) {
+            const pos = live ? `${Math.round((t - off) * MTG_PX)}px` : `${(((t - off) / dur) * 100).toFixed(3)}%`;
+            const minute = t % 60 === 0;
+            html += `<span class="mtg-tick${minute ? ' minute' : ''}" style="top:${pos}"></span>`;
+            if (minute) html += `<span class="mtg-lab" style="top:${pos}">${t / 60} min</span>`;
+        }
         return html;
-    };
-    const mtgLabelCount = (h) => Math.floor((h - MTG_PAD) / (60 * MTG_PX)) + 1;
+    }
+    function mtgLineHtml(session, off, g) {
+        const sp = +g.sp || 0;
+        const who = sp ? `<button type="button" class="mtg-who" data-act="name" data-sp="${sp}" title="Give this speaker a name">
+                <span class="mtg-badge" style="background:${MTG_COLORS[(sp - 1) % MTG_COLORS.length]}">S${sp}</span>${escapeHtml(mtgSpeakerName(session, sp))}</button>` : '';
+        return `<div class="mtg-line" data-s="${Math.max(0, +g.s || 0)}">
+            <button type="button" class="mtg-play" data-act="play" title="Play from here">▷</button>
+            <span class="mtg-at">${mtgLen(off + (+g.s || 0))}</span>
+            <div class="mtg-say">${who}<div class="mtg-words">${escapeHtml(String(g.t || ''))}</div></div>
+        </div>`;
+    }
     function mtgRecHtml(s, r) {
-        const off = Math.max(0, +r.off || 0), dur = Math.max(0, +r.dur || 0);
-        const top = Math.round(off * MTG_PX), h = Math.max(MTG_MIN_H, Math.round(dur * MTG_PX));
+        const off = Math.max(0, +r.off || 0), dur = Math.max(0.5, +r.dur || 0);
         const id = escapeHtml(String(r.id));
-        const text = mtgBusy.has(r.id) ? '<div class="mtg-text dim">Turning the speech into text…</div>'
-            : r.ts === 'ok' && r.text ? `<div class="mtg-text">${escapeHtml(String(r.text))}</div>`
-                : r.ts === 'empty' ? '<div class="mtg-text dim">(no speech heard)</div>'
-                    : r.ts === 'err' ? `<div class="mtg-text err">${escapeHtml(String(r.err || 'Could not turn this into text'))} <button type="button" class="link-btn" data-act="tr">Try again</button></div>`
-                        : '<div class="mtg-text dim">No text yet · <button type="button" class="link-btn" data-act="tr">Make text</button></div>';
-        return `<div class="mtg-rec" data-id="${id}" style="top:${top}px;height:${h}px">
-            <div class="mtg-rhead"><span class="mtg-clock">${mtgClock((+s.start || 0) + off * 1000)}</span><span class="mtg-dur">${mtgLen(dur)}</span>
-                <span class="mtg-racts">
-                    ${r.ts === 'ok' && r.text ? '<button type="button" class="mtg-act" data-act="copy" title="Copy the text">📋</button>' : ''}
-                    <button type="button" class="mtg-act" data-act="tr" title="Make the text again">↻</button>
-                    <button type="button" class="mtg-act" data-act="dl" title="Download the audio">⬇</button>
-                    <button type="button" class="mtg-act danger" data-act="del" title="Delete this piece">🗑</button>
-                </span></div>
-            <audio controls preload="metadata" data-id="${id}" data-ref="${escapeHtml(String(r.src || ''))}"></audio>
-            ${text}
+        const segs = mtgSegs(r);
+        const body = mtgBusy.has(r.id) ? '<div class="mtg-note">Turning the speech into text…</div>'
+            : segs.length ? `<div class="mtg-lines">${segs.map((g) => mtgLineHtml(s, off, g)).join('')}</div>`
+                : r.ts === 'empty' ? '<div class="mtg-note">(no speech heard)</div>'
+                    : r.ts === 'err' ? `<div class="mtg-note err">${escapeHtml(String(r.err || 'Could not turn this into text'))} <button type="button" class="link-btn" data-act="tr">Try again</button></div>`
+                        : '<div class="mtg-note">No text yet · <button type="button" class="link-btn" data-act="tr">Make text</button></div>';
+        return `<div class="mtg-row" style="min-height:${Math.round(dur * MTG_PX)}px">
+            <div class="mtg-axis">${mtgTicksHtml(off, dur, false)}</div>
+            <div class="mtg-rec" data-id="${id}">
+                <div class="mtg-rhead"><span class="mtg-clock">${mtgClock((+s.start || 0) + off * 1000)}</span><span class="mtg-dur">${mtgLen(off)} – ${mtgLen(off + dur)}</span>
+                    <audio controls preload="metadata" data-id="${id}" data-ref="${escapeHtml(String(r.src || ''))}"></audio>
+                    <span class="mtg-racts">
+                        ${segs.length ? '<button type="button" class="mtg-act" data-act="copy" title="Copy the text">📋</button>' : ''}
+                        <button type="button" class="mtg-act" data-act="tr" title="Make the text again">↻</button>
+                        <button type="button" class="mtg-act" data-act="dl" title="Download the audio">⬇</button>
+                        <button type="button" class="mtg-act danger" data-act="del" title="Delete this piece">🗑</button>
+                    </span></div>
+                ${body}
+            </div>
         </div>`;
     }
     function mtgSessionHtml(note, s) {
         const live = !!mtg.stream && mtg.noteId === note.id && mtg.sessionId === s.id && !!mtg.cur;
         const recs = mtgRecs(s);
         const end = recs.reduce((m, r) => Math.max(m, (+r.off || 0) + (+r.dur || 0)), 0);
-        const last = recs.length ? (+recs[recs.length - 1].off || 0) * MTG_PX + MTG_MIN_H : 0;
-        const liveTop = live ? Math.round((mtg.cur.start - mtg.sessionStart) / 1000 * MTG_PX) : 0;
-        const h = Math.ceil(Math.max(end * MTG_PX, last, live ? liveTop + MTG_MIN_H : 0, 2 * 60 * MTG_PX)) + MTG_PAD;
-        const hasText = recs.some((r) => r.ts === 'ok' && r.text);
+        const liveOff = live ? (mtg.cur.start - mtg.sessionStart) / 1000 : 0;
+        const hasText = recs.some((r) => mtgSegs(r).length);
         return `<section class="mtg-session${live ? ' live' : ''}" data-id="${escapeHtml(String(s.id))}">
             <div class="mtg-shead">
                 <span class="mtg-stitle">🎙 ${escapeHtml(mtgDay(+s.start || 0))}</span>
                 <span class="mtg-slen">${live ? '' : mtgLen(end)}</span>
                 <span class="mtg-sacts">
-                    ${hasText ? '<button type="button" class="tool-btn" data-act="copyall" title="Copy all the text of this meeting, with the times">📋 Copy text</button>' : ''}
+                    ${hasText ? '<button type="button" class="tool-btn" data-act="copyall" title="Copy all the text of this meeting, with the times and speakers">📋 Copy text</button>' : ''}
                     ${live ? '' : '<button type="button" class="mtg-act danger" data-act="delsession" title="Delete this meeting recording">🗑</button>'}
                 </span>
             </div>
-            <div class="mtg-time" style="height:${h}px">
-                <div class="mtg-axis">${mtgLabels(0, mtgLabelCount(h))}</div>
-                <div class="mtg-track">${recs.map((r) => mtgRecHtml(s, r)).join('')}${live ? `<div class="mtg-rec mtg-live" style="top:${liveTop}px;height:${MTG_MIN_H}px">
+            ${recs.map((r) => mtgRecHtml(s, r)).join('')}
+            ${live ? `<div class="mtg-row live">
+                <div class="mtg-axis">${mtgTicksHtml(liveOff, MTG_SEG_MS / 1000, true)}</div>
+                <div class="mtg-rec mtg-live">
                     <div class="mtg-rhead"><span class="mtg-dot"></span><span class="mtg-clock">${mtgClock(mtg.cur.start)}</span><span class="mtg-dur mtg-live-dur">0:00</span></div>
-                    <div class="mtg-text dim">Recording… the audio and its text come here when this piece is done (after 2 minutes, or when you press Stop)</div>
-                </div><div class="mtg-now"></div>` : ''}</div>
-            </div>
+                    <div class="mtg-note">Recording… the audio and its text come here when this piece is done (after 2 minutes, or when you press Stop)</div>
+                </div>
+                <div class="mtg-now"></div>
+            </div>` : recs.length ? '' : '<div class="mtg-note">Nothing was recorded</div>'}
         </section>`;
     }
     function renderMeetingBar() {
@@ -11676,7 +11815,7 @@ RemminStore.ready.then(() => {
         $('modeMeeting').classList.toggle('recording', here);
         const svc = dictateService();
         $('mtgStatus').innerHTML = mtg.stream ? '<span class="mtg-stime"></span>'
-            : svc ? `Records in pieces of 2 minutes, one right after the other, until you press Stop. Each piece gets its text (${escapeHtml(svc.name)}).`
+            : svc ? `Records in pieces of 2 minutes, one right after the other, until you press Stop. Each piece gets its text, per speaker (${escapeHtml(svc.name)}).`
                 : 'Records in pieces of 2 minutes, one right after the other. For the text under each piece: <button type="button" class="link-btn" data-act="settings">enter your OpenAI or Mistral key</button>';
         updateMeetingLive();
     }
@@ -11692,23 +11831,23 @@ RemminStore.ready.then(() => {
         if (!sessions.length) {
             list.innerHTML = `<div class="mtg-empty"><div class="mtg-empty-icon">🎙</div>
                 <div>Press <b>Start Meeting Recording</b>: it records in pieces of 2 minutes, one right after the other, until you press Stop.</div>
-                <div>Each piece appears here at the time it started, with its text under it.</div></div>`;
+                <div>Each piece appears here at the time it started, with what was said under it, per speaker.</div></div>`;
             return;
         }
         list.innerHTML = sessions.map((s) => mtgSessionHtml(note, s)).join('');
         list.querySelectorAll('audio[data-id]').forEach((a) => {
             const old = players.get(a.dataset.id);
-            if (old && old.dataset.ref === a.dataset.ref) { a.replaceWith(old); return; }
+            if (old && old.dataset.ref === a.dataset.ref) { a.replaceWith(old); mtgMarkPlaying(old); return; }
             mediaUrl(a.dataset.ref).then((url) => { a.src = url; }, () => {
-                const miss = document.createElement('div');
-                miss.className = 'mtg-text dim';
+                const miss = document.createElement('span');
+                miss.className = 'mtg-note';
                 miss.textContent = 'This audio is not on this device yet';
                 a.replaceWith(miss);
             });
         });
         updateMeetingLive();
     }
-    // while recording: the clock, the growing piece, the "now" line and the time axis
+    // while recording: the clock and the growing piece with the "now" line under it
     function updateMeetingLive() {
         if (!mtg.cur) return;
         const now = Date.now(), at = (now - mtg.sessionStart) / 1000, el = (now - mtg.cur.start) / 1000;
@@ -11716,21 +11855,35 @@ RemminStore.ready.then(() => {
         if (st) st.innerHTML = `<span class="mtg-dot"></span>Recording ${mtgLen(at)} · next piece in ${mtgLen(Math.max(0, MTG_SEG_MS / 1000 - el) + 0.99)}`;
         const sec = document.querySelector('#mtgList .mtg-session.live');
         if (!sec) return;
-        const box = sec.querySelector('.mtg-live');
-        if (box) {
-            box.style.height = `${Math.max(MTG_MIN_H, Math.round(el * MTG_PX))}px`;
-            box.querySelector('.mtg-live-dur').textContent = mtgLen(el);
+        const row = sec.querySelector('.mtg-row.live');
+        if (row) {
+            row.style.minHeight = `${Math.round(el * MTG_PX)}px`;
+            row.querySelector('.mtg-live-dur').textContent = mtgLen(el);
         }
-        const line = sec.querySelector('.mtg-now');
-        if (line) line.style.top = `${Math.round(at * MTG_PX)}px`;
         sec.querySelector('.mtg-slen').textContent = mtgLen(at);
-        const time = sec.querySelector('.mtg-time');
-        const need = Math.ceil(Math.max(at * MTG_PX, (mtg.cur.start - mtg.sessionStart) / 1000 * MTG_PX + MTG_MIN_H)) + MTG_PAD;
-        const h = Math.max(parseFloat(time.style.height) || 0, need);
-        time.style.height = `${h}px`;
-        const axis = sec.querySelector('.mtg-axis'), have = axis.children.length, want = mtgLabelCount(h);
-        if (want > have) axis.insertAdjacentHTML('beforeend', mtgLabels(have, want));
     }
+    // the part that is playing: its text in colour, its ▷ a pause button
+    function mtgMarkPlaying(audio) {
+        const rec = audio.closest && audio.closest('.mtg-rec');
+        if (!rec) return;
+        const lines = [...rec.querySelectorAll('.mtg-line')];
+        const t = audio.currentTime;
+        let cur = null;
+        if (!audio.paused && !audio.ended) lines.forEach((l) => { if (+l.dataset.s <= t + 0.05) cur = l; });
+        lines.forEach((l) => {
+            const on = l === cur;
+            l.classList.toggle('playing', on);
+            const b = l.querySelector('.mtg-play');
+            b.textContent = on ? '❚❚' : '▷';
+            b.title = on ? 'Pause' : 'Play from here';
+        });
+    }
+    ['timeupdate', 'play', 'pause', 'ended', 'seeked'].forEach((ev) => $('mtgList').addEventListener(ev, (e) => {
+        if (e.target.tagName !== 'AUDIO') return;
+        // one at a time
+        if (ev === 'play') $('mtgList').querySelectorAll('audio').forEach((a) => { if (a !== e.target && !a.paused) a.pause(); });
+        mtgMarkPlaying(e.target);
+    }, true));
 
     $('mtgRecBtn').addEventListener('click', () => { if (mtg.stream) stopMeeting(); else startMeeting(); });
     $('mtgStatus').addEventListener('click', (e) => { if (e.target.closest('[data-act="settings"]')) openSettings('dictate'); });
@@ -11738,6 +11891,7 @@ RemminStore.ready.then(() => {
         if (!navigator.clipboard || !navigator.clipboard.writeText) { toast('Could not copy'); return; }
         navigator.clipboard.writeText(text).then(() => toast('Text copied'), () => toast('Could not copy'));
     };
+    const mtgPlain = (session, r) => mtgSegs(r).map((g) => `[${mtgLen((+r.off || 0) + (+g.s || 0))}]${g.sp > 0 ? ` ${mtgSpeakerName(session, g.sp)}:` : ''} ${g.t}`).join('\n');
     $('mtgList').addEventListener('click', async (e) => {
         const b = e.target.closest('[data-act]');
         const sec = b && b.closest('.mtg-session');
@@ -11749,8 +11903,18 @@ RemminStore.ready.then(() => {
         if (!f) return;
         const act = b.dataset.act;
         if (act === 'copyall') {
-            const lines = mtgRecs(f.session).filter((r) => r.ts === 'ok' && r.text).map((r) => `[${mtgClock(f.session.start + (+r.off || 0) * 1000)}] ${r.text}`);
-            mtgCopy(`Meeting ${mtgDay(f.session.start)}\n\n${lines.join('\n\n')}`);
+            mtgCopy(`Meeting ${mtgDay(f.session.start)}\n\n${mtgRecs(f.session).map((r) => mtgPlain(f.session, r)).filter(Boolean).join('\n')}`);
+        } else if (act === 'name') {
+            const sp = +b.dataset.sp;
+            const name = await askText(`Name of speaker ${sp}`, mtgSpeakerName(f.session, sp), 'Save');
+            if (name == null) return;
+            f = mtgFind(note.id, sessionId);
+            if (!f) return;
+            if (!f.session.names || typeof f.session.names !== 'object') f.session.names = {};
+            const v = String(name).trim().slice(0, 60);
+            if (v && v !== `Speaker ${sp}`) f.session.names[sp] = v; else delete f.session.names[sp];
+            touch(f.note);
+            renderMeeting();
         } else if (act === 'delsession') {
             if (mtg.sessionId === sessionId) return;
             if (!(await askConfirm('Delete meeting recording', `Delete the meeting recording of ${mtgDay(f.session.start)}, with all its audio and text?`, 'Delete'))) return;
@@ -11759,10 +11923,17 @@ RemminStore.ready.then(() => {
             f.note.meeting.sessions = f.note.meeting.sessions.filter((s) => !s || s.id !== sessionId);
             touch(f.note);
             renderMeeting();
+        } else if (f.rec && act === 'play') {
+            const audio = recEl.querySelector('audio');
+            if (!audio || !audio.src) { toast('This audio is not on this device yet'); return; }
+            const line = b.closest('.mtg-line');
+            if (line.classList.contains('playing')) { audio.pause(); return; }
+            audio.currentTime = +line.dataset.s || 0;
+            audio.play().catch(() => toast('Could not play this audio'));
         } else if (f.rec && act === 'tr') {
             if (!mtgBusy.has(recId)) mtgTranscribe(note.id, sessionId, recId);
         } else if (f.rec && act === 'copy') {
-            mtgCopy(String(f.rec.text || ''));
+            mtgCopy(mtgPlain(f.session, f.rec));
         } else if (f.rec && act === 'dl') {
             downloadAudio(f.rec.src, mtgFileName(f.session.start + (+f.rec.off || 0) * 1000));
         } else if (f.rec && act === 'del') {

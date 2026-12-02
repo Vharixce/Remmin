@@ -1989,7 +1989,7 @@ body.touch-dragging, body.touch-dragging * { -webkit-user-select: none !importan
 .cb-item { position: absolute; box-sizing: border-box; }
 .cb-sticky {
     padding: 14px; border-radius: 3px; box-shadow: 0 4px 12px rgba(0, 0, 0, .35);
-    font-size: 19px; line-height: 1.35; overflow: hidden; overflow-wrap: anywhere;
+    font-size: 28.5px; line-height: 1.35; overflow: hidden; overflow-wrap: anywhere; /* 1.5× the old 19px */
 }
 .cb-text { min-height: 1.35em; outline: none; }
 .cb-sticky .cb-text { height: 100%; }

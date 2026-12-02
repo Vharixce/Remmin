@@ -257,6 +257,15 @@ RemminStore.ready.then(() => {
     };
 //test2
     const $ = (id) => document.getElementById(id);
+    // the volume audio / video starts at when you open it (in %), unless you set one for it
+    const DEF_VOL = 25;
+    // players with their own controls (videos in Text / Collage / Project, Record Meeting, …) start at DEF_VOL
+    document.addEventListener('loadstart', (e) => {
+        const m = e.target;
+        if (!(m instanceof HTMLMediaElement) || m._defVol || !m.controls) return;
+        m._defVol = true;
+        m.volume = DEF_VOL / 100;
+    }, true);
     const isMobile = () => window.matchMedia('(max-width: 760px)').matches;
 
     /* ---------------- opslag ---------------- */
@@ -1699,7 +1708,7 @@ RemminStore.ready.then(() => {
                 ...(typeof s.video === 'string' && /^(?:media:[a-z0-9]{4,40}$|data:video\/[\w.+-]+;base64,)/i.test(s.video.slice(0, 80)) ? { video: s.video } : {}),
                 ...(s.video && s.muted ? { muted: true } : {}),
                 ...(s.video && s.loop === false ? { loop: false } : {}),
-                ...(s.video && typeof s.volume === 'number' && s.volume >= 0 && s.volume < 1 ? { volume: s.volume } : {})
+                ...(s.video && typeof s.volume === 'number' && s.volume >= 0 && s.volume <= 1 ? { volume: s.volume } : {})
             };
         }
         return {
@@ -2587,7 +2596,7 @@ RemminStore.ready.then(() => {
         }
         if (it.kind === 'audio' && isVoiceSrc(it.src)) {
             const vol = Math.round(Number(it.vol));
-            return { kind: 'audio', src: it.src, name: String(it.name || 'Voice note').slice(0, 200), duration: Number(it.duration) || 0, loop: !!it.loop, vol: Number.isFinite(vol) && vol >= 0 && vol <= 100 ? vol : 100 };
+            return { kind: 'audio', src: it.src, name: String(it.name || 'Voice note').slice(0, 200), duration: Number(it.duration) || 0, loop: !!it.loop, vol: Number.isFinite(vol) && vol >= 0 && vol <= 100 ? vol : DEF_VOL };
         }
         return null;
     }
@@ -2618,7 +2627,7 @@ RemminStore.ready.then(() => {
         doc.body.querySelectorAll('img, [data-video], span[data-voice]').forEach((el) => {
             if (el.matches('img')) { if (!el.closest('[data-video]')) out.push({ kind: 'image', src: el.getAttribute('src') || '' }); }
             else if (el.hasAttribute('data-video')) out.push({ kind: 'video', src: el.getAttribute('data-video'), loop: el.getAttribute('data-loop') === '1', w: el.getAttribute('data-w') });
-            else out.push({ kind: 'audio', src: el.getAttribute('data-voice'), name: el.getAttribute('data-name'), duration: el.getAttribute('data-duration'), loop: el.getAttribute('data-loop') === '1', vol: el.getAttribute('data-vol') === null ? 100 : el.getAttribute('data-vol') });
+            else out.push({ kind: 'audio', src: el.getAttribute('data-voice'), name: el.getAttribute('data-name'), duration: el.getAttribute('data-duration'), loop: el.getAttribute('data-loop') === '1', vol: el.getAttribute('data-vol') === null ? DEF_VOL : el.getAttribute('data-vol') });
             el.remove();
         });
         if (doc.body.textContent.replace(/[\s\u00a0⠿▶⏸⏪⏩🔁🔊✕🎤]/g, '').replace(/\d+:\d+/g, '').trim()) return []; // there is text too: the normal paste
@@ -3120,7 +3129,7 @@ RemminStore.ready.then(() => {
                     const vol = Math.round(Number(child.getAttribute('data-vol')));
                     [...child.attributes].forEach((attr) => child.removeAttribute(attr.name));
                     if (loop) child.setAttribute('data-loop', '1');
-                    if (Number.isFinite(vol) && vol >= 0 && vol < 100) child.setAttribute('data-vol', String(vol));
+                    if (Number.isFinite(vol) && vol >= 0 && vol <= 100 && vol !== DEF_VOL) child.setAttribute('data-vol', String(vol));
                     child.setAttribute('data-voice', src);
                     child.setAttribute('data-name', name);
                     child.setAttribute('data-duration', dur);
@@ -4945,11 +4954,12 @@ RemminStore.ready.then(() => {
         return `${Math.floor(sec / 60)}:${pad(sec % 60)}`;
     }
 
-    function voiceChipHtml(src, name, duration, loop = false, vol = 100) {
+    function voiceChipHtml(src, name, duration, loop = false, vol = DEF_VOL) {
         const span = document.createElement('span');
         span.setAttribute('data-voice', src);
         if (loop) span.setAttribute('data-loop', '1');
-        if (vol < 100) span.setAttribute('data-vol', String(vol));
+        vol = Math.round(Number(vol));
+        if (Number.isFinite(vol) && vol >= 0 && vol <= 100 && vol !== DEF_VOL) span.setAttribute('data-vol', String(vol));
         span.setAttribute('data-name', name || 'Voice note');
         span.setAttribute('data-duration', String(Math.round(duration || 0)));
         span.textContent = `🎤 ${name || 'Voice note'}`;
@@ -4976,11 +4986,11 @@ RemminStore.ready.then(() => {
         });
     }
 
-    // the volume of an audio chip (0–100, 100 when not set)
+    // the volume of an audio chip (0–100, DEF_VOL when not set)
     function chipVolume(chip) {
         const v = chip.getAttribute('data-vol');
-        const n = v === null ? 100 : Math.round(Number(v));
-        return Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : 100;
+        const n = v === null ? DEF_VOL : Math.round(Number(v));
+        return Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : DEF_VOL;
     }
 
     /* ---- playback ---- */
@@ -5068,7 +5078,7 @@ RemminStore.ready.then(() => {
         const chip = slider.closest('.voice-chip');
         if (!chip) return;
         const v = Math.round(Number(slider.value));
-        if (v >= 100) chip.removeAttribute('data-vol'); else chip.setAttribute('data-vol', String(v));
+        if (v === DEF_VOL) chip.removeAttribute('data-vol'); else chip.setAttribute('data-vol', String(v));
         if (voicePlayingChip === chip && voiceAudio) voiceAudio.volume = v / 100;
         if (done) done(v);
     }
@@ -5339,7 +5349,7 @@ RemminStore.ready.then(() => {
         try {
             const a = JSON.parse(m[1]);
             const vol = Math.round(Number(a.vol));
-            return a && typeof a.src === 'string' && isVoiceSrc(a.src) ? { src: a.src, name: String(a.name || 'Voice note').slice(0, 200), duration: Number(a.duration) || 0, loop: !!a.loop, vol: Number.isFinite(vol) && vol >= 0 && vol < 100 ? vol : 100 } : null;
+            return a && typeof a.src === 'string' && isVoiceSrc(a.src) ? { src: a.src, name: String(a.name || 'Voice note').slice(0, 200), duration: Number(a.duration) || 0, loop: !!a.loop, vol: Number.isFinite(vol) && vol >= 0 && vol <= 100 ? vol : DEF_VOL } : null;
         } catch (_) { return null; }
     }
     function downloadAudio(src, name) {
@@ -5415,7 +5425,7 @@ RemminStore.ready.then(() => {
     function audioMenuActions(chip, o) {
         const playing = chip ? voicePlayingChip === chip && voiceAudio && !voiceAudio.paused : !!(o.playing && o.playing.on);
         const a = chip ? { src: chip.getAttribute('data-voice'), name: chip.getAttribute('data-name'), duration: Number(chip.getAttribute('data-duration')) || 0, loop: o.loop, vol: chipVolume(chip) }
-            : { src: o.src, name: o.name || 'Audio', duration: Number(o.duration) || 0, loop: !!o.loop, vol: 100 };
+            : { src: o.src, name: o.name || 'Audio', duration: Number(o.duration) || 0, loop: !!o.loop, vol: Number.isFinite(o.vol) ? o.vol : DEF_VOL };
         return [
             ...(chip || o.playing ? [{ label: playing ? 'Pause' : 'Play', icon: playing ? '⏸' : '▶', run: () => (chip ? toggleVoicePlayback(chip) : o.playing.toggle()) }] : []),
             { label: 'Keep playing in mini-player', icon: '🪟', run: () => openMiniPlayer('audio', a.src, { name: a.name, loop: !!o.loop, volume: a.vol / 100 }) },
@@ -5700,7 +5710,8 @@ RemminStore.ready.then(() => {
         if (media) {
             media.controls = true;
             media.loop = !!opts.loop;
-            if (opts.volume != null && Number.isFinite(opts.volume)) media.volume = Math.max(0, Math.min(1, opts.volume));
+            media._defVol = true; // its own volume (not the default of the page-wide listener)
+            media.volume = opts.volume != null && Number.isFinite(opts.volume) ? Math.max(0, Math.min(1, opts.volume)) : DEF_VOL / 100;
             body.appendChild(media);
             if (r && r.muted) media.muted = true;
             const start = () => {
@@ -9606,7 +9617,7 @@ RemminStore.ready.then(() => {
             const items = onDrawing.filter((s) => s.video === src);
             const sound = items.some((s) => !s.muted);
             v.loop = items.some((s) => s.loop !== false);
-            const vol = Math.max(0, Math.min(1, typeof items[0].volume === 'number' ? items[0].volume : 1));
+            const vol = Math.max(0, Math.min(1, typeof items[0].volume === 'number' ? items[0].volume : DEF_VOL / 100));
             if (Math.abs(v.volume - vol) > 0.001) v.volume = vol;
             if ((v.paused && !v.ended) || (sound && v.muted && !drawNeedsUnmute) || (!sound && !v.muted)) playDrawVideo(v, sound);
         });
@@ -9822,7 +9833,7 @@ RemminStore.ready.then(() => {
         dvc.querySelector('[data-a="loop"]').classList.toggle('on', dvcItem.loop !== false);
         dvc.querySelector('[data-a="mute"]').textContent = dvcItem.muted ? '🔇' : '🔊';
         const vol = dvc.querySelector('.dvc-vol');
-        if (document.activeElement !== vol) vol.value = String(Math.round((typeof dvcItem.volume === 'number' ? dvcItem.volume : 1) * 100));
+        if (document.activeElement !== vol) vol.value = String(Math.round((typeof dvcItem.volume === 'number' ? dvcItem.volume : DEF_VOL / 100) * 100));
     }
     drawContainer.addEventListener('pointermove', (e) => {
         if (state.prefs.mode !== 'draw' || state.draw.drawing) return;
@@ -9887,7 +9898,7 @@ RemminStore.ready.then(() => {
     dvcVol.addEventListener('input', () => {
         if (!dvcItem) return;
         const vol = Number(dvcVol.value) / 100;
-        if (vol >= 1) delete dvcItem.volume; else dvcItem.volume = vol;
+        if (Math.round(vol * 100) === DEF_VOL) delete dvcItem.volume; else dvcItem.volume = vol;
         drawVideoEl(dvcItem.video).volume = vol;
         if (vol > 0 && dvcItem.muted) delete dvcItem.muted;
     });
@@ -11924,7 +11935,12 @@ RemminStore.ready.then(() => {
         if (ctx.state === 'suspended') ctx.resume().catch(() => {});
         const src = ctx.createBufferSource();
         src.buffer = buf;
-        src.connect(ctx.destination);
+        // as loud as the player of this piece (DEF_VOL until you change it there)
+        const player = $('mtgList').querySelector(`.mtg-rec[data-id="${CSS.escape(recId)}"] audio`);
+        const gain = ctx.createGain();
+        gain.gain.value = player ? (player.muted ? 0 : player.volume) : DEF_VOL / 100;
+        src.connect(gain);
+        gain.connect(ctx.destination);
         const from = Math.min(mtgPlay.at, Math.max(0, buf.duration - 0.05));
         src.start(0, from);
         Object.assign(mtgPlay, { src, ctx, offset: from, startAt: ctx.currentTime });
@@ -14535,8 +14551,8 @@ RemminStore.ready.then(() => {
                 chip.setAttribute('data-name', it.name || 'Voice note');
                 chip.setAttribute('data-duration', String(Math.round(it.duration || 0)));
                 if (it.loop) chip.setAttribute('data-loop', '1'); else chip.removeAttribute('data-loop');
-                const vol = Number.isFinite(it.volume) ? it.volume : 100;
-                if (vol < 100) chip.setAttribute('data-vol', String(vol)); else chip.removeAttribute('data-vol');
+                const vol = Number.isFinite(it.volume) ? it.volume : DEF_VOL;
+                if (vol !== DEF_VOL) chip.setAttribute('data-vol', String(vol)); else chip.removeAttribute('data-vol');
                 const slider = chip.querySelector('.voice-vol');
                 if (document.activeElement !== slider) slider.value = String(vol);
                 chip.querySelector('.voice-loop').classList.toggle('on', !!it.loop);
@@ -14778,7 +14794,7 @@ RemminStore.ready.then(() => {
         a = { ...a, src: audioRef(a.src) };
         const p = at || cbViewCenter();
         cbRecord();
-        cbAdd({ type: 'audio', x: p.x - 220, y: p.y - 20, w: 440, h: 40, src: a.src, name: a.name || 'Voice note', duration: Math.round(a.duration || 0), loop: !!a.loop, ...(a.vol < 100 ? { volume: a.vol } : {}) });
+        cbAdd({ type: 'audio', x: p.x - 220, y: p.y - 20, w: 440, h: 40, src: a.src, name: a.name || 'Voice note', duration: Math.round(a.duration || 0), loop: !!a.loop, ...(Number.isFinite(Number(a.vol)) && a.vol !== null && a.vol !== '' && Math.round(Number(a.vol)) !== DEF_VOL ? { volume: Math.max(0, Math.min(100, Math.round(Number(a.vol)))) } : {}) });
         cbRender();
         cbSave();
     }
@@ -14802,7 +14818,7 @@ RemminStore.ready.then(() => {
         if (!e.target.classList || !e.target.classList.contains('voice-vol')) return;
         const el = e.target.closest('.cb-item');
         const it = el && cbById(el.dataset.id);
-        if (it) chipVolumeInput(e.target, (v) => { if (v >= 100) delete it.volume; else it.volume = v; });
+        if (it) chipVolumeInput(e.target, (v) => { if (v === DEF_VOL) delete it.volume; else it.volume = v; });
     });
     cbBoard.addEventListener('change', (e) => {
         if (e.target.classList && e.target.classList.contains('voice-vol')) cbSave();
@@ -14855,6 +14871,7 @@ RemminStore.ready.then(() => {
     function updateCbCtx() {
         if (!cbCtx) return;
         if (!cbActive()) { cbCtx.hide(); return; }
+        updateCbHeadingBtn();
         const ids = (cb.editing ? [cb.editing] : [...cb.sel]).filter((id) => cbById(id));
         if (!ids.length) { cbCtx.hide(); return; }
         const items = ids.map(cbById);
@@ -15110,15 +15127,32 @@ RemminStore.ready.then(() => {
         const btn = e.target.closest('button');
         if (!btn) return;
         switch (btn.id) {
-            case 'cbHeading':
+            case 'cbHeading': {
+                // a switch: typing in a note → the line with the cursor; selected notes → all of their text
+                // (all headings already → back to normal text, otherwise everything becomes a heading)
+                const off = cb.editing ? null : cbSelHeadingAll();
                 cbFormat((t) => {
-                    const s = window.getSelection();
-                    const n = s.rangeCount ? s.anchorNode : null;
-                    const inH = n && (n.nodeType === 1 ? n : n.parentElement).closest('h1, h2, h3');
-                    document.execCommand('formatBlock', false, inH && t.contains(inH) ? '<div>' : '<h2>');
+                    if (off === true) {
+                        // every heading line back to a normal line (each line stays its own line)
+                        t.querySelectorAll(':scope > h1, :scope > h2, :scope > h3').forEach((h) => {
+                            const d = document.createElement('div');
+                            while (h.firstChild) d.appendChild(h.firstChild);
+                            h.replaceWith(d);
+                        });
+                        return;
+                    }
+                    let toOff = off;
+                    if (toOff === null) {
+                        const s = window.getSelection();
+                        const n = s.rangeCount ? s.anchorNode : null;
+                        const inH = n && (n.nodeType === 1 ? n : n.parentElement).closest('h1, h2, h3');
+                        toOff = !!(inH && t.contains(inH));
+                    }
+                    document.execCommand('formatBlock', false, toOff ? '<div>' : '<h2>');
                 });
                 updateCbHeadingBtn();
                 break;
+            }
             case 'cbImageBtn': $('cbImageFile').click(); break;
             case 'cbGifBtn': {
                 const at = cbViewCenter();
@@ -15710,7 +15744,7 @@ RemminStore.ready.then(() => {
         // pictures, videos and audio also for Text and Draw
         const media = cbClipboard.filter((it) => it.type === 'image' || it.type === 'video' || it.type === 'audio')
             .map((it) => (it.type === 'image' ? { kind: 'image', src: it.src } : it.type === 'video' ? { kind: 'video', src: it.src, loop: !!it.loop }
-                : { kind: 'audio', src: it.src, name: it.name, duration: it.duration, loop: !!it.loop, vol: Number.isFinite(it.volume) ? it.volume : 100 }));
+                : { kind: 'audio', src: it.src, name: it.name, duration: it.duration, loop: !!it.loop, vol: Number.isFinite(it.volume) ? it.volume : DEF_VOL }));
         if (media.length) writeClipItems(e, media, CB_MARK);
         e.preventDefault();
         if (cbClipboard.length === 1 && cbClipboard[0].type === 'image') { const src = cbClipboard[0].src; setTimeout(() => copyPictureSrc(src, true), 0); }
@@ -15773,10 +15807,19 @@ RemminStore.ready.then(() => {
     });
     window.addEventListener('resize', () => { if (state.prefs.mode === 'collage') cbRenderArrows(); });
     // the Heading button is lit while you type in a heading line
+    // (or: the selected sticky notes / texts are all heading)
+    function cbAllHeading(t) {
+        const kids = [...t.childNodes].filter((n) => !(n.nodeType === 3 && !n.textContent.trim()) && !(n.nodeType === 1 && n.tagName === 'BR'));
+        return kids.length > 0 && kids.every((n) => n.nodeType === 1 && /^H[123]$/.test(n.tagName));
+    }
+    function cbSelHeadingAll() {
+        const els = [...cb.sel].map((id) => { const it = cbById(id), el = cbEls.get(id); return it && el && (it.type === 'sticky' || it.type === 'text') ? el.querySelector('.cb-text') : null; }).filter(Boolean);
+        return els.length > 0 && els.every(cbAllHeading);
+    }
     function updateCbHeadingBtn() {
         const el = cb.editing && cbEls.get(cb.editing);
         const t = el && el.querySelector('.cb-text');
-        $('cbHeading').classList.toggle('active', !!(t && headingAt(t)));
+        $('cbHeading').classList.toggle('active', cb.editing ? !!(t && headingAt(t)) : cbSelHeadingAll());
     }
     document.addEventListener('selectionchange', () => { if (state.prefs.mode === 'collage') updateCbHeadingBtn(); });
     // Ctrl (+ scroll) over a video must zoom the board, not the page: the video stops catching the mouse

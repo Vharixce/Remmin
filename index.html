@@ -130,6 +130,7 @@
                             <button class="toggle-btn" id="modeDraw">Draw</button>
                             <button class="toggle-btn" id="modeProject">Project</button>
                             <button class="toggle-btn" id="modeFiles">File Drive</button>
+                            <button class="toggle-btn" id="modeMeeting">Record Meeting</button>
                             <button class="toggle-btn add-window-btn" id="addWindowBtn" type="button" title="Add a window to this note (right-click a window to remove it)" hidden>+</button>
                         </div>
                     </div>
@@ -349,6 +350,13 @@
                             </div>
                             <div class="drive-list" id="driveList"></div>
                             <div class="drive-drop-hint">Drop to upload</div>
+                        </div>
+                        <div class="meeting-board" id="meetingBoard" style="display:none;">
+                            <div class="mtg-bar">
+                                <button class="mtg-rec-btn" type="button" id="mtgRecBtn">● Start Meeting Recording</button>
+                                <span class="mtg-status" id="mtgStatus"></span>
+                            </div>
+                            <div class="mtg-list" id="mtgList"></div>
                         </div>
                         <div class="project-board" id="projectBoard" style="display:none;">
                             <div class="pj-bar">

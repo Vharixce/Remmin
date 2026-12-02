@@ -1659,6 +1659,7 @@ RemminStore.ready.then(() => {
             loadCollage(null);
             loadProject(null);
             loadDrive(null);
+            renderMeeting();
             updateScheduleUi(null);
             setMode('text');
             return;
@@ -1683,6 +1684,7 @@ RemminStore.ready.then(() => {
         loadCollage(note);
         loadProject(note);
         loadDrive(note);
+        renderMeeting();
 
         setMode(state.prefs.mode);
         fitCanvas();
@@ -10299,16 +10301,16 @@ RemminStore.ready.then(() => {
     });
 
 
-    /* ---- the windows of a note (Text, Collage, Draw, Project, File Drive): a new note has none, + adds them ---- */
-    const ALL_WINDOWS = ['text', 'collage', 'draw', 'project', 'files'];
-    const WINDOW_INFO = { text: ['Text', '📝'], collage: ['Collage', '🧩'], draw: ['Draw', '✏️'], project: ['Project', '📋'], files: ['File Drive', '🗂'] };
-    const WINDOW_TABS = ['modeText', 'modeCollage', 'modeDraw', 'modeProject', 'modeFiles'];
+    /* ---- the windows of a note (Text, Collage, Draw, Project, File Drive, Record Meeting): a new note has none, + adds them ---- */
+    const ALL_WINDOWS = ['text', 'collage', 'draw', 'project', 'files', 'meeting'];
+    const WINDOW_INFO = { text: ['Text', '📝'], collage: ['Collage', '🧩'], draw: ['Draw', '✏️'], project: ['Project', '📋'], files: ['File Drive', '🗂'], meeting: ['Record Meeting', '🎙'] };
+    const WINDOW_TABS = ['modeText', 'modeCollage', 'modeDraw', 'modeProject', 'modeFiles', 'modeMeeting'];
     // older notes (from before windows existed) have the first four
-    const noteWindows = (note) => (note && Array.isArray(note.windows) ? ALL_WINDOWS.filter((w) => note.windows.includes(w)) : ALL_WINDOWS.filter((w) => w !== 'files'));
+    const noteWindows = (note) => (note && Array.isArray(note.windows) ? ALL_WINDOWS.filter((w) => note.windows.includes(w)) : ALL_WINDOWS.filter((w) => w !== 'files' && w !== 'meeting'));
     function updateWindowTabs(note) {
         const wins = noteWindows(note);
         const show = (id, w) => { $(id).hidden = !wins.includes(w); };
-        show('modeText', 'text'); show('modeCollage', 'collage'); show('modeDraw', 'draw'); show('modeProject', 'project'); show('modeFiles', 'files');
+        show('modeText', 'text'); show('modeCollage', 'collage'); show('modeDraw', 'draw'); show('modeProject', 'project'); show('modeFiles', 'files'); show('modeMeeting', 'meeting');
         $('addWindowBtn').hidden = !note || wins.length === ALL_WINDOWS.length;
         $('addWindowBtn').classList.toggle('big', !!note && !wins.length);
     }
@@ -10326,6 +10328,7 @@ RemminStore.ready.then(() => {
     function removeWindow(w) {
         const note = noteById(state.currentNoteId);
         if (!note) return;
+        if (w === 'meeting' && mtg.noteId === note.id) stopMeeting(); // (a recording in this note stops)
         note.windows = noteWindows(note).filter((x) => x !== w);
         touch(note);
         saveNotes();
@@ -10350,14 +10353,14 @@ RemminStore.ready.then(() => {
     }));
 
     function setMode(mode) {
-        if (!['text', 'collage', 'project', 'draw', 'grid', 'files'].includes(mode)) mode = 'text';
+        if (!['text', 'collage', 'project', 'draw', 'grid', 'files', 'meeting'].includes(mode)) mode = 'text';
         // only the windows this note has (Grid is part of Draw)
         const winNote = noteById(state.currentNoteId);
         const wins = noteWindows(winNote);
         updateWindowTabs(winNote);
         const noWindows = !!winNote && !wins.length;
         if (noWindows) {
-            ['collageBoard', 'collageToolbar', 'projectBoard', 'driveBoard', 'textToolbar', 'drawToolbar', 'gridToolbar', 'zoomHint'].forEach((id) => { $(id).style.display = 'none'; });
+            ['collageBoard', 'collageToolbar', 'projectBoard', 'driveBoard', 'meetingBoard', 'textToolbar', 'drawToolbar', 'gridToolbar', 'zoomHint'].forEach((id) => { $(id).style.display = 'none'; });
             editorEl.style.display = 'none'; drawContainer.style.display = 'none'; gridContainer.style.display = 'none';
             WINDOW_TABS.forEach((id) => $(id).classList.remove('active'));
             return;
@@ -10375,6 +10378,9 @@ RemminStore.ready.then(() => {
         $('projectBoard').style.display = mode === 'project' ? 'block' : 'none';
         $('modeFiles').classList.toggle('active', mode === 'files');
         $('driveBoard').style.display = mode === 'files' ? 'flex' : 'none';
+        $('modeMeeting').classList.toggle('active', mode === 'meeting');
+        $('meetingBoard').style.display = mode === 'meeting' ? 'flex' : 'none';
+        if (mode === 'meeting') renderMeeting();
         $('modeDraw').classList.toggle('active', mode === 'draw' || mode === 'grid'); // Grid lives inside Draw
         editorEl.style.display = mode === 'text' ? 'block' : 'none';
         $('textToolbar').style.display = mode === 'text' ? 'block' : 'none';
@@ -10382,7 +10388,7 @@ RemminStore.ready.then(() => {
         $('drawToolbar').style.display = mode === 'draw' ? 'block' : 'none';
         gridContainer.style.display = mode === 'grid' ? 'block' : 'none';
         $('gridToolbar').style.display = mode === 'grid' ? 'block' : 'none';
-        $('zoomHint').style.display = mode === 'text' || mode === 'project' || mode === 'files' ? 'none' : 'block';
+        $('zoomHint').style.display = mode === 'text' || mode === 'project' || mode === 'files' || mode === 'meeting' ? 'none' : 'block';
         $('zoomHint').textContent = mode === 'collage'
             ? 'Ctrl + scroll to zoom · Shift + scroll to move sideways · drag with the middle mouse button (or hold Space) to move · double-click to add a sticky note · ✎ (P) draws on the board, ⌫ (E) erases lines · pinch with two fingers on a phone'
             : mode === 'draw'
@@ -10405,6 +10411,7 @@ RemminStore.ready.then(() => {
     $('gridBack').addEventListener('click', () => setMode('draw'));
     $('modeProject').addEventListener('click', () => setMode('project'));
     $('modeFiles').addEventListener('click', () => setMode('files'));
+    $('modeMeeting').addEventListener('click', () => setMode('meeting'));
 
     /* ---------------- 🗂 File Drive: folders and files of any kind in a note ----------------
      * note.drive = { folders: [{ id, name, parent, at }], files: [{ id, name, parent, src: 'media:…', size, type, at }] }
@@ -11390,6 +11397,382 @@ RemminStore.ready.then(() => {
         if (!files.length) return;
         e.preventDefault();
         driveUpload(files.map((file) => ({ file, dirs: [] })));
+    });
+
+
+    /* ---------------- 🎙 Record Meeting: a long recording in pieces of 2 minutes, each with its text ----------------
+     * note.meeting = { sessions: [{ id, start: ms, recs: [{ id, off, dur, src: 'media:…', text, ts, err }] }] }
+     *   off: seconds from the start of the session, dur: seconds;
+     *   ts: 'ok' (has text) | 'empty' (no speech heard) | 'err' (err: why) | absent (no text yet).
+     * One press records until Stop. Every 2 minutes the next piece starts on the same microphone stream just
+     * before the previous one stops, so nothing is lost in between. Each piece is saved as audio (synced with the
+     * note) and turned into text with the speech to text of AI settings (the user's own OpenAI or Mistral key).
+     * The window shows the time from the start on the left (a mark every 15 s, the minutes written) and every
+     * piece at the time it began, with its text under the player. */
+    const MTG_SEG_MS = 2 * 60 * 1000;
+    const MTG_PX = 2.4;     // pixels per second: 15 s = 36 px, 1 minute = 144 px, a piece of 2 minutes = 288 px
+    const MTG_MIN_H = 108;  // a short (last) piece still has room for its player
+    const MTG_PAD = 24;     // room under the last piece
+    const mtg = { noteId: null, sessionId: null, sessionStart: 0, stream: null, cur: null, timer: null, wake: null, starting: false };
+    const mtgBusy = new Set(); // pieces being turned into text now (this visit only: never saved as "busy")
+    const meetingRead = (note) => (note && note.meeting && Array.isArray(note.meeting.sessions) ? note.meeting.sessions.filter((s) => s && s.id) : []);
+    function meetingOf(note) {
+        if (!note.meeting || typeof note.meeting !== 'object') note.meeting = {};
+        if (!Array.isArray(note.meeting.sessions)) note.meeting.sessions = [];
+        return note.meeting.sessions;
+    }
+    const mtgRecs = (s) => (Array.isArray(s.recs) ? s.recs : []).filter((r) => r && r.id).sort((a, b) => (+a.off || 0) - (+b.off || 0));
+    // the note, session and piece (looked up again each time: a sync can replace the note objects)
+    function mtgFind(noteId, sessionId, recId) {
+        const note = noteById(noteId);
+        const session = meetingRead(note).find((s) => s.id === sessionId);
+        if (!session) return null;
+        const rec = recId ? mtgRecs(session).find((r) => r.id === recId) || null : null;
+        return { note, session, rec };
+    }
+    const mtgClock = (ms) => { const d = new Date(ms); return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
+    const mtgDay = (ms) => {
+        const d = new Date(ms);
+        return `${d.toLocaleDateString('en-GB', { weekday: 'short' })} ${d.getDate()} ${MONTHS[d.getMonth()].slice(0, 3)} ${d.getFullYear()} · ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    };
+    const mtgLen = (sec) => {
+        sec = Math.max(0, Math.floor(+sec || 0));
+        const h = Math.floor(sec / 3600);
+        return h ? `${h}:${pad(Math.floor(sec / 60) % 60)}:${pad(sec % 60)}` : `${Math.floor(sec / 60)}:${pad(sec % 60)}`;
+    };
+    const mtgFileName = (ms) => { const d = new Date(ms); return `Meeting ${dayKey(d)} ${pad(d.getHours())}.${pad(d.getMinutes())}.${pad(d.getSeconds())}`; };
+
+    /* ---- recording ---- */
+    async function startMeeting() {
+        const note = noteById(state.currentNoteId);
+        if (!note || isPrivateLocked(note) || mtg.stream || mtg.starting) return;
+        if (!window.MediaRecorder || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { toast('This browser cannot record audio'); return; }
+        mtg.starting = true;
+        renderMeetingBar();
+        let stream;
+        try {
+            stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+        } catch (err) {
+            mtg.starting = false;
+            renderMeetingBar();
+            toast(err && err.name === 'NotAllowedError' ? 'No access to the microphone: allow it in your browser settings' : 'Could not start the microphone');
+            return;
+        }
+        mtg.starting = false;
+        const now = noteById(note.id);
+        if (!now) { stream.getTracks().forEach((t) => t.stop()); renderMeetingBar(); return; } // deleted meanwhile
+        const session = { id: uid(), start: Date.now(), recs: [] };
+        Object.assign(mtg, { noteId: now.id, sessionId: session.id, sessionStart: session.start, stream });
+        try { mtgSegment(); } catch (_) {
+            stream.getTracks().forEach((t) => t.stop());
+            Object.assign(mtg, { noteId: null, sessionId: null, stream: null, cur: null });
+            renderMeeting();
+            toast('This browser cannot record audio');
+            return;
+        }
+        meetingOf(now).push(session);
+        touch(now);
+        // the microphone went away (unplugged, permission taken back): stop, keeping what was recorded
+        stream.getAudioTracks().forEach((t) => t.addEventListener('ended', () => {
+            if (mtg.stream === stream) { toast('The microphone stopped: the meeting recording ended'); stopMeeting(); }
+        }));
+        mtg.timer = setInterval(mtgTick, 250);
+        mtgWakeLock();
+        renderMeeting();
+        const sec = document.querySelector('#mtgList .mtg-session.live');
+        if (sec) sec.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        if (!dictateService()) toast('Recording. For the text under each piece, enter your OpenAI or Mistral key in AI settings');
+    }
+    // a new piece on the running microphone stream
+    function mtgSegment() {
+        const mime = pickVoiceMime();
+        let rec;
+        try { rec = new MediaRecorder(mtg.stream, { ...(mime ? { mimeType: mime } : {}), audioBitsPerSecond: 32000 }); } catch (_) { rec = new MediaRecorder(mtg.stream); }
+        const seg = { rec, id: uid(), start: 0, end: 0, chunks: [], mime, stream: mtg.stream,
+            noteId: mtg.noteId, sessionId: mtg.sessionId, sessionStart: mtg.sessionStart, last: false, saved: false };
+        rec.ondataavailable = (e) => {
+            if (e.data && e.data.size) seg.chunks.push(e.data);
+            if (mtg.cur === seg) mtgTick(); // (also a clock when the timers of a hidden tab are slowed down)
+        };
+        rec.onstop = () => {
+            if (!seg.end) seg.end = Date.now();
+            mtgSave(seg);
+            if (seg.last) seg.stream.getTracks().forEach((t) => t.stop());
+        };
+        rec.onerror = () => {
+            if (mtg.cur !== seg) return;
+            toast('The meeting recording stopped because of an error');
+            stopMeeting();
+        };
+        rec.start(1000);
+        seg.start = Date.now();
+        mtg.cur = seg;
+        return seg;
+    }
+    function mtgTick() {
+        const seg = mtg.cur;
+        if (!seg) return;
+        // the note or this recording was deleted (here, in the trash, or on another device): stop
+        if (!mtgFind(mtg.noteId, mtg.sessionId)) { stopMeeting(); toast('The meeting recording stopped: its note or recording was deleted'); return; }
+        if (Date.now() - seg.start >= MTG_SEG_MS) mtgRotate();
+        else updateMeetingLive();
+    }
+    // 2 minutes: the next piece starts first, then the previous one stops (no gap between them)
+    function mtgRotate() {
+        const old = mtg.cur;
+        let next;
+        try { next = mtgSegment(); } catch (_) { toast('The meeting recording stopped: no new piece could be started'); stopMeeting(); return; }
+        old.end = next.start;
+        if (old.rec.state !== 'inactive') { try { old.rec.stop(); } catch (_) { mtgSave(old); } } else mtgSave(old);
+        renderMeeting();
+    }
+    function stopMeeting() {
+        if (!mtg.stream) return;
+        clearInterval(mtg.timer);
+        mtg.timer = null;
+        const seg = mtg.cur, stream = mtg.stream;
+        Object.assign(mtg, { noteId: null, sessionId: null, stream: null, cur: null });
+        if (seg) {
+            seg.end = Date.now();
+            seg.last = true; // the microphone is let go once this piece is complete
+            if (seg.rec.state !== 'inactive') { try { seg.rec.stop(); } catch (_) { mtgSave(seg); stream.getTracks().forEach((t) => t.stop()); } } else { mtgSave(seg); stream.getTracks().forEach((t) => t.stop()); }
+        } else stream.getTracks().forEach((t) => t.stop());
+        if (mtg.wake) { mtg.wake.release().catch(() => {}); mtg.wake = null; }
+        renderMeeting();
+    }
+    // a finished piece: stored as audio in the note, then turned into text
+    async function mtgSave(seg) {
+        if (seg.saved) return;
+        seg.saved = true;
+        const blob = new Blob(seg.chunks, { type: seg.rec.mimeType || seg.mime || 'audio/webm' });
+        const dur = Math.max(0, (seg.end || Date.now()) - seg.start) / 1000;
+        if (!blob.size || dur < 0.3) { renderMeeting(); return; }
+        let data;
+        try { data = (await blobToDataUrl(blob)).replace(/^data:audio\/([\w.+-]+);codecs=[^;,]+/i, 'data:audio/$1'); } catch (_) { toast('A piece of the meeting could not be saved'); return; }
+        const f = mtgFind(seg.noteId, seg.sessionId);
+        if (!f) return; // the note or the recording was deleted meanwhile
+        const svc = dictateService();
+        const rec = { id: seg.id, off: Math.round((seg.start - seg.sessionStart) / 10) / 100, dur: Math.round(dur * 100) / 100, src: mediaIdFor(data), text: '' };
+        if (!Array.isArray(f.session.recs)) f.session.recs = [];
+        f.session.recs.push(rec);
+        if (svc) mtgBusy.add(rec.id);
+        touch(f.note);
+        renderMeeting();
+        if (svc) mtgTranscribe(seg.noteId, seg.sessionId, rec.id, blob);
+    }
+    // keep the screen on while recording (a phone that sleeps can stop the microphone)
+    async function mtgWakeLock() {
+        if (!mtg.stream || (mtg.wake && !mtg.wake.released) || !navigator.wakeLock || document.visibilityState !== 'visible') return;
+        try { mtg.wake = await navigator.wakeLock.request('screen'); } catch (_) { mtg.wake = null; }
+        if (!mtg.stream && mtg.wake) { mtg.wake.release().catch(() => {}); mtg.wake = null; } // stopped meanwhile
+    }
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') mtgWakeLock(); });
+    // closing the page while recording loses the piece that is being recorded: ask first
+    window.addEventListener('beforeunload', (e) => { if (mtg.stream) { e.preventDefault(); e.returnValue = ''; } });
+
+    /* ---- speech to text (AI settings) ---- */
+    async function mtgTranscribe(noteId, sessionId, recId, blob) {
+        let f = mtgFind(noteId, sessionId, recId);
+        if (!f || !f.rec) { mtgBusy.delete(recId); return; }
+        const svc = dictateService();
+        if (!svc) {
+            mtgBusy.delete(recId);
+            renderMeeting();
+            toast('Enter your OpenAI or Mistral key in AI settings to turn the recording into text');
+            openSettings('dictate');
+            return;
+        }
+        if (!blob) {
+            const data = mediaData(f.rec.src);
+            if (!data) { toast('This audio is not on this device yet'); return; }
+            blob = dataUrlToBlob(data);
+        }
+        mtgBusy.add(recId);
+        renderMeeting();
+        let text = '', err = '';
+        try {
+            const t = blob.type || '';
+            const ext = /mp4|aac|m4a/.test(t) ? 'm4a' : /ogg/.test(t) ? 'ogg' : /wav/.test(t) ? 'wav' : /mpeg|mp3/.test(t) ? 'mp3' : 'webm';
+            const out = await dictateWithModels(svc, 'stt', svc.sttModels, (model) => {
+                const form = new FormData();
+                form.append('file', blob, `meeting.${ext}`); // the services recognise the format by its extension
+                form.append('model', model);
+                return dictateFetch(svc, '/audio/transcriptions', form, null); // (not stopped by closing Dictate)
+            });
+            text = String((out && out.text) || '').trim();
+        } catch (e) {
+            err = e instanceof TypeError ? dictateBlockedMsg(svc, 'audio') : (e && e.message) || 'Could not turn this into text';
+        }
+        mtgBusy.delete(recId);
+        f = mtgFind(noteId, sessionId, recId);
+        if (!f || !f.rec) { renderMeeting(); return; }
+        if (err) { f.rec.ts = 'err'; f.rec.err = err.slice(0, 400); } else { f.rec.text = text; f.rec.ts = text ? 'ok' : 'empty'; delete f.rec.err; }
+        touch(f.note);
+        renderMeeting();
+    }
+
+    /* ---- the window ---- */
+    const mtgLabels = (from, to) => {
+        let html = '';
+        for (let m = from; m < to; m++) html += `<span class="mtg-lab" style="top:${m * 60 * MTG_PX}px">${m} min</span>`;
+        return html;
+    };
+    const mtgLabelCount = (h) => Math.floor((h - MTG_PAD) / (60 * MTG_PX)) + 1;
+    function mtgRecHtml(s, r) {
+        const off = Math.max(0, +r.off || 0), dur = Math.max(0, +r.dur || 0);
+        const top = Math.round(off * MTG_PX), h = Math.max(MTG_MIN_H, Math.round(dur * MTG_PX));
+        const id = escapeHtml(String(r.id));
+        const text = mtgBusy.has(r.id) ? '<div class="mtg-text dim">Turning the speech into text…</div>'
+            : r.ts === 'ok' && r.text ? `<div class="mtg-text">${escapeHtml(String(r.text))}</div>`
+                : r.ts === 'empty' ? '<div class="mtg-text dim">(no speech heard)</div>'
+                    : r.ts === 'err' ? `<div class="mtg-text err">${escapeHtml(String(r.err || 'Could not turn this into text'))} <button type="button" class="link-btn" data-act="tr">Try again</button></div>`
+                        : '<div class="mtg-text dim">No text yet · <button type="button" class="link-btn" data-act="tr">Make text</button></div>';
+        return `<div class="mtg-rec" data-id="${id}" style="top:${top}px;height:${h}px">
+            <div class="mtg-rhead"><span class="mtg-clock">${mtgClock((+s.start || 0) + off * 1000)}</span><span class="mtg-dur">${mtgLen(dur)}</span>
+                <span class="mtg-racts">
+                    ${r.ts === 'ok' && r.text ? '<button type="button" class="mtg-act" data-act="copy" title="Copy the text">📋</button>' : ''}
+                    <button type="button" class="mtg-act" data-act="tr" title="Make the text again">↻</button>
+                    <button type="button" class="mtg-act" data-act="dl" title="Download the audio">⬇</button>
+                    <button type="button" class="mtg-act danger" data-act="del" title="Delete this piece">🗑</button>
+                </span></div>
+            <audio controls preload="metadata" data-id="${id}" data-ref="${escapeHtml(String(r.src || ''))}"></audio>
+            ${text}
+        </div>`;
+    }
+    function mtgSessionHtml(note, s) {
+        const live = !!mtg.stream && mtg.noteId === note.id && mtg.sessionId === s.id && !!mtg.cur;
+        const recs = mtgRecs(s);
+        const end = recs.reduce((m, r) => Math.max(m, (+r.off || 0) + (+r.dur || 0)), 0);
+        const last = recs.length ? (+recs[recs.length - 1].off || 0) * MTG_PX + MTG_MIN_H : 0;
+        const liveTop = live ? Math.round((mtg.cur.start - mtg.sessionStart) / 1000 * MTG_PX) : 0;
+        const h = Math.ceil(Math.max(end * MTG_PX, last, live ? liveTop + MTG_MIN_H : 0, 2 * 60 * MTG_PX)) + MTG_PAD;
+        const hasText = recs.some((r) => r.ts === 'ok' && r.text);
+        return `<section class="mtg-session${live ? ' live' : ''}" data-id="${escapeHtml(String(s.id))}">
+            <div class="mtg-shead">
+                <span class="mtg-stitle">🎙 ${escapeHtml(mtgDay(+s.start || 0))}</span>
+                <span class="mtg-slen">${live ? '' : mtgLen(end)}</span>
+                <span class="mtg-sacts">
+                    ${hasText ? '<button type="button" class="tool-btn" data-act="copyall" title="Copy all the text of this meeting, with the times">📋 Copy text</button>' : ''}
+                    ${live ? '' : '<button type="button" class="mtg-act danger" data-act="delsession" title="Delete this meeting recording">🗑</button>'}
+                </span>
+            </div>
+            <div class="mtg-time" style="height:${h}px">
+                <div class="mtg-axis">${mtgLabels(0, mtgLabelCount(h))}</div>
+                <div class="mtg-track">${recs.map((r) => mtgRecHtml(s, r)).join('')}${live ? `<div class="mtg-rec mtg-live" style="top:${liveTop}px;height:${MTG_MIN_H}px">
+                    <div class="mtg-rhead"><span class="mtg-dot"></span><span class="mtg-clock">${mtgClock(mtg.cur.start)}</span><span class="mtg-dur mtg-live-dur">0:00</span></div>
+                    <div class="mtg-text dim">Recording… the audio and its text come here when this piece is done (after 2 minutes, or when you press Stop)</div>
+                </div><div class="mtg-now"></div>` : ''}</div>
+            </div>
+        </section>`;
+    }
+    function renderMeetingBar() {
+        const b = $('mtgRecBtn'), note = noteById(state.currentNoteId);
+        const here = !!mtg.stream && !!note && mtg.noteId === note.id;
+        const other = mtg.stream && !here ? noteById(mtg.noteId) : null;
+        b.disabled = mtg.starting || (!note && !mtg.stream);
+        b.classList.toggle('recording', !!mtg.stream);
+        b.textContent = mtg.starting ? 'Starting the microphone…' : here ? '■ Stop Meeting Recording'
+            : mtg.stream ? `■ Stop the recording in “${(other && other.title.trim()) || 'Untitled'}”` : '● Start Meeting Recording';
+        $('modeMeeting').classList.toggle('recording', here);
+        const svc = dictateService();
+        $('mtgStatus').innerHTML = mtg.stream ? '<span class="mtg-stime"></span>'
+            : svc ? `Records in pieces of 2 minutes, one right after the other, until you press Stop. Each piece gets its text (${escapeHtml(svc.name)}).`
+                : 'Records in pieces of 2 minutes, one right after the other. For the text under each piece: <button type="button" class="link-btn" data-act="settings">enter your OpenAI or Mistral key</button>';
+        updateMeetingLive();
+    }
+    function renderMeeting() {
+        renderMeetingBar();
+        const list = $('mtgList');
+        if ($('meetingBoard').style.display === 'none') return;
+        const note = noteById(state.currentNoteId);
+        const sessions = note && !isPrivateLocked(note) ? meetingRead(note) : [];
+        // the players are kept: one that is playing goes on playing
+        const players = new Map();
+        list.querySelectorAll('audio[data-id]').forEach((a) => players.set(a.dataset.id, a));
+        if (!sessions.length) {
+            list.innerHTML = `<div class="mtg-empty"><div class="mtg-empty-icon">🎙</div>
+                <div>Press <b>Start Meeting Recording</b>: it records in pieces of 2 minutes, one right after the other, until you press Stop.</div>
+                <div>Each piece appears here at the time it started, with its text under it.</div></div>`;
+            return;
+        }
+        list.innerHTML = sessions.map((s) => mtgSessionHtml(note, s)).join('');
+        list.querySelectorAll('audio[data-id]').forEach((a) => {
+            const old = players.get(a.dataset.id);
+            if (old && old.dataset.ref === a.dataset.ref) { a.replaceWith(old); return; }
+            mediaUrl(a.dataset.ref).then((url) => { a.src = url; }, () => {
+                const miss = document.createElement('div');
+                miss.className = 'mtg-text dim';
+                miss.textContent = 'This audio is not on this device yet';
+                a.replaceWith(miss);
+            });
+        });
+        updateMeetingLive();
+    }
+    // while recording: the clock, the growing piece, the "now" line and the time axis
+    function updateMeetingLive() {
+        if (!mtg.cur) return;
+        const now = Date.now(), at = (now - mtg.sessionStart) / 1000, el = (now - mtg.cur.start) / 1000;
+        const st = document.querySelector('#mtgStatus .mtg-stime');
+        if (st) st.innerHTML = `<span class="mtg-dot"></span>Recording ${mtgLen(at)} · next piece in ${mtgLen(Math.max(0, MTG_SEG_MS / 1000 - el) + 0.99)}`;
+        const sec = document.querySelector('#mtgList .mtg-session.live');
+        if (!sec) return;
+        const box = sec.querySelector('.mtg-live');
+        if (box) {
+            box.style.height = `${Math.max(MTG_MIN_H, Math.round(el * MTG_PX))}px`;
+            box.querySelector('.mtg-live-dur').textContent = mtgLen(el);
+        }
+        const line = sec.querySelector('.mtg-now');
+        if (line) line.style.top = `${Math.round(at * MTG_PX)}px`;
+        sec.querySelector('.mtg-slen').textContent = mtgLen(at);
+        const time = sec.querySelector('.mtg-time');
+        const need = Math.ceil(Math.max(at * MTG_PX, (mtg.cur.start - mtg.sessionStart) / 1000 * MTG_PX + MTG_MIN_H)) + MTG_PAD;
+        const h = Math.max(parseFloat(time.style.height) || 0, need);
+        time.style.height = `${h}px`;
+        const axis = sec.querySelector('.mtg-axis'), have = axis.children.length, want = mtgLabelCount(h);
+        if (want > have) axis.insertAdjacentHTML('beforeend', mtgLabels(have, want));
+    }
+
+    $('mtgRecBtn').addEventListener('click', () => { if (mtg.stream) stopMeeting(); else startMeeting(); });
+    $('mtgStatus').addEventListener('click', (e) => { if (e.target.closest('[data-act="settings"]')) openSettings('dictate'); });
+    const mtgCopy = (text) => {
+        if (!navigator.clipboard || !navigator.clipboard.writeText) { toast('Could not copy'); return; }
+        navigator.clipboard.writeText(text).then(() => toast('Text copied'), () => toast('Could not copy'));
+    };
+    $('mtgList').addEventListener('click', async (e) => {
+        const b = e.target.closest('[data-act]');
+        const sec = b && b.closest('.mtg-session');
+        const note = noteById(state.currentNoteId);
+        if (!sec || !note) return;
+        const recEl = b.closest('.mtg-rec');
+        const sessionId = sec.dataset.id, recId = recEl ? recEl.dataset.id : null;
+        let f = mtgFind(note.id, sessionId, recId);
+        if (!f) return;
+        const act = b.dataset.act;
+        if (act === 'copyall') {
+            const lines = mtgRecs(f.session).filter((r) => r.ts === 'ok' && r.text).map((r) => `[${mtgClock(f.session.start + (+r.off || 0) * 1000)}] ${r.text}`);
+            mtgCopy(`Meeting ${mtgDay(f.session.start)}\n\n${lines.join('\n\n')}`);
+        } else if (act === 'delsession') {
+            if (mtg.sessionId === sessionId) return;
+            if (!(await askConfirm('Delete meeting recording', `Delete the meeting recording of ${mtgDay(f.session.start)}, with all its audio and text?`, 'Delete'))) return;
+            f = mtgFind(note.id, sessionId);
+            if (!f) return;
+            f.note.meeting.sessions = f.note.meeting.sessions.filter((s) => !s || s.id !== sessionId);
+            touch(f.note);
+            renderMeeting();
+        } else if (f.rec && act === 'tr') {
+            if (!mtgBusy.has(recId)) mtgTranscribe(note.id, sessionId, recId);
+        } else if (f.rec && act === 'copy') {
+            mtgCopy(String(f.rec.text || ''));
+        } else if (f.rec && act === 'dl') {
+            downloadAudio(f.rec.src, mtgFileName(f.session.start + (+f.rec.off || 0) * 1000));
+        } else if (f.rec && act === 'del') {
+            if (!(await askConfirm('Delete piece', `Delete the piece of ${mtgClock(f.session.start + (+f.rec.off || 0) * 1000)} (audio and text)?`, 'Delete'))) return;
+            f = mtgFind(note.id, sessionId, recId);
+            if (!f || !f.rec) return;
+            f.session.recs = f.session.recs.filter((r) => !r || r.id !== recId);
+            touch(f.note);
+            renderMeeting();
+        }
     });
 
 

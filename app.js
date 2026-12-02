@@ -5409,22 +5409,26 @@ RemminStore.ready.then(() => {
             run: () => (on ? alarmLibRemove(src) : alarmLibAdd(src, name))
         };
     }
+    // chip: the audio chip in Text / Collage; null for audio without one (File Drive, Record Meeting): then
+    // o.src / o.name / o.duration say which audio, and o.playing ({ on, toggle }) its Play / Pause (optional).
+    // The options are the same everywhere; only what a window can't do (loop, rename, remove) is left out.
     function audioMenuActions(chip, o) {
-        const playing = voicePlayingChip === chip && voiceAudio && !voiceAudio.paused;
-        const a = { src: chip.getAttribute('data-voice'), name: chip.getAttribute('data-name'), duration: Number(chip.getAttribute('data-duration')) || 0, loop: o.loop, vol: chipVolume(chip) };
+        const playing = chip ? voicePlayingChip === chip && voiceAudio && !voiceAudio.paused : !!(o.playing && o.playing.on);
+        const a = chip ? { src: chip.getAttribute('data-voice'), name: chip.getAttribute('data-name'), duration: Number(chip.getAttribute('data-duration')) || 0, loop: o.loop, vol: chipVolume(chip) }
+            : { src: o.src, name: o.name || 'Audio', duration: Number(o.duration) || 0, loop: !!o.loop, vol: 100 };
         return [
-            { label: playing ? 'Pause' : 'Play', icon: playing ? '⏸' : '▶', run: () => toggleVoicePlayback(chip) },
-            { label: 'Keep playing in mini-player', icon: '🪟', run: () => openMiniPlayer('audio', a.src, { name: a.name, loop: o.loop, volume: a.vol / 100 }) },
+            ...(chip || o.playing ? [{ label: playing ? 'Pause' : 'Play', icon: playing ? '⏸' : '▶', run: () => (chip ? toggleVoicePlayback(chip) : o.playing.toggle()) }] : []),
+            { label: 'Keep playing in mini-player', icon: '🪟', run: () => openMiniPlayer('audio', a.src, { name: a.name, loop: !!o.loop, volume: a.vol / 100 }) },
             ...(o.edit && isMediaRef(a.src) ? [{ label: 'Edit audio… (trim, speed, volume, fade)', icon: '✂️', run: o.edit }] : []),
-            { label: o.loop ? 'Loop off' : 'Loop on (play again and again)', icon: '🔁', run: o.setLoop },
+            ...(o.setLoop ? [{ label: o.loop ? 'Loop off' : 'Loop on (play again and again)', icon: '🔁', run: o.setLoop }] : []),
             { label: 'Copy audio', icon: '⧉', run: () => copyAudio(a) },
             ...[driveCopyAction('audio', a.src, a.name)].filter(Boolean),
-            { label: 'Download audio', icon: '⬇', run: () => downloadAudio(a.src, a.name) },
+            { label: 'Download audio', icon: '⬇', run: () => (o.download ? o.download() : downloadAudio(a.src, a.name)) },
             alarmSoundAction(a.src, a.name),
             alarmLibAction(a.src, a.name),
             ...audioCompressActions(a.src, o.x, o.y),
-            { label: 'Rename', icon: '✎', run: o.rename },
-            { label: 'Remove audio', icon: '🗑', danger: true, run: o.remove }
+            ...(o.rename ? [{ label: 'Rename', icon: '✎', run: o.rename }] : []),
+            ...(o.remove ? [{ label: 'Remove audio', icon: '🗑', danger: true, run: o.remove }] : [])
         ];
     }
 
@@ -9901,6 +9905,17 @@ RemminStore.ready.then(() => {
     function drawVideoActions(item) {
         const v = drawVideoEl(item.video);
         return videoMenuActions(item.video, {
+            edit: () => openMediaEditor({
+                kind: 'video', src: item.video, name: 'Video',
+                onSave: (out) => {
+                    if (!state.draw.strokes.includes(item)) throw new Error('gone');
+                    pushDrawUndo();
+                    item.video = mediaIdFor(out);
+                    renderStrokes();
+                    flushEditor();
+                    animateDrawGifs();
+                }
+            }),
             playing: { on: !drawVideoPaused.has(item.video), toggle: () => { if (drawVideoPaused.has(item.video)) drawVideoPaused.delete(item.video); else { drawVideoPaused.add(item.video); v.pause(); } animateDrawGifs(); } },
             sound: { on: !item.muted, toggle: () => { pushDrawUndo(); item.muted = !item.muted; flushEditor(); animateDrawGifs(); } },
             loop: { on: item.loop !== false, toggle: () => { pushDrawUndo(); if (item.loop === false) delete item.loop; else item.loop = false; flushEditor(); animateDrawGifs(); } },
@@ -10923,18 +10938,18 @@ RemminStore.ready.then(() => {
         touch(note);
         renderDrive();
     }
-    // the same compression options as in Text / Collage, and ✂️ Edit for videos and audio
+    // pictures, videos and audio: the same options as in Text, Collage and Draw (mini-player, copy, edit,
+    // alarm sound, compress…); Download, Rename and Delete are the File Drive's own
     function drvFileExtras(f) {
         const data = mediaData(f.src);
         if (!data) return [];
         const m = drvMime(f);
-        if (m.startsWith('image/')) return pictureMenuActions(data, { place: (out) => drvPutEdited(f.id, out) }).filter((a) => ['🗜', '↺', '✔', 'ℹ'].includes(a.icon));
-        const edit = (kind) => ({
-            label: `Edit ${kind}… (${kind === 'video' ? 'trim, crop, rotate, speed' : 'trim, speed, volume, fade'})`, icon: '✂️',
-            run: () => openMediaEditor({ kind, src: f.src, name: f.name, onSave: (out) => drvPutEdited(f.id, out), onCopy: (out) => drvPutEdited(f.id, out, true) })
-        });
-        if (m.startsWith('video/')) return [edit('video'), ...videoMenuActions(f.src).filter((a) => ['🗜', '📱', '↺', '✔'].includes(a.icon))];
-        if (m.startsWith('audio/')) return [edit('audio'), ...audioCompressActions(f.src)];
+        const name = f.name.replace(/\.[a-z0-9]{2,5}$/i, '');
+        const own = (a) => a && a.icon !== '⬇' && !a.drive && !a.danger;
+        const edit = (kind) => () => openMediaEditor({ kind, src: f.src, name: f.name, onSave: (out) => drvPutEdited(f.id, out), onCopy: (out) => drvPutEdited(f.id, out, true) });
+        if (m.startsWith('image/')) return pictureMenuActions(data, { name, place: (out) => drvPutEdited(f.id, out) }).filter(own);
+        if (m.startsWith('video/')) return videoMenuActions(f.src, { name, edit: edit('video') }).filter(own);
+        if (m.startsWith('audio/')) return audioMenuActions(null, { src: f.src, name, edit: edit('audio') }).filter(own);
         return [];
     }
     function driveActions(kind, id) {
@@ -11772,6 +11787,7 @@ RemminStore.ready.then(() => {
                         ${segs.length ? '<button type="button" class="mtg-act" data-act="copy" title="Copy the text">📋</button>' : ''}
                         <button type="button" class="mtg-act" data-act="tr" title="Make the text again">↻</button>
                         <button type="button" class="mtg-act" data-act="dl" title="Download the audio">⬇</button>
+                        <button type="button" class="mtg-act" data-act="more" title="More options (or right-click)">⋯</button>
                         <button type="button" class="mtg-act danger" data-act="del" title="Delete this piece">🗑</button>
                     </span></div>
                 ${body}
@@ -11837,7 +11853,7 @@ RemminStore.ready.then(() => {
         list.innerHTML = sessions.map((s) => mtgSessionHtml(note, s)).join('');
         list.querySelectorAll('audio[data-id]').forEach((a) => {
             const old = players.get(a.dataset.id);
-            if (old && old.dataset.ref === a.dataset.ref) { a.replaceWith(old); mtgMarkPlaying(old); return; }
+            if (old && old.dataset.ref === a.dataset.ref) { a.replaceWith(old); return; }
             mediaUrl(a.dataset.ref).then((url) => { a.src = url; }, () => {
                 const miss = document.createElement('span');
                 miss.className = 'mtg-note';
@@ -11845,6 +11861,8 @@ RemminStore.ready.then(() => {
                 a.replaceWith(miss);
             });
         });
+        if (mtgPlay.recId && (!note || mtgPlay.noteId !== note.id)) mtgStopLine(); // another note: stop
+        mtgMarkLines(true);
         updateMeetingLive();
     }
     // while recording: the clock and the growing piece with the "now" line under it
@@ -11862,28 +11880,123 @@ RemminStore.ready.then(() => {
         }
         sec.querySelector('.mtg-slen').textContent = mtgLen(at);
     }
-    // the part that is playing: its text in colour, its ▷ a pause button
-    function mtgMarkPlaying(audio) {
-        const rec = audio.closest && audio.closest('.mtg-rec');
-        if (!rec) return;
-        const lines = [...rec.querySelectorAll('.mtg-line')];
-        const t = audio.currentTime;
-        let cur = null;
-        if (!audio.paused && !audio.ended) lines.forEach((l) => { if (+l.dataset.s <= t + 0.05) cur = l; });
-        lines.forEach((l) => {
-            const on = l === cur;
-            l.classList.toggle('playing', on);
-            const b = l.querySelector('.mtg-play');
-            b.textContent = on ? '❚❚' : '▷';
-            b.title = on ? 'Pause' : 'Play from here';
+    /* ---- ▷ play from a line ----
+     * The piece is decoded once and played with Web Audio from that very moment: a recording made in the browser
+     * often can't be wound to a moment in an <audio> player (no index in the file). It goes on into the next
+     * pieces of the meeting. The line being heard is coloured, also while the piece's own player plays. */
+    const mtgBufs = new Map(); // "ref:length" → AudioBuffer (the last few pieces)
+    const mtgPlay = { token: 0, src: null, ctx: null, noteId: null, sessionId: null, recId: null, at: 0, offset: 0, startAt: 0, timer: 0 };
+    async function mtgBuffer(ref) {
+        const data = mediaData(ref);
+        if (!data) throw new Error('missing');
+        const key = `${ref}:${data.length}`; // (compressed / synced: decoded again)
+        if (mtgBufs.has(key)) return mtgBufs.get(key);
+        const ctx = getAudioContext();
+        if (!ctx) throw new Error('unsupported');
+        const buf = await ctx.decodeAudioData(await dataUrlToBlob(data).arrayBuffer());
+        mtgBufs.set(key, buf);
+        if (mtgBufs.size > 6) mtgBufs.delete(mtgBufs.keys().next().value);
+        return buf;
+    }
+    function mtgStopLine() {
+        mtgPlay.token++;
+        clearInterval(mtgPlay.timer);
+        if (mtgPlay.src) { mtgPlay.src.onended = null; try { mtgPlay.src.stop(); } catch (_) { /* ended */ } }
+        Object.assign(mtgPlay, { src: null, recId: null });
+        mtgMarkLines();
+    }
+    async function mtgPlayFrom(noteId, sessionId, recId, at) {
+        mtgStopLine();
+        $('mtgList').querySelectorAll('audio').forEach((a) => { if (!a.paused) a.pause(); });
+        const f = mtgFind(noteId, sessionId, recId);
+        const ctx = getAudioContext(); // (made in the click: the browser lets it play)
+        if (!f || !f.rec) return;
+        if (!ctx) { toast('This browser cannot play this'); return; }
+        const token = mtgPlay.token;
+        Object.assign(mtgPlay, { noteId, sessionId, recId, at: Math.max(0, +at || 0) });
+        mtgMarkLines(); // (the line shows ❚❚ at once, also while the piece is being decoded)
+        let buf;
+        try { buf = await mtgBuffer(f.rec.src); } catch (_) {
+            if (token === mtgPlay.token) { mtgStopLine(); toast('This audio is not on this device yet'); }
+            return;
+        }
+        if (token !== mtgPlay.token) return;
+        if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.connect(ctx.destination);
+        const from = Math.min(mtgPlay.at, Math.max(0, buf.duration - 0.05));
+        src.start(0, from);
+        Object.assign(mtgPlay, { src, ctx, offset: from, startAt: ctx.currentTime });
+        const recs = mtgRecs(f.session), next = recs[recs.findIndex((r) => r.id === recId) + 1];
+        if (next) mtgBuffer(next.src).catch(() => {}); // ready for when this piece ends
+        src.onended = () => {
+            if (token !== mtgPlay.token) return;
+            if (next && mtgFind(noteId, sessionId, next.id)) mtgPlayFrom(noteId, sessionId, next.id, 0); else mtgStopLine();
+        };
+        mtgPlay.timer = setInterval(() => mtgMarkLines(), 150);
+    }
+    // the line that is heard now (▷ → ❚❚, its text in colour)
+    function mtgMarkLines(force) {
+        $('mtgList').querySelectorAll('.mtg-rec[data-id]').forEach((rec) => {
+            const audio = rec.querySelector('audio');
+            let t = -1;
+            if (mtgPlay.recId === rec.dataset.id) t = mtgPlay.src ? mtgPlay.offset + (mtgPlay.ctx.currentTime - mtgPlay.startAt) : mtgPlay.at;
+            else if (audio && !audio.paused && !audio.ended) t = audio.currentTime;
+            let cur = null;
+            if (t >= 0) rec.querySelectorAll('.mtg-line').forEach((l) => { if (!cur || +l.dataset.s <= t + 0.05) cur = l; });
+            rec.querySelectorAll('.mtg-line').forEach((l) => {
+                const on = l === cur;
+                if (!force && l.classList.contains('playing') === on) return;
+                l.classList.toggle('playing', on);
+                const b = l.querySelector('.mtg-play');
+                b.textContent = on ? '❚❚' : '▷';
+                b.title = on ? 'Pause' : 'Play from here';
+            });
         });
     }
     ['timeupdate', 'play', 'pause', 'ended', 'seeked'].forEach((ev) => $('mtgList').addEventListener(ev, (e) => {
         if (e.target.tagName !== 'AUDIO') return;
-        // one at a time
-        if (ev === 'play') $('mtgList').querySelectorAll('audio').forEach((a) => { if (a !== e.target && !a.paused) a.pause(); });
-        mtgMarkPlaying(e.target);
+        if (ev === 'play') { // one at a time
+            if (mtgPlay.recId) mtgStopLine();
+            $('mtgList').querySelectorAll('audio').forEach((a) => { if (a !== e.target && !a.paused) a.pause(); });
+        }
+        mtgMarkLines();
     }, true));
+    // the options of a piece's audio: the same as for audio in Text, Collage and the File Drive
+    function mtgAudioActions(noteId, sessionId, recId, x, y) {
+        const f = mtgFind(noteId, sessionId, recId);
+        if (!f || !f.rec) return [];
+        const name = mtgFileName(f.session.start + (+f.rec.off || 0) * 1000);
+        return audioMenuActions(null, {
+            x, y, src: f.rec.src, name, duration: f.rec.dur,
+            playing: { on: mtgPlay.recId === recId, toggle: () => (mtgPlay.recId === recId ? mtgStopLine() : mtgPlayFrom(noteId, sessionId, recId, 0)) },
+            edit: () => openMediaEditor({
+                kind: 'audio', src: f.rec.src, name,
+                onSave: (out, info) => {
+                    const g = mtgFind(noteId, sessionId, recId);
+                    if (!g || !g.rec) throw new Error('gone');
+                    if (mtgPlay.recId === recId) mtgStopLine();
+                    g.rec.src = mediaIdFor(out);
+                    if (info && Number.isFinite(info.dur)) g.rec.dur = Math.round(info.dur * 100) / 100;
+                    // the old text no longer fits the audio: made again
+                    delete g.rec.segs; delete g.rec.err; delete g.rec.ts; g.rec.text = '';
+                    touch(g.note);
+                    renderMeeting();
+                    if (dictateService()) mtgTranscribe(noteId, sessionId, recId);
+                }
+            })
+        }).filter((a) => !a.danger);
+    }
+    $('mtgList').addEventListener('contextmenu', (e) => {
+        const head = e.target.closest('.mtg-rhead');
+        const recEl = head && head.closest('.mtg-rec[data-id]');
+        const sec = recEl && recEl.closest('.mtg-session');
+        const note = noteById(state.currentNoteId);
+        if (!sec || !note) return;
+        e.preventDefault();
+        menuAt(e.clientX, e.clientY, 'Audio', mtgAudioActions(note.id, sec.dataset.id, recEl.dataset.id, e.clientX, e.clientY));
+    });
 
     $('mtgRecBtn').addEventListener('click', () => { if (mtg.stream) stopMeeting(); else startMeeting(); });
     $('mtgStatus').addEventListener('click', (e) => { if (e.target.closest('[data-act="settings"]')) openSettings('dictate'); });
@@ -11920,16 +12033,20 @@ RemminStore.ready.then(() => {
             if (!(await askConfirm('Delete meeting recording', `Delete the meeting recording of ${mtgDay(f.session.start)}, with all its audio and text?`, 'Delete'))) return;
             f = mtgFind(note.id, sessionId);
             if (!f) return;
+            if (mtgPlay.sessionId === sessionId) mtgStopLine();
             f.note.meeting.sessions = f.note.meeting.sessions.filter((s) => !s || s.id !== sessionId);
             touch(f.note);
             renderMeeting();
         } else if (f.rec && act === 'play') {
-            const audio = recEl.querySelector('audio');
-            if (!audio || !audio.src) { toast('This audio is not on this device yet'); return; }
             const line = b.closest('.mtg-line');
-            if (line.classList.contains('playing')) { audio.pause(); return; }
-            audio.currentTime = +line.dataset.s || 0;
-            audio.play().catch(() => toast('Could not play this audio'));
+            if (line.classList.contains('playing')) { // pause
+                if (mtgPlay.recId === recId) mtgStopLine(); else { const a = recEl.querySelector('audio'); if (a) a.pause(); }
+                return;
+            }
+            mtgPlayFrom(note.id, sessionId, recId, +line.dataset.s || 0);
+        } else if (f.rec && act === 'more') {
+            const r = b.getBoundingClientRect();
+            menuAt(r.left, r.bottom, 'Audio', mtgAudioActions(note.id, sessionId, recId, r.left, r.bottom));
         } else if (f.rec && act === 'tr') {
             if (!mtgBusy.has(recId)) mtgTranscribe(note.id, sessionId, recId);
         } else if (f.rec && act === 'copy') {
@@ -11940,6 +12057,7 @@ RemminStore.ready.then(() => {
             if (!(await askConfirm('Delete piece', `Delete the piece of ${mtgClock(f.session.start + (+f.rec.off || 0) * 1000)} (audio and text)?`, 'Delete'))) return;
             f = mtgFind(note.id, sessionId, recId);
             if (!f || !f.rec) return;
+            if (mtgPlay.recId === recId) mtgStopLine();
             f.session.recs = f.session.recs.filter((r) => !r || r.id !== recId);
             touch(f.note);
             renderMeeting();
@@ -14759,7 +14877,7 @@ RemminStore.ready.then(() => {
     }
     function cbAudioActions(it, chip, x, y) {
         return audioMenuActions(chip, {
-            x, y,
+            x, y, src: it.src, name: it.name || 'Audio', duration: it.duration,
             edit: () => openMediaEditor({
                 kind: 'audio', src: it.src, name: it.name || 'Audio',
                 onSave: (out, info) => {

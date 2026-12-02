@@ -978,8 +978,8 @@ button:disabled {
 
 .palette {
     display: grid;
-    grid-template-columns: repeat(11, 1fr);
-    gap: 6px;
+    grid-template-columns: repeat(var(--cols, 13), 1fr);
+    gap: 5px;
 }
 
 .palette-color {
@@ -1522,13 +1522,35 @@ body.voice-dragging, body.voice-dragging * { cursor: grabbing !important; -webki
     background: var(--card); color: var(--text); font-size: 11px; font-weight: 700; line-height: 1;
     display: inline-flex; align-items: center; justify-content: center;
 }
-.text-color[data-text-color="#000000"] { border-color: #6b7280; }
+/* the colour sets (colours.svg): a grid, every colour in its own place */
+.swatch-grid { display: inline-grid; grid-template-columns: repeat(var(--cols), auto); gap: 3px; align-items: center; justify-items: center; }
+.swatch-gap { display: block; }
+.text-colors .swatch-grid.pal-text { gap: 2px; }
+.text-colors .pal-text .text-color { width: 15px; height: 15px; border-width: 1px; }
+.text-color.reset { font-size: 12px; font-weight: 400; }
+.pal-text .text-color.reset { background: #ffffff; color: #9ca3af; }
+.pal-folder .text-color.reset { background: #404040; color: #bfbfbf; }
+.text-color.selected, .swatch-grid .note-color.selected { outline: 2px solid var(--primary); outline-offset: 1px; }
+.pal-note { flex-basis: 100%; justify-content: start; }
+.pal-note .note-color { width: 16px; height: 16px; border-width: 1px; }
+.pal-note .note-color.selected { box-shadow: none; }
+.cb-color-btn { display: inline-flex; align-items: center; gap: 6px; }
+.cb-color-dot { width: 14px; height: 14px; border-radius: 50%; border: 1px solid var(--border); display: inline-block; }
 .rich-editor a { color: #93c5fd; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .rich-editor a:hover { color: #bfdbfe; }
 .rich-editor s, .rich-editor strike { text-decoration-thickness: 1.5px; }
-/* black text would vanish on the dark background, so it gets a light marker behind it */
-.rich-editor span[style*="color:#000000"], .rich-editor span[style*="color: rgb(0, 0, 0)"],
-.rich-editor font[color="#000000"] {
+/* black and the dark text colours would vanish on the dark background, so they get a light marker behind them */
+.rich-editor span[style*="color:#000000"], .rich-editor span[style*="color: #000000"], .rich-editor span[style*="color: rgb(0, 0, 0)"], .rich-editor font[color="#000000"],
+.rich-editor span[style*="color:#050505"], .rich-editor span[style*="color: #050505"], .rich-editor span[style*="color: rgb(5, 5, 5)"], .rich-editor font[color="#050505"],
+.rich-editor span[style*="color:#570000"], .rich-editor span[style*="color: #570000"], .rich-editor span[style*="color: rgb(87, 0, 0)"], .rich-editor font[color="#570000"],
+.rich-editor span[style*="color:#572c00"], .rich-editor span[style*="color: #572c00"], .rich-editor span[style*="color: rgb(87, 44, 0)"], .rich-editor font[color="#572c00"],
+.rich-editor span[style*="color:#575700"], .rich-editor span[style*="color: #575700"], .rich-editor span[style*="color: rgb(87, 87, 0)"], .rich-editor font[color="#575700"],
+.rich-editor span[style*="color:#005700"], .rich-editor span[style*="color: #005700"], .rich-editor span[style*="color: rgb(0, 87, 0)"], .rich-editor font[color="#005700"],
+.rich-editor span[style*="color:#005757"], .rich-editor span[style*="color: #005757"], .rich-editor span[style*="color: rgb(0, 87, 87)"], .rich-editor font[color="#005757"],
+.rich-editor span[style*="color:#002c57"], .rich-editor span[style*="color: #002c57"], .rich-editor span[style*="color: rgb(0, 44, 87)"], .rich-editor font[color="#002c57"],
+.rich-editor span[style*="color:#000057"], .rich-editor span[style*="color: #000057"], .rich-editor span[style*="color: rgb(0, 0, 87)"], .rich-editor font[color="#000057"],
+.rich-editor span[style*="color:#2c0057"], .rich-editor span[style*="color: #2c0057"], .rich-editor span[style*="color: rgb(44, 0, 87)"], .rich-editor font[color="#2c0057"],
+.rich-editor span[style*="color:#57002c"], .rich-editor span[style*="color: #57002c"], .rich-editor span[style*="color: rgb(87, 0, 44)"], .rich-editor font[color="#57002c"] {
     background: rgba(243, 244, 246, .85); border-radius: 3px; padding: 0 2px;
     box-decoration-break: clone; -webkit-box-decoration-break: clone;
 }
@@ -1636,6 +1658,8 @@ body.touch-dragging, body.touch-dragging * { -webkit-user-select: none !importan
     /* bigger touch targets */
     .note-color { width: 30px; height: 30px; }
     .text-color { width: 26px; height: 26px; }
+    .text-colors .pal-text .text-color { width: 19px; height: 19px; }
+    .pal-note .note-color { width: 20px; height: 20px; }
     .tool-btn { min-height: 36px; min-width: 36px; }
     .check-row input[type="checkbox"] { width: 18px; height: 18px; }
     /* iPhone zooms in on inputs with text smaller than 16px: prevent that */
@@ -1877,7 +1901,9 @@ body.touch-dragging, body.touch-dragging * { -webkit-user-select: none !importan
 .tree-menu-item.danger { color: var(--danger); }
 .tree-menu-icon { width: 18px; text-align: center; flex-shrink: 0; }
 .tree-menu-title { font-size: 12px; color: var(--text-dim); padding: 4px 6px 6px; }
-.tree-menu-colors { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 6px 6px; max-width: 280px; }
+.tree-menu-colors { padding: 2px 6px 6px; }
+.tree-menu-colors .swatch-grid { gap: 5px; }
+.tree-menu-colors .pal-draw .text-color { width: 22px; height: 22px; }
 .tree-menu-colors .text-color.selected { outline: 2px solid var(--primary); outline-offset: 2px; }
 
 /* items with a background colour */
@@ -1885,7 +1911,7 @@ body.touch-dragging, body.touch-dragging * { -webkit-user-select: none !importan
 .note-item.has-bg .note-item-meta, .folder-header.has-bg .folder-chevron { color: var(--item-dim); }
 .note-item.has-bg:hover, .folder-header.has-bg:hover { background: linear-gradient(var(--item-hover), var(--item-hover)), var(--item-bg); }
 .note-item.has-bg.active { box-shadow: inset 3px 0 0 var(--primary), 0 0 0 1px var(--primary); }
-.tree-menu-colors .text-color:not(.reset) { box-shadow: inset 0 0 0 1px rgba(255,255,255,.28); width: 28px; height: 28px; }
+.tree-menu-colors .pal-folder .text-color { box-shadow: inset 0 0 0 1px rgba(255,255,255,.28); width: 28px; height: 28px; }
 
 /* red marker on the world clocks (on the 24-hour ring) */
 .clock-face { cursor: crosshair; touch-action: none; }
@@ -1993,7 +2019,7 @@ body.touch-dragging, body.touch-dragging * { -webkit-user-select: none !importan
 }
 .cb-text { min-height: 1.35em; outline: none; }
 .cb-sticky .cb-text { height: 100%; }
-.cb-textbox { width: max-content; min-width: 40px; padding: 4px 6px; font-size: 22px; line-height: 1.35; color: var(--text); min-height: 32px; overflow-wrap: anywhere; }
+.cb-textbox { width: max-content; min-width: 40px; padding: 4px 6px; font-size: 28.5px; line-height: 1.35; color: var(--text); min-height: 32px; overflow-wrap: anywhere; }
 .cb-textbox > .cb-text { min-height: 24px; }
 .cb-item .cb-text h1, .cb-item .cb-text h2, .cb-item .cb-text h3 { font-size: 1.6em; line-height: 1.2; margin: .1em 0; }
 .cb-item .cb-text ul, .cb-item .cb-text ol { margin: 0; padding-left: 1.3em; }
@@ -2023,7 +2049,6 @@ body.touch-dragging, body.touch-dragging * { -webkit-user-select: none !importan
     position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center;
     color: var(--muted); font-size: 14px; pointer-events: none; padding: 0 20px; width: 100%; box-sizing: border-box;
 }
-.cb-colors .text-color { width: 18px; height: 18px; }
 .collage-toolbar .tool-btn:disabled { opacity: .4; }
 .cb-zoom { min-width: 52px; }
 .cb-textbox.cb-editing { min-width: 160px; }

@@ -195,25 +195,42 @@ RemminStore.ready.then(() => {
     };
 
 
-    // [color, name] in display order
-    // colours in the order of the light spectrum (red → violet), then magenta / pink, then the greys
-    const PALETTE_NAMED = [
-        ['#fca5a5', 'Light red'], ['#e11d1d', 'Bright red'], ['#991b1b', 'Dark red'], ['#150404', 'Very dark red'],
-        ['#fdba74', 'Light orange'], ['#f97316', 'Bright orange'], ['#c2410c', 'Dark orange'], ['#170a02', 'Very dark orange'],
-        ['#facc15', 'Yellow'], ['#151202', 'Very dark yellow'],
-        ['#86efac', 'Light green'], ['#22c55e', 'Bright green'], ['#166534', 'Dark green'], ['#04130a', 'Very dark green'],
-        ['#14b8a6', 'Turquoise'], ['#22d3ee', 'Cyan'],
-        ['#3b82f6', 'Blue'], ['#1e3a8a', 'Dark blue'], ['#040917', 'Very dark blue'], ['#6366f1', 'Blue-purple'],
-        ['#c4b5fd', 'Light purple'], ['#8b5cf6', 'Purple'], ['#0e0518', 'Very dark purple'], ['#d946ef', 'Magenta'], ['#f472b6', 'Pink'],
-        ['#000000', 'Black'], ['#404040', 'Dark grey'], ['#bfbfbf', 'Light grey'], ['#ffffff', 'White'] // dark grey = 75% black, light grey = 25% black
+    /* ---- the colours of the app (colours.svg): the same sets everywhere, the colours in the same places ----
+     * a set = rows of colours; '' = no colour / the default colour (∅), null = an empty place */
+    const HUES = ['Red', 'Orange', 'Yellow', 'Lime', 'Green', 'Spring green', 'Cyan', 'Azure', 'Blue', 'Violet', 'Magenta', 'Rose'];
+    // drawing, sticky notes, frames, arrows, backgrounds, calendar and project colours
+    const PAL_DRAW = [
+        ['#f5f5f5', '#ffa8a8', '#ffd3a8', '#ffffa8', '#e9ffa8', '#a8ffa8', '#a8ffe9', '#a8ffff', '#a8d3ff', '#a8a8ff', '#d3a8ff', '#ffa8ff', '#ffa8d3'],
+        ['#808080', '#ff0000', '#ff8000', '#ffff00', '#bfff00', '#00ff00', '#00ffbf', '#00ffff', '#0080ff', '#0000ff', '#8000ff', '#ff00ff', '#ff0080'],
+        ['#545454', '#570000', '#572c00', '#575700', '#415700', '#005700', '#005741', '#005757', '#002c57', '#000057', '#2c0057', '#570057', '#57002c'],
+        ['#050505', '#290000', '#291500', '#292900', '#1f2900', '#002900', '#00291f', '#002929', '#001529', '#000029', '#150029', '#290029', '#290015']
     ];
+    // background colours of folders and notes (in the list on the left)
+    const PAL_FOLDER = [
+        ['', '#545454', '#362121', '#362c21', '#363621', '#313621', '#213621', '#213631'],
+        ['#d4d4d4', '#050505', '#213636', '#212c36', '#212136', '#2c2136', '#362136', '#36212c']
+    ];
+    // text colours (Text and Collage)
+    const PAL_TEXT = [
+        ['', '#050505', '#ff6666', '#ffb266', '#ffff66', '#66ff66', '#66ffff', '#66b2ff', '#6666ff', '#b266ff', '#ff66b2'],
+        [null, '#808080', '#570000', '#572c00', '#575700', '#005700', '#005757', '#002c57', '#000057', '#2c0057', '#57002c']
+    ];
+    const COLOR_NAMES = new Map([
+        ['#f5f5f5', 'White'], ['#808080', 'Grey'], ['#545454', 'Dark grey'], ['#050505', 'Black'], ['#d4d4d4', 'Light grey'],
+        ...PAL_DRAW.flatMap((row, r) => row.slice(1).map((c, i) => [c, `${['Light ', '', 'Dark ', 'Very dark '][r]}${r === 1 ? HUES[i] : HUES[i].toLowerCase()}`])),
+        ...[...PAL_FOLDER[0].slice(2), ...PAL_FOLDER[1].slice(2)].map((c, i) => [c, HUES[i]]),
+        ...PAL_TEXT[0].slice(2).map((c, i) => [c, `Light ${['red', 'orange', 'yellow', 'green', 'cyan', 'azure', 'blue', 'violet', 'rose'][i]}`])
+    ]);
+    const colorName = (c, none = 'No colour') => (c ? COLOR_NAMES.get(String(c).toLowerCase()) || c : none);
+    // [color, name] of the drawing colours, row by row
+    const PALETTE_NAMED = PAL_DRAW.flat().map((c) => [c, colorName(c)]);
     // the first "very dark" colours were twice as light: drawings that use them get the new ones
     const OLD_VERY_DARK = { '#2b0808': '#150404', '#2e1505': '#170a02', '#2b2405': '#151202', '#082614': '#04130a', '#08132e': '#040917', '#1c0b30': '#0e0518' };
     const OLD_BRIGHT_RED = '#ef4444'; // the earlier, paler "Bright red"
     const NEW_BRIGHT_RED = '#e11d1d';
     const PALETTE = PALETTE_NAMED.map(([c]) => c);
-    const DEFAULT_PEN_COLOR = '#bfbfbf';   // light grey
-    const DEFAULT_CANVAS_BG = '#040917';   // very dark blue
+    const DEFAULT_PEN_COLOR = '#f5f5f5';   // white (of the drawing colours)
+    const DEFAULT_CANVAS_BG = '#000029';   // very dark blue (of the drawing colours)
 
     const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June',
         'July', 'August', 'September', 'October', 'November', 'December'];
@@ -430,7 +447,7 @@ RemminStore.ready.then(() => {
         folder.name = folder.name || 'Folder';
         folder.modifiedAt = folder.modifiedAt || '2000-01-01T00:00:00.000Z';
         folder.parentId = folder.parentId || null; // null = top level
-        if (folder.bgColor && OLD_BG_COLORS[folder.bgColor]) folder.bgColor = OLD_BG_COLORS[folder.bgColor];
+        if (folder.bgColor) folder.bgColor = newBg(folder.bgColor);
     }
 
     // The folder a folder sits in (null = top level). A missing parent or a loop counts as top level.
@@ -492,6 +509,11 @@ RemminStore.ready.then(() => {
     // the pastel colours became 10% less white: update text that used the old ones
     const OLD_BG_COLORS = { '#ff9494': '#372020', '#ffca8c': '#372b20', '#fcff9c': '#373420', '#b5ffa6': '#203722',
         '#86b4ff': '#202937', '#c59cff': '#2b2037', '#2b2b2b': '#000000' };
+    // the earlier background colours of folders / notes → the same place in the new colours (colours.svg)
+    const BG_TO_NEW = { '#372020': '#362121', '#372b20': '#362c21', '#373420': '#363621', '#2d3720': '#313621', '#203722': '#213621',
+        '#20372f': '#213631', '#203437': '#213636', '#202937': '#212c36', '#212037': '#212136', '#2b2037': '#2c2136', '#372037': '#362136',
+        '#37202c': '#36212c', '#000000': '#050505', '#55565c': '#545454', '#c9c9ce': '#d4d4d4' };
+    function newBg(c) { const o = OLD_BG_COLORS[c] || c; return BG_TO_NEW[o] || o; }
     const OLD_PASTELS = [[/#ffadad|rgb\(255,\s*173,\s*173\)/gi, '#ff9494'], [/#ffd6a5|rgb\(255,\s*214,\s*165\)/gi, '#ffca8c'], [/#fdffb6|rgb\(253,\s*255,\s*182\)/gi, '#fcff9c'], [/#caffbf|rgb\(202,\s*255,\s*191\)/gi, '#b5ffa6'], [/#a0c4ff|rgb\(160,\s*196,\s*255\)/gi, '#86b4ff'], [/#d4b5ff|rgb\(212,\s*181,\s*255\)/gi, '#c59cff']];
     function migrateNote(note) {
         migrateNoteMedia(note);
@@ -511,7 +533,7 @@ RemminStore.ready.then(() => {
         if (typeof note.html === 'string' && /(<img[^>]*>)(?:\s|&nbsp;)+(?=<img)/i.test(note.html)) {
             note.html = note.html.replace(/(<img[^>]*>)(?:\s|&nbsp;)+(?=<img)/gi, '$1');
         }
-        if (note.bgColor && OLD_BG_COLORS[note.bgColor]) note.bgColor = OLD_BG_COLORS[note.bgColor];
+        if (note.bgColor) note.bgColor = newBg(note.bgColor);
         if (typeof note.html === 'string' && /#(ffadad|ffd6a5|fdffb6|caffbf|a0c4ff|d4b5ff)|rgb\(\s*(255,\s*173|255,\s*214|253,\s*255|202,\s*255|160,\s*196|212,\s*181)/i.test(note.html)) {
             OLD_PASTELS.forEach(([re, color]) => { note.html = note.html.replace(re, color); });
         }
@@ -1037,15 +1059,12 @@ RemminStore.ready.then(() => {
         showActionSheet(`Move "${folder.name}" to`, options);
     }
     /* ---------- ☰ menus in the explorer ---------- */
-    // Background colours for folders / notes: dark and greyish so they blend with the dark theme
-    // (same lightness and greyness for every colour, red ≈ #361F1F)
-    const BG_COLORS = [
-        ['', 'No colour'],
-        ['#372020', 'Red'], ['#372b20', 'Orange'], ['#373420', 'Yellow'], ['#2d3720', 'Lime'],
-        ['#203722', 'Green'], ['#20372f', 'Teal'], ['#203437', 'Cyan'], ['#202937', 'Blue'],
-        ['#212037', 'Indigo'], ['#2b2037', 'Purple'], ['#372037', 'Magenta'], ['#37202c', 'Pink'],
-        ['#000000', 'Black'], ['#55565c', 'Grey'], ['#c9c9ce', 'White']
-    ];
+    // a grid of colour buttons (a set of colours above), the colours in their places
+    function swatchGridHtml(set, attr, { current = null, cls = '' } = {}) {
+        const cols = Math.max(...set.map((r) => r.length));
+        return `<span class="swatch-grid ${cls}" style="--cols:${cols}">` + set.map((row) => row.map((c) => (c === null ? '<span class="swatch-gap"></span>'
+            : `<button type="button" class="text-color${c ? '' : ' reset'}${current !== null && (current || '') === c ? ' selected' : ''}" ${attr}="${c}" title="${escapeHtml(colorName(c, cls === 'pal-text' ? 'Default colour' : 'No colour'))}" aria-label="${escapeHtml(colorName(c, cls === 'pal-text' ? 'Default colour' : 'No colour'))}"${c ? ` style="background:${c}"` : ''}>${c ? '' : '∅'}</button>`)).join('')).join('') + '</span>';
+    }
 
     // background colour of a tree item; dark text on light colours, light text on dark ones
     function bgStyle(color) {
@@ -1100,12 +1119,13 @@ RemminStore.ready.then(() => {
         placeMenu(anchor);
         menuEl.querySelector('button').focus({ preventScroll: true });
     }
-    // Colour swatches (same colours as the text colours in notes)
-    function pickBgColor(anchor, current, onPick) {
+    // a colour set in a small menu next to a button (folders / notes, project, collage)
+    function pickBgColor(anchor, current, onPick) { pickColor(anchor, 'Background colour', PAL_FOLDER, 'pal-folder', current, onPick); }
+    function pickColor(anchor, title, set, cls, current, onPick) {
+        if (menuAnchor === anchor && !menuEl.hidden) { closeMenu(); return; }
         closeMenu();
         menuActions = [];
-        menuEl.innerHTML = `<div class="tree-menu-title">Background colour</div><div class="tree-menu-colors">${BG_COLORS.map(([c, name]) =>
-            `<button type="button" class="text-color${c ? '' : ' reset'}${(current || '') === c ? ' selected' : ''}" data-bg="${c}" title="${c ? name : 'No colour'}" aria-label="${c ? name : 'No colour'}" style="${c ? `background:${c}` : ''}">${c ? '' : '∅'}</button>`).join('')}</div>`;
+        menuEl.innerHTML = `<div class="tree-menu-title">${escapeHtml(title)}</div><div class="tree-menu-colors">${swatchGridHtml(set, 'data-bg', { current: current || '', cls })}</div>`;
         menuEl._onPick = onPick;
         menuEl.hidden = false;
         // on a phone the button may be hidden behind the sheet: put the colours in the middle
@@ -3421,15 +3441,7 @@ RemminStore.ready.then(() => {
     });
 
     /* ---- text colours ---- */
-    const TEXT_COLORS = [
-        ['', 'Default colour'],
-        ['#ff9494', 'Pastel red'], ['#ffca8c', 'Pastel orange'], ['#fcff9c', 'Pastel yellow'],
-        ['#b5ffa6', 'Pastel green'], ['#86b4ff', 'Pastel blue'], ['#c59cff', 'Pastel purple'],
-        ['#000000', 'Black']
-    ];
-    $('textColors').innerHTML = TEXT_COLORS.map(([c, name]) =>
-        `<button type="button" class="text-color${c ? '' : ' reset'}" data-text-color="${c}" title="${name}" style="${c ? `background:${c}` : ''}">${c ? '' : 'A'}</button>`
-    ).join('');
+    $('textColors').innerHTML = swatchGridHtml(PAL_TEXT, 'data-text-color', { cls: 'pal-text' });
 
     function applyTextColor(color) {
         if (!noteById(state.currentNoteId)) return;
@@ -6287,9 +6299,7 @@ RemminStore.ready.then(() => {
         renderNoteColors(note);
     }
 
-    // in the order of the light spectrum, then pink, then the greys
-    const NOTE_COLORS = ['#fca5a5', '#e11d1d', '#f97316', '#facc15', '#86efac', '#22c55e', '#14b8a6', '#22d3ee',
-        '#3b82f6', '#1e3a8a', '#8b5cf6', '#d946ef', '#f472b6', '#4b5563', '#d1d5db'];
+    const NOTE_COLORS = PAL_DRAW.flat();
 
     function renderNoteColors(note) {
         renderColorPicker($('noteColors'), note ? note.color : '', !!note, 'noteColorCustom');
@@ -6300,12 +6310,10 @@ RemminStore.ready.then(() => {
         const custom = current && !NOTE_COLORS.includes(current);
         host.innerHTML =
             `<button type="button" class="note-color auto${!current ? ' selected' : ''}" data-color="" title="Default colour" ${note ? '' : 'disabled'}></button>` +
-            NOTE_COLORS.map((c) => {
-                const name = (PALETTE_NAMED.find(([pc]) => pc === c) || [, c])[1];
-                return `<button type="button" class="note-color${c === current ? ' selected' : ''}" data-color="${c}" style="background:${c}" title="${name}" ${note ? '' : 'disabled'}></button>`;
-            }).join('') +
             `<label class="note-color custom${custom ? ' selected' : ''}" title="Custom colour" style="${custom ? `background:${current}` : ''}">` +
-            `<input type="color" id="${customId}" value="${current || '#8b5cf6'}" ${note ? '' : 'disabled'}></label>`;
+            `<input type="color" id="${customId}" value="${current || '#8000ff'}" ${note ? '' : 'disabled'}></label>` +
+            `<span class="swatch-grid pal-note" style="--cols:${PAL_DRAW[0].length}">` + NOTE_COLORS.map((c) =>
+                `<button type="button" class="note-color${c === current ? ' selected' : ''}" data-color="${c}" style="background:${c}" title="${colorName(c)}" ${note ? '' : 'disabled'}></button>`).join('') + '</span>';
     }
 
     function setNoteColor(color) {
@@ -13161,7 +13169,7 @@ RemminStore.ready.then(() => {
     }
 
     // new departments take these Draw / Grid colours in turn
-    const DEPT_COLORS = ['#e11d1d', '#3b82f6', '#22c55e', '#f97316', '#8b5cf6', '#facc15', '#14b8a6', '#f472b6', '#22d3ee', '#d946ef'];
+    const DEPT_COLORS = ['#ff0000', '#0080ff', '#00ff00', '#ff8000', '#8000ff', '#ffff00', '#00ffbf', '#ff0080', '#00ffff', '#ff00ff'];
     const pjDept = (id) => pjAllOf('dept').find((d) => d.id === id);
     const pjPerson = (id) => pjAllOf('person').find((p) => p.id === id);
     const pjField = (id) => pjAllOf('select').find((f) => f.id === id);
@@ -13473,11 +13481,10 @@ RemminStore.ready.then(() => {
             return;
         }
         if (e.target.closest('.pj-dot')) {
-            showMenu(e.target.closest('.pj-dot'), 'Colour', PALETTE_NAMED.map(([c, name]) => ({
-                label: name,
-                icon: `<span class="pj-dot small" style="background:${c}"></span>`,
-                run: () => { const d = pjDept(id); if (!d) return; pjRecord(); d.color = c; renderProject(); pjSave(); }
-            })));
+            const dept = pjDept(id);
+            pickColor(e.target.closest('.pj-dot'), 'Colour', PAL_DRAW, 'pal-draw', dept ? dept.color : '', (c) => {
+                const d = pjDept(id); if (!d || !c) return; pjRecord(); d.color = c; renderProject(); pjSave();
+            });
         }
     });
     /* drag a department / person from the lists on the right onto an item (onto a selected item: all selected ones get it) */
@@ -14346,13 +14353,7 @@ RemminStore.ready.then(() => {
     const cbItemsEl = $('cbItems');
     const cbSvg = $('cbArrows');
     const cbMarquee = $('cbMarquee');
-    const CB_COLORS = [
-        ['#fff9b1', 'Light yellow'], ['#f5d128', 'Yellow'], ['#ff9d48', 'Orange'], ['#f24726', 'Red'],
-        ['#ea94bb', 'Pink'], ['#be88c7', 'Violet'], ['#a6ccf5', 'Light blue'], ['#2d9bf0', 'Blue'],
-        ['#67c6c0', 'Teal'], ['#8fd14f', 'Green'], ['#ffffff', 'White'], ['#bfbfbf', 'Light grey'],
-        ['#808080', 'Grey'], ['#404040', 'Dark grey'], ['#1a1a1a', 'Black']
-    ];
-    const CB_DEFAULT = { sticky: '#fff9b1', frame: '#ffffff', arrow: '#cbd5e1' };
+    const CB_DEFAULT = { sticky: '#ffffa8', frame: '#f5f5f5', arrow: '#f5f5f5' };
     const cb = { items: [], view: { x: 40, y: 40, s: 1 }, tool: 'select', sel: new Set(), editing: null,
         editStart: null, undo: [], redo: [], noteId: null, needFit: true };
     const cbViews = new Map();
@@ -14872,6 +14873,7 @@ RemminStore.ready.then(() => {
         if (!cbCtx) return;
         if (!cbActive()) { cbCtx.hide(); return; }
         updateCbHeadingBtn();
+        $('cbColors').querySelector('.cb-color-dot').style.background = cbCurrentColor();
         const ids = (cb.editing ? [cb.editing] : [...cb.sel]).filter((id) => cbById(id));
         if (!ids.length) { cbCtx.hide(); return; }
         const items = ids.map(cbById);
@@ -15101,10 +15103,13 @@ RemminStore.ready.then(() => {
             el.replaceWith(...el.childNodes);
         });
     }
-    $('cbTextColors').innerHTML = TEXT_COLORS.map(([c, name]) =>
-        `<button type="button" class="text-color${c ? '' : ' reset'}" data-cb-text-color="${c}" title="${name}" style="${c ? `background:${c}` : ''}">${c ? '' : 'A'}</button>`).join('');
-    $('cbColors').innerHTML = CB_COLORS.map(([c, name]) =>
-        `<button type="button" class="text-color" data-cb-color="${c}" title="${name}" style="background:${c}"></button>`).join('');
+    $('cbTextColors').innerHTML = swatchGridHtml(PAL_TEXT, 'data-cb-text-color', { cls: 'pal-text' });
+    // the colour of sticky notes / frames / arrows / texts: one button, the colours open next to it
+    $('cbColors').innerHTML = '<button type="button" class="tool-btn cb-color-btn" id="cbColorBtn" title="Colour of the selected sticky notes, frames, arrows or texts"><span class="cb-color-dot"></span> Colour</button>';
+    function cbCurrentColor() {
+        const it = [...cb.sel].map(cbById).find((x) => x && x.type !== 'image' && x.type !== 'video' && x.type !== 'audio');
+        return it ? (it.color || CB_DEFAULT[it.type] || '') : cbColorPref('sticky');
+    }
 
     // toolbar buttons keep the text cursor where it is
     $('collageToolbar').addEventListener('pointerdown', (e) => {
@@ -15127,6 +15132,9 @@ RemminStore.ready.then(() => {
         const btn = e.target.closest('button');
         if (!btn) return;
         switch (btn.id) {
+            case 'cbColorBtn':
+                pickColor(btn, 'Colour', PAL_DRAW, 'pal-draw', cbCurrentColor(), (c) => { cbColor(c); updateCbCtx(); });
+                break;
             case 'cbHeading': {
                 // a switch: typing in a note → the line with the cursor; selected notes → all of their text
                 // (all headings already → back to normal text, otherwise everything becomes a heading)
@@ -16759,11 +16767,12 @@ RemminStore.ready.then(() => {
     function buildPalette(host, onPick) {
         const persistentToast = host.querySelector('.toast[data-persistent="true"]');
         if (!persistentToast) host.innerHTML = '';
+        host.style.setProperty('--cols', PAL_DRAW[0].length);
         PALETTE.forEach((color) => {
             const b = document.createElement('button');
             b.className = 'palette-color';
             b.style.background = color;
-            b.title = (PALETTE_NAMED.find(([c]) => c === color) || [, color])[1];
+            b.title = colorName(color);
             b.addEventListener('click', () => {
                 onPick(color);
                 closeModals();

@@ -1486,9 +1486,10 @@ body.voice-dragging, body.voice-dragging * { cursor: grabbing !important; -webki
 .note-color:hover { transform: scale(1.12); }
 .note-color.selected { border-color: var(--text); box-shadow: 0 0 0 2px var(--primary); }
 .note-color:disabled { opacity: .4; cursor: not-allowed; transform: none; }
-.note-color.auto { background: linear-gradient(135deg, rgba(124,111,240,.55) 50%, rgba(45,212,191,.45) 50%); }
-.note-color.custom { background: conic-gradient(#ef4444, #facc15, #22c55e, #22d3ee, #3b82f6, #d946ef, #ef4444); overflow: hidden; }
-.note-color.custom input { position: absolute; top: 0; left: 0; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
+.note-color.reset {
+    background: #ffffff; color: #9ca3af; font-size: 11px; line-height: 1;
+    display: inline-flex; align-items: center; justify-content: center;
+}
 .calendar-note-item.colored { border-left: 4px solid transparent; }
 
 /* + note buttons */

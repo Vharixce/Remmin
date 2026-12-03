@@ -6299,23 +6299,18 @@ RemminStore.ready.then(() => {
         renderNoteColors(note);
     }
 
-    // the calendar colours of notes: the text colours (without ∅, the "Default colour" button is next to them)
-    const NOTE_COLOR_ROWS = PAL_TEXT.map((row) => row.slice(1));
-    const NOTE_COLORS = NOTE_COLOR_ROWS.flat();
-
     function renderNoteColors(note) {
-        renderColorPicker($('noteColors'), note ? note.color : '', !!note, 'noteColorCustom');
+        renderColorPicker($('noteColors'), note ? note.color : '', !!note);
     }
 
-    function renderColorPicker(host, current, enabled, customId) {
-        const note = enabled;
-        const custom = current && !NOTE_COLORS.includes(current);
-        host.innerHTML =
-            `<button type="button" class="note-color auto${!current ? ' selected' : ''}" data-color="" title="Default colour" ${note ? '' : 'disabled'}></button>` +
-            `<label class="note-color custom${custom ? ' selected' : ''}" title="Custom colour" style="${custom ? `background:${current}` : ''}">` +
-            `<input type="color" id="${customId}" value="${current || '#8000ff'}" ${note ? '' : 'disabled'}></label>` +
-            `<span class="swatch-grid pal-note" style="--cols:${NOTE_COLOR_ROWS[0].length}">` + NOTE_COLORS.map((c) =>
-                `<button type="button" class="note-color${c === current ? ' selected' : ''}" data-color="${c}" style="background:${c}" title="${colorName(c)}" ${note ? '' : 'disabled'}></button>`).join('') + '</span>';
+    // the calendar colour of a note: the text colours, laid out the same way (∅ = default colour, on the left)
+    function renderColorPicker(host, current, enabled) {
+        const dis = enabled ? '' : ' disabled';
+        host.innerHTML = `<span class="swatch-grid pal-note" style="--cols:${PAL_TEXT[0].length}">` + PAL_TEXT.map((row) => row.map((c) => {
+            if (c === null) return '<span class="swatch-gap"></span>';
+            if (!c) return `<button type="button" class="note-color reset${!current ? ' selected' : ''}" data-color="" title="Default colour" aria-label="Default colour"${dis}>∅</button>`;
+            return `<button type="button" class="note-color${c === current ? ' selected' : ''}" data-color="${c}" style="background:${c}" title="${colorName(c)}" aria-label="${colorName(c)}"${dis}></button>`;
+        }).join('')).join('') + '</span>';
     }
 
     function setNoteColor(color) {
@@ -6330,9 +6325,6 @@ RemminStore.ready.then(() => {
     $('noteColors').addEventListener('click', (e) => {
         const btn = e.target.closest('button.note-color');
         if (btn) setNoteColor(btn.dataset.color);
-    });
-    $('noteColors').addEventListener('change', (e) => {
-        if (e.target.id === 'noteColorCustom') setNoteColor(e.target.value);
     });
 
     // how long a note takes (the end time in Scheduled); standard 1 hour
@@ -8541,7 +8533,7 @@ RemminStore.ready.then(() => {
 
     function renderPlanExtras() {
         if (!pendingPlan) return;
-        renderColorPicker($('planNoteColors'), pendingPlan.color, true, 'planColorCustom');
+        renderColorPicker($('planNoteColors'), pendingPlan.color, true);
         $('planEmailEnabled').checked = pendingPlan.email.enabled;
         $('planEmailLabel').textContent = pendingPlan.email.enabled && pendingPlan.email.to ? `→ ${pendingPlan.email.to}` : '';
     }
@@ -8564,11 +8556,6 @@ RemminStore.ready.then(() => {
         const btn = e.target.closest('button.note-color');
         if (!btn || !pendingPlan) return;
         pendingPlan.color = btn.dataset.color;
-        renderPlanExtras();
-    });
-    $('planNoteColors').addEventListener('change', (e) => {
-        if (e.target.id !== 'planColorCustom' || !pendingPlan) return;
-        pendingPlan.color = e.target.value.toLowerCase();
         renderPlanExtras();
     });
     $('planEmailEnabled').addEventListener('change', () => {

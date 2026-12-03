@@ -542,7 +542,7 @@ RemminStore.ready.then(() => {
         note.emailTo = typeof note.emailTo === 'string' ? note.emailTo : '';
         note.color = /^#[0-9a-f]{6}$/i.test(note.color || '') ? note.color : '';
         note.alarmRepeatCount = Number(note.alarmRepeatCount) || 0;
-        note.alarmSnoozeMinutes = Number(note.alarmSnoozeMinutes) || 5;
+        note.alarmSnoozeMinutes = Number(note.alarmSnoozeMinutes) || 10;
         if (note.durationMin != null && !(Number.isInteger(note.durationMin) && note.durationMin > 0 && note.durationMin <= 1440)) delete note.durationMin;
         note.repeatWeekdays = Array.isArray(note.repeatWeekdays) ? note.repeatWeekdays : [];
         if (!REPEAT_MODES.includes(note.repeatMode)) note.repeatMode = note.repeatWeekdays.length ? 'weekly' : 'none';
@@ -1454,7 +1454,7 @@ RemminStore.ready.then(() => {
             emailTo: '',
             color: '',
             alarmRepeatCount: 0,
-            alarmSnoozeMinutes: 5,
+            alarmSnoozeMinutes: 10,
             repeatWeekdays: [],
             repeatMode: 'none',
             repeatEndDate: '',
@@ -6171,8 +6171,8 @@ RemminStore.ready.then(() => {
             $('scheduleEndTime').value = '';
             $('scheduleEndTime').disabled = true;
             $('alarmEnabled').checked = false;
-            $('snoozeMinutes').value = 5;
-            $('snoozeMinutesLabel').textContent = '5';
+            $('snoozeMinutes').value = 10;
+            $('snoozeMinutesLabel').textContent = '10';
             $('scheduleDate').disabled = true;
             $('scheduleTime').disabled = true;
             $('alarmEnabled').disabled = true;
@@ -8498,7 +8498,7 @@ RemminStore.ready.then(() => {
         pendingPlan.dur = noteDurationMin(note);
         planSetEnd();
         $('planFromTreeAlarm').checked = note.alarmEnabled;
-        $('planFromTreeSnooze').value = note.alarmSnoozeMinutes || 5;
+        $('planFromTreeSnooze').value = note.alarmSnoozeMinutes || 10;
         $('planFromTreeSnoozeLabel').textContent = $('planFromTreeSnooze').value;
         $('advancedSettings').hidden = !isRecurring(note);
         $('advancedSettingsToggle').setAttribute('aria-expanded', String(isRecurring(note)));
@@ -19240,7 +19240,7 @@ RemminStore.ready.then(() => {
         const body = note.private ? 'Private note' : (note.content.trim().slice(0, 120) || 'Scheduled note');
         notify(`⏰ ${title}`, body, 'remmin-alarm-' + note.id);
         playAlarmSound(note);
-        const snooze = Math.max(1, Number(note.alarmSnoozeMinutes) || 5);
+        const snooze = Math.max(1, Number(note.alarmSnoozeMinutes) || 10);
         // "snooze for [X ▾]": defaults to the note's snooze setting, can be changed right here
         const choices = [180, 60, 45, 30, 15, 10, 5];
         if (!choices.includes(snooze)) { choices.push(snooze); choices.sort((a, b) => b - a); }
@@ -19261,6 +19261,8 @@ RemminStore.ready.then(() => {
             persistent: true,
             key: 'alarm-' + note.id,
             extra: snoozeBox,
+            // × only hides it and silences this ring; the alarm comes back next minute until Stop / Snooze
+            onClose: stopAlarmSound,
             buttons: [
                 {
                     label: 'Snooze',
@@ -19671,21 +19673,42 @@ RemminStore.ready.then(() => {
         if (action?.persistent) el.dataset.persistent = 'true';
         if (action?.key) el.dataset.key = action.key;
         const text = document.createElement('span');
+        text.className = 'toast-text';
         text.textContent = message;
         el.appendChild(text);
-        if (action?.extra) el.appendChild(action.extra);
 
-        const buttons = action ? (action.buttons || [{ label: action.label, onClick: action.onClick }]) : [];
-        buttons.forEach((b) => {
-            const btn = document.createElement('button');
-            btn.className = 'toast-action' + (b.secondary ? ' secondary' : '');
-            btn.textContent = b.label;
-            btn.addEventListener('click', () => {
-                el.remove();
-                b.onClick();
+        // the snooze picker and the buttons sit together; on a narrow screen they go under the text
+        const buttons = action ? (action.buttons || (action.label ? [{ label: action.label, onClick: action.onClick }] : [])) : [];
+        if (action?.extra || buttons.length) {
+            const actions = document.createElement('div');
+            actions.className = 'toast-actions';
+            if (action?.extra) actions.appendChild(action.extra);
+            buttons.forEach((b) => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'toast-action' + (b.secondary ? ' secondary' : '');
+                btn.textContent = b.label;
+                btn.addEventListener('click', () => {
+                    el.remove();
+                    b.onClick();
+                });
+                actions.appendChild(btn);
             });
-            el.appendChild(btn);
+            el.appendChild(actions);
+        }
+
+        // × in the top-right corner: always a way to get rid of it
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.className = 'toast-close';
+        close.title = 'Close';
+        close.setAttribute('aria-label', 'Close');
+        close.textContent = '×';
+        close.addEventListener('click', () => {
+            el.remove();
+            if (action?.onClose) action.onClose();
         });
+        el.appendChild(close);
 
         host.appendChild(el);
         if (!action?.persistent) {

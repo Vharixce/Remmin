@@ -1079,6 +1079,7 @@ input[type="color"] {
 #toastHost {
     position: fixed;
     bottom: 16px;
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
     left: 50%;
     transform: translateX(-50%);
     z-index: 200;
@@ -1086,23 +1087,53 @@ input[type="color"] {
     flex-direction: column;
     gap: 8px;
     align-items: center;
+    width: max-content;
+    max-width: min(560px, calc(100vw - 24px));
     pointer-events: none;
 }
 
 .toast {
+    position: relative;
+    box-sizing: border-box;
     background: var(--panel);
     border: 1px solid var(--primary);
     color: var(--text);
-    padding: 10px 16px;
-    border-radius: 8px;
+    padding: 10px 40px 10px 16px; /* room on the right for the × */
+    border-radius: 10px;
     font-size: 13px;
+    line-height: 1.4;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 12px;
+    gap: 8px 12px;
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
     pointer-events: auto;
-    max-width: 90vw;
+    max-width: 100%;
 }
+
+/* the text takes the room it needs (at least ~220px wide); the actions wrap under it rather than squeezing it into a tall strip */
+.toast-text { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.toast-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; margin-left: auto; }
+
+.toast-close {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 28px;
+    height: 28px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    background: transparent;
+    border: none;
+    border-radius: 6px;
+    color: var(--text-dim);
+    font-size: 20px;
+    line-height: 1;
+    cursor: pointer;
+}
+.toast-close:hover { color: var(--text); background: rgba(127, 127, 127, 0.18); }
 
 .toast-action {
     background: var(--primary);
@@ -1113,6 +1144,14 @@ input[type="color"] {
     font-size: 12px;
     cursor: pointer;
     white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+    #toastHost { width: calc(100vw - 24px); max-width: none; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
+    .toast { width: 100%; }
+    .toast-text { flex-basis: 100%; }
+    .toast-actions { width: 100%; }
+    .toast-action { padding: 8px 14px; font-size: 13px; }
 }
 
 /* ---------- responsive ---------- */
@@ -1699,7 +1738,6 @@ body.touch-dragging, body.touch-dragging * { -webkit-user-select: none !importan
 }
 .toast-action.secondary { background: transparent; border: 1px solid var(--border); color: var(--text); }
 .toast-action.secondary:hover { border-color: var(--primary); }
-.toast .toast-action + .toast-action { margin-left: 6px; }
 .toast-snooze { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; color: var(--text-dim); }
 .toast-snooze-select { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 5px; padding: 3px 6px; font-size: 12px; cursor: pointer; }
 .toast-snooze-select:focus { outline: none; border-color: var(--primary); }

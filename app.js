@@ -210,10 +210,10 @@ RemminStore.ready.then(() => {
         ['', '#545454', '#362121', '#362c21', '#363621', '#313621', '#213621', '#213631'],
         ['#d4d4d4', '#050505', '#213636', '#212c36', '#212136', '#2c2136', '#362136', '#36212c']
     ];
-    // text colours (Text, Collage and the calendar colour of notes)
+    // text colours (Text, Collage and the calendar colour of notes); white under ∅: on sticky notes the default is black
     const PAL_TEXT = [
         ['', '#050505', '#ff6666', '#ffb266', '#ffff66', '#66ff66', '#66ffff', '#66b2ff', '#6666ff', '#b266ff', '#ff66b2'],
-        [null, '#808080', '#570000', '#572c00', '#575700', '#005700', '#005757', '#002c57', '#000057', '#2c0057', '#57002c']
+        ['#f5f5f5', '#808080', '#570000', '#572c00', '#575700', '#005700', '#005757', '#002c57', '#000057', '#2c0057', '#57002c']
     ];
     const COLOR_NAMES = new Map([
         ['#f5f5f5', 'White'], ['#808080', 'Grey'], ['#545454', 'Dark grey'], ['#050505', 'Black'], ['#d4d4d4', 'Light grey'],

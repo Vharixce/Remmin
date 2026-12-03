@@ -198,7 +198,7 @@ RemminStore.ready.then(() => {
     /* ---- the colours of the app (colours.svg): the same sets everywhere, the colours in the same places ----
      * a set = rows of colours; '' = no colour / the default colour (∅), null = an empty place */
     const HUES = ['Red', 'Orange', 'Yellow', 'Lime', 'Green', 'Spring green', 'Cyan', 'Azure', 'Blue', 'Violet', 'Magenta', 'Rose'];
-    // drawing, sticky notes, frames, arrows, backgrounds, calendar and project colours
+    // drawing, sticky notes, frames, arrows, backgrounds and project colours
     const PAL_DRAW = [
         ['#f5f5f5', '#ffa8a8', '#ffd3a8', '#ffffa8', '#e9ffa8', '#a8ffa8', '#a8ffe9', '#a8ffff', '#a8d3ff', '#a8a8ff', '#d3a8ff', '#ffa8ff', '#ffa8d3'],
         ['#808080', '#ff0000', '#ff8000', '#ffff00', '#bfff00', '#00ff00', '#00ffbf', '#00ffff', '#0080ff', '#0000ff', '#8000ff', '#ff00ff', '#ff0080'],
@@ -210,7 +210,7 @@ RemminStore.ready.then(() => {
         ['', '#545454', '#362121', '#362c21', '#363621', '#313621', '#213621', '#213631'],
         ['#d4d4d4', '#050505', '#213636', '#212c36', '#212136', '#2c2136', '#362136', '#36212c']
     ];
-    // text colours (Text and Collage)
+    // text colours (Text, Collage and the calendar colour of notes)
     const PAL_TEXT = [
         ['', '#050505', '#ff6666', '#ffb266', '#ffff66', '#66ff66', '#66ffff', '#66b2ff', '#6666ff', '#b266ff', '#ff66b2'],
         [null, '#808080', '#570000', '#572c00', '#575700', '#005700', '#005757', '#002c57', '#000057', '#2c0057', '#57002c']
@@ -6299,7 +6299,9 @@ RemminStore.ready.then(() => {
         renderNoteColors(note);
     }
 
-    const NOTE_COLORS = PAL_DRAW.flat();
+    // the calendar colours of notes: the text colours (without ∅, the "Default colour" button is next to them)
+    const NOTE_COLOR_ROWS = PAL_TEXT.map((row) => row.slice(1));
+    const NOTE_COLORS = NOTE_COLOR_ROWS.flat();
 
     function renderNoteColors(note) {
         renderColorPicker($('noteColors'), note ? note.color : '', !!note, 'noteColorCustom');
@@ -6312,7 +6314,7 @@ RemminStore.ready.then(() => {
             `<button type="button" class="note-color auto${!current ? ' selected' : ''}" data-color="" title="Default colour" ${note ? '' : 'disabled'}></button>` +
             `<label class="note-color custom${custom ? ' selected' : ''}" title="Custom colour" style="${custom ? `background:${current}` : ''}">` +
             `<input type="color" id="${customId}" value="${current || '#8000ff'}" ${note ? '' : 'disabled'}></label>` +
-            `<span class="swatch-grid pal-note" style="--cols:${PAL_DRAW[0].length}">` + NOTE_COLORS.map((c) =>
+            `<span class="swatch-grid pal-note" style="--cols:${NOTE_COLOR_ROWS[0].length}">` + NOTE_COLORS.map((c) =>
                 `<button type="button" class="note-color${c === current ? ' selected' : ''}" data-color="${c}" style="background:${c}" title="${colorName(c)}" ${note ? '' : 'disabled'}></button>`).join('') + '</span>';
     }
 

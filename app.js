@@ -19272,6 +19272,7 @@ RemminStore.ready.then(() => {
     const ALARM_MAX_SOUND_MS = 20000;
     const ALARM_REPEAT_MS = 60 * 1000;          // ring again every minute…
     const ALARM_GIVE_UP_MS = 2 * 60 * 60 * 1000; // …until stopped, or for at most 2 hours
+    const ALARM_MAX_SNOOZES = 5;                 // after the 5th snooze the alarm comes back once more: the Final Alarm (no snooze)
 
     // Mark the most recent (already passed) occurrence as handled, so changing a
     // note's schedule never makes it ring immediately for a time in the past.
@@ -19318,17 +19319,18 @@ RemminStore.ready.then(() => {
             runtime.nextAt = stillGoing ? now + ALARM_REPEAT_MS : null;
             changed = true;
             saveAlarms();
-            showAlarm(note, dueTime, runtime.rings, !stillGoing);
+            showAlarm(note, dueTime, runtime.rings, !stillGoing, (runtime.snoozes || 0) >= ALARM_MAX_SNOOZES);
         });
 
         if (changed) saveAlarms();
     }
 
-    function showAlarm(note, dueTime, ring = 1, lastRing = false) {
+    // final: snoozed ALARM_MAX_SNOOZES times already, so this is the Final Alarm (it can only be stopped)
+    function showAlarm(note, dueTime, ring = 1, lastRing = false, final = false) {
         const title = note.title.trim() || 'Untitled';
         const body = note.private ? 'Private note' : (note.content.trim().slice(0, 120) || 'Scheduled note');
-        notify(`⏰ ${title}`, body, 'remmin-alarm-' + note.id);
-        playAlarmSound(note);
+        notify(`⏰ ${final ? 'Final Alarm: ' : ''}${title}`, body, 'remmin-alarm-' + note.id);
+        playAlarmSound(note, { final });
         const snooze = Math.max(1, Number(note.alarmSnoozeMinutes) || 10);
         // "snooze for [X ▾]": defaults to the note's snooze setting, can be changed right here
         const choices = [180, 60, 45, 30, 15, 10, 5];
@@ -19341,19 +19343,23 @@ RemminStore.ready.then(() => {
         snoozeSelect.className = 'toast-snooze-select';
         choices.forEach((m) => snoozeSelect.add(new Option(snoozeLabel(m), String(m), false, m === snooze)));
         snoozeBox.appendChild(snoozeSelect);
+        const runtimeNow = (readJSON(STORAGE.alarms, {}) || {})[note.id];
+        const snoozesLeft = ALARM_MAX_SNOOZES - ((runtimeNow && runtimeNow.dueTime === dueTime && runtimeNow.snoozes) || 0);
+        snoozeBox.append(` (${snoozesLeft} left)`);
+        snoozeBox.title = `You can snooze ${ALARM_MAX_SNOOZES} times; after that comes the Final Alarm`;
         const runtimeFor = () => {
             state.alarms = readJSON(STORAGE.alarms, {}) || {};
             const r = state.alarms[note.id];
             return r && r.dueTime === dueTime ? r : null;
         };
-        toast(`⏰ ${title} – ${formatTime(toLocalIso(new Date(dueTime)))}${ring > 1 ? ` (${ring}×)` : ''}${lastRing ? ' · last reminder' : ''}`, {
+        toast(`⏰ ${final ? 'Final Alarm · ' : ''}${title} – ${formatTime(toLocalIso(new Date(dueTime)))}${ring > 1 ? ` (${ring}×)` : ''}${lastRing ? ' · last reminder' : ''}`, {
             persistent: true,
             key: 'alarm-' + note.id,
-            extra: snoozeBox,
+            extra: final ? null : snoozeBox,
             // × only hides it and silences this ring; the alarm comes back next minute until Stop / Snooze
             onClose: stopAlarmSound,
             buttons: [
-                {
+                ...(final ? [] : [{
                     label: 'Snooze',
                     secondary: true,
                     onClick: () => {
@@ -19361,10 +19367,11 @@ RemminStore.ready.then(() => {
                         const r = runtimeFor();
                         const minutes = Number(snoozeSelect.value) || snooze;
                         const until = Date.now() + minutes * 60000;
-                        if (r) { r.nextAt = until; saveAlarms(); }
-                        toast(`Snoozed until ${formatTime(toLocalIso(new Date(until)))}`);
+                        if (r) { r.nextAt = until; r.snoozes = (r.snoozes || 0) + 1; saveAlarms(); }
+                        const last = r && r.snoozes >= ALARM_MAX_SNOOZES;
+                        toast(`Snoozed until ${formatTime(toLocalIso(new Date(until)))}${last ? ' – then the Final Alarm' : ''}`);
                     }
-                },
+                }]),
                 {
                     label: 'Stop',
                     onClick: () => {
@@ -19427,7 +19434,8 @@ RemminStore.ready.then(() => {
     ];
     const ALARM_TUNE_LENGTH = 2.6; // seconds, including the pause after the tune
 
-    function playAlarmSound(note) {
+    // o.final: the Final Alarm (the title voice then says "Final Alarm" before the title)
+    function playAlarmSound(note, o = {}) {
         stopAlarmSound();
         alarmStopTimer = setTimeout(stopAlarmSound, ALARM_MAX_SOUND_MS);
         let saved = RemminStore.get(ALARM_SOUND_KEY);
@@ -19437,7 +19445,7 @@ RemminStore.ready.then(() => {
             if (own) saved = own;
         }
         if (saved === ALARM_TTS) {
-            speakAlarmTitle(note, 0, { intro: true, onFail: () => { if (!alarmMaster) playBeepPattern(); } });
+            speakAlarmTitle(note, 0, { intro: true, final: !!o.final, onFail: () => { if (!alarmMaster) playBeepPattern(); } });
             return;
         }
         if (saved) {
@@ -19509,10 +19517,11 @@ RemminStore.ready.then(() => {
         ALARM_INTRO.forEach(([freq, offset, dur]) => beep(ctx, out, freq, start + offset, dur));
         return out;
     }
-    // times: how often (0 = until stopped); o.intro: the tune first; o.onDone: after it stopped, o.onFail: no voice could be played
+    // times: how often (0 = until stopped); o.intro: the tune first; o.final: "Final Alarm" before the title;
+    // o.onDone: after it stopped, o.onFail: no voice could be played
     function speakAlarmTitle(note, times = 0, o = {}) {
         stopAlarmSpeech();
-        const text = alarmTitleText(note);
+        const text = `${o.final ? 'Final Alarm. ' : ''}${alarmTitleText(note)}`;
         const run = { stopped: false, el: null, url: '', timer: null, intro: null, onDone: o.onDone || null };
         alarmSpeech = run;
         if (o.intro) run.intro = playAlarmIntro();

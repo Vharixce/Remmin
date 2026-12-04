@@ -2786,7 +2786,11 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
 .schedule-row { align-items: center; }
 .schedule-row input[type="date"] { flex: 1.4 1 0; }
 .schedule-row input[type="time"] { flex: 1 1 0; }
-.schedule-row input.duration-input { flex: 0 1 90px; font: inherit; }
+/* the duration: a list that looks like the start time next to it */
+.schedule-row select.duration-input {
+    flex: 1 1 0; min-width: 0; background: var(--panel); border: 1px solid var(--border); color: var(--text);
+    padding: 6px 8px; font: inherit; border-radius: 0; cursor: pointer; font-variant-numeric: tabular-nums;
+}
 .schedule-dash { color: var(--text-dim); flex: none; font-size: 12px; }
 .schedule-summary .summary-line .dim { white-space: nowrap; }
 
@@ -2821,8 +2825,6 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
 
 /* Schedule note window: start – end next to each other; "Every day" next to the days */
 .plan-times input[type="time"] { flex: 1 1 0; min-width: 0; }
-/* the duration: looks like the start time next to it, not like the big text fields of the window */
-.plan-times input.duration-input { flex: 0 1 110px; min-width: 0; background: var(--panel); padding: 6px 8px; border-radius: 0; }
 .every-day-btn {
     height: 30px; padding: 0 11px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel);
     color: var(--text-dim); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
@@ -2910,7 +2912,7 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
 .schedule-line { color: var(--text); opacity: .9; }
 #scheduleSummary { display: none; }
 .schedule-body { padding: 0 10px 6px; gap: 5px; }
-.schedule-body .schedule-row input { padding: 3px 7px; }
+.schedule-body .schedule-row input, .schedule-body .schedule-row select { padding: 3px 7px; }
 .schedule-body .schedule-row input[type="date"] { flex: 0 1 150px; }
 .schedule-body .schedule-section { gap: 5px; padding-top: 5px; }
 .schedule-body .schedule-section .plan-row { gap: 2px; }
@@ -2938,7 +2940,7 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
     .schedule-body > .schedule-row { grid-area: times; }
     /* fixed sizes: the times take exactly their room, Snooze always starts right of them */
     .schedule-body > .schedule-row { width: max-content; }
-    .schedule-body .schedule-row input[type="time"] { flex: none; width: 122px; box-sizing: border-box; }
+    .schedule-body .schedule-row input[type="time"], .schedule-body .schedule-row select.duration-input { flex: none; width: 122px; box-sizing: border-box; }
     .schedule-body > .step-row input[type="range"] { flex: none; width: 160px; min-width: 0; }
     .schedule-body > .step-row { grid-area: snooze; }
     .schedule-body > .note-color-row { grid-area: colour; }

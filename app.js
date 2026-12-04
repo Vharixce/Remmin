@@ -6219,7 +6219,7 @@ RemminStore.ready.then(() => {
         if (!note) {
             $('scheduleDate').value = '';
             $('scheduleTime').value = '';
-            $('scheduleDuration').value = '';
+            setDurationSelect($('scheduleDuration'), 60);
             $('scheduleDuration').disabled = true;
             $('alarmEnabled').checked = false;
             $('snoozeMinutes').value = 10;
@@ -6247,7 +6247,7 @@ RemminStore.ready.then(() => {
             ? `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` : '';
         $('scheduleTime').value = d
             ? `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}` : '';
-        $('scheduleDuration').value = d ? formatDuration(noteDurationMin(note)) : '';
+        setDurationSelect($('scheduleDuration'), noteDurationMin(note));
         $('alarmEnabled').checked = note.alarmEnabled;
         updateAlarmSoundLabel(note);
         $('emailEnabled').disabled = false;
@@ -6382,34 +6382,15 @@ RemminStore.ready.then(() => {
         const d = note && note.durationMin;
         return Number.isInteger(d) && d > 0 && d <= 1440 ? d : 60;
     }
-    // 90 → "1h 30m", 60 → "1h", 45 → "45m"
-    function formatDuration(min) {
-        const h = Math.floor(min / 60), m = min % 60;
-        return h && m ? `${h}h ${m}m` : h ? `${h}h` : `${m}m`;
-    }
-    /* what was typed in a duration field → minutes (1 – 1440); '' → 60 (the standard); null = not understood.
-     * "1h 30m", "1u30", "1.5h", "90m", "90 min", "1:30"; a bare number under 10 is hours ("2"), else minutes ("45") */
-    function parseDuration(text) {
-        const t = String(text || '').trim().toLowerCase().replace(',', '.');
-        if (!t) return 60;
-        let min;
-        const hm = /^(\d+):(\d{1,2})$/.exec(t);
-        if (hm) min = Number(hm[1]) * 60 + Number(hm[2]);
-        else if (/^\d+(\.\d+)?$/.test(t)) min = Number(t) < 10 ? Number(t) * 60 : Number(t);
-        else {
-            const re = /(\d+(?:\.\d+)?)\s*(hours?|hrs?|h|uur|u|minutes?|mins?|m)?\s*/gy;
-            let found = false, last = 0, mm;
-            min = 0;
-            while (last < t.length && (mm = re.exec(t))) {
-                if (!mm[0]) break;
-                found = true; last = re.lastIndex;
-                const unit = mm[2] || (min ? 'm' : 'h'); // "1h30" → the 30 are minutes
-                min += Number(mm[1]) * (/^(h|hr|hrs|hour|hours|u|uur)$/.test(unit) ? 60 : 1);
-            }
-            if (!found || last < t.length) return null;
-        }
-        min = Math.round(min);
-        return min >= 1 && min <= 1440 ? min : null;
+    /* the duration fields: 00:15 – 24:00 in steps of 15 minutes, written like the start time.
+     * A length that is not on a quarter (an older note, dictation) stays as an extra choice, so it isn't lost. */
+    const durText = (min) => `${pad(Math.floor(min / 60))}:${pad(min % 60)}`;
+    function setDurationSelect(sel, min) {
+        const vals = Array.from({ length: 96 }, (_, i) => (i + 1) * 15);
+        if (min && !vals.includes(min)) vals.push(min);
+        vals.sort((x, y) => x - y);
+        sel.innerHTML = vals.map((v) => `<option value="${v}">${durText(v)}</option>`).join('');
+        sel.value = String(min || 60);
     }
     const noteEnd = (note, start) => new Date(start.getTime() + noteDurationMin(note) * 60000);
     // "09:00" → "–10:00" (or "–01:00 (next day)")
@@ -6495,20 +6476,14 @@ RemminStore.ready.then(() => {
 
     $('scheduleDate').addEventListener('change', scheduleChanged);
     $('scheduleTime').addEventListener('change', scheduleChanged);
-    // the duration: how long the note takes (standard 1h; empty = back to 1h)
+    // the duration: how long the note takes (standard 1h)
     $('scheduleDuration').addEventListener('change', () => {
         const note = noteById(state.currentNoteId);
         if (!note) return;
-        const d = parseDuration($('scheduleDuration').value);
-        if (d == null) {
-            toast('Duration not understood – e.g. 1h, 1h 30m, 45m (at most 24h)');
-            $('scheduleDuration').value = formatDuration(noteDurationMin(note));
-            return;
-        }
+        const d = Number($('scheduleDuration').value);
         if (d === 60) delete note.durationMin; else note.durationMin = d;
         scheduleChanged();
     });
-    $('scheduleDuration').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
     $('alarmEnabled').addEventListener('change', scheduleChanged);
     // what the alarm of a note plays: its own sound, the default custom sound, or the standard sound
     const noteOwnSound = (note) => !!(note && note.alarmSound && (!isMediaRef(note.alarmSound) || mediaData(note.alarmSound)));
@@ -8575,7 +8550,7 @@ RemminStore.ready.then(() => {
         $('planFromTreeDate').value = `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`;
         $('planFromTreeTime').value = timeStr;
         pendingPlan.dur = noteDurationMin(note);
-        $('planFromTreeDuration').value = formatDuration(pendingPlan.dur);
+        setDurationSelect($('planFromTreeDuration'), pendingPlan.dur);
         $('planFromTreeAlarm').checked = note.alarmEnabled;
         $('planFromTreeSnooze').value = note.alarmSnoozeMinutes || 10;
         $('planFromTreeSnoozeLabel').textContent = $('planFromTreeSnooze').value;
@@ -8592,13 +8567,9 @@ RemminStore.ready.then(() => {
         planModal.classList.add('active');
     }
 
-    // the duration of the note (standard 1h; empty = back to 1h)
+    // the duration of the note (standard 1h)
     $('planFromTreeDuration').addEventListener('change', () => {
-        if (!pendingPlan) return;
-        const d = parseDuration($('planFromTreeDuration').value);
-        if (d == null) toast('Duration not understood – e.g. 1h, 1h 30m, 45m (at most 24h)');
-        else pendingPlan.dur = d;
-        $('planFromTreeDuration').value = formatDuration(pendingPlan.dur);
+        if (pendingPlan) pendingPlan.dur = Number($('planFromTreeDuration').value);
     });
 
     function renderPlanExtras() {

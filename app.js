@@ -515,6 +515,54 @@ RemminStore.ready.then(() => {
         '#37202c': '#36212c', '#000000': '#050505', '#55565c': '#545454', '#c9c9ce': '#d4d4d4' };
     function newBg(c) { const o = OLD_BG_COLORS[c] || c; return BG_TO_NEW[o] || o; }
     const OLD_PASTELS = [[/#ffadad|rgb\(255,\s*173,\s*173\)/gi, '#ff9494'], [/#ffd6a5|rgb\(255,\s*214,\s*165\)/gi, '#ffca8c'], [/#fdffb6|rgb\(253,\s*255,\s*182\)/gi, '#fcff9c'], [/#caffbf|rgb\(202,\s*255,\s*191\)/gi, '#b5ffa6'], [/#a0c4ff|rgb\(160,\s*196,\s*255\)/gi, '#86b4ff'], [/#d4b5ff|rgb\(212,\s*181,\s*255\)/gi, '#c59cff']];
+    // Grids used to come in sizes L / M / S. Now a grid has no edges and zooms, so there is one size:
+    // the cells of an M or S grid go to the same grid (shape + turn) with the one cell size. The picture
+    // keeps its shape (it just gets bigger); if that grid already has cells, it goes to the right of them.
+    function migrateGridSizes(note) {
+        if (note.gridSize !== undefined) delete note.gridSize;
+        const grids = note.grids;
+        if (!grids || typeof grids !== 'object') return;
+        const parse = (id) => {
+            const m = /^([os]?)(-?\d+)\.(-?\d+)$/.exec(id);
+            return m ? { k: m[1], x: +m[2], y: +m[3] } : null;
+        };
+        const bounds = (cells) => {
+            let x0 = Infinity, x1 = -Infinity, y0 = Infinity;
+            Object.keys(cells).forEach((id) => {
+                const p = parse(id);
+                if (!p) return;
+                x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y);
+            });
+            return x0 === Infinity ? null : { x0, x1, y0 };
+        };
+        Object.keys(grids).forEach((key) => {
+            const m = /^(\w+)@([MS])@(\d+)$/.exec(key);
+            if (!m) return;
+            const src = grids[key];
+            delete grids[key];
+            const bg = note.gridBgs && note.gridBgs[key];
+            if (note.gridBgs) delete note.gridBgs[key];
+            if (!src || typeof src !== 'object') return;
+            const from = bounds(src);
+            if (!from) return;
+            const to = +m[3] ? `${m[1]}@L@${m[3]}` : m[1];
+            if (!grids[to] || typeof grids[to] !== 'object') grids[to] = {};
+            const dst = grids[to];
+            const have = bounds(dst);
+            let dx = 0, dy = 0;
+            if (have) {
+                // even steps keep the pattern (triangles up / down, hexagon rows)
+                dx = have.x1 - from.x0 + 6; dx += dx & 1;
+                dy = have.y0 - from.y0; dy += dy & 1;
+            }
+            Object.keys(src).forEach((id) => {
+                const p = parse(id);
+                if (p && src[id]) dst[`${p.k}${p.x + dx}.${p.y + dy}`] = src[id];
+            });
+            if (bg && note.gridBgs && !note.gridBgs[to]) note.gridBgs[to] = bg;
+        });
+    }
+
     function migrateNote(note) {
         migrateNoteMedia(note);
         note.id = note.id || uid();
@@ -569,6 +617,7 @@ RemminStore.ready.then(() => {
         if (typeof note.html !== 'string') note.html = textToHtml(note.content);
         note.gridType = note.gridType || 'square';
         note.grids = note.grids && typeof note.grids === 'object' ? note.grids : {};
+        migrateGridSizes(note);
         note.private = !!note.private;
         // private notes show a 🔒 at the start of their title (like memos show 📝)
         if (note.private && !/^(?:📝\s*)?🔒/u.test((note.title || '').trim())) note.title = `🔒 ${(note.title || '').trim()}`.trim();
@@ -1685,6 +1734,7 @@ RemminStore.ready.then(() => {
             $('noteFolder').innerHTML = folderOptions('');
             state.draw.strokes = [];
             loadDrawView(null);
+            loadGridView(null);
             loadCollage(null);
             loadProject(null);
             loadDrive(null);
@@ -1704,6 +1754,7 @@ RemminStore.ready.then(() => {
         decorateVoiceChips();
         $('gridType').value = currentGridType(note);
         updateGridControls(note);
+        loadGridView(note);
         $('noteFolder').innerHTML = folderOptions(note.folderId);
         updateScheduleUi(note);
 
@@ -8662,150 +8713,6 @@ RemminStore.ready.then(() => {
         return true;
     }
 
-    function createZoom(viewport, content, onPinchStart, onChange) {
-        const z = { scale: 1, tx: 0, ty: 0 };
-        const MAX = 8;
-        const touches = new Map();
-        let pinch = null;
-        let lock = false; // stays on until all fingers are lifted, so a pinch never draws
-        const resetBtn = viewport.querySelector('.zoom-reset');
-
-        function apply() {
-            const w = viewport.clientWidth;
-            const h = content.offsetHeight;
-            z.scale = Math.min(MAX, Math.max(1, z.scale));
-            if (z.scale <= 1.001) { z.scale = 1; z.tx = 0; z.ty = 0; }
-            z.tx = Math.min(0, Math.max(w - w * z.scale, z.tx));
-            z.ty = Math.min(0, Math.max(h - h * z.scale, z.ty));
-            content.style.transform = z.scale === 1 ? '' : `translate(${z.tx}px, ${z.ty}px) scale(${z.scale})`;
-            if (resetBtn) resetBtn.hidden = z.scale === 1;
-            if (onChange) onChange(z);
-        }
-
-        function local(e) {
-            const r = viewport.getBoundingClientRect();
-            return { x: e.clientX - r.left - viewport.clientLeft, y: e.clientY - r.top - viewport.clientTop };
-        }
-
-        function pinchInfo() {
-            const [a, b] = [...touches.values()];
-            return { mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, dist: Math.hypot(a.x - b.x, a.y - b.y) || 1 };
-        }
-
-        function startPinch() {
-            const { mid, dist } = pinchInfo();
-            pinch = { s0: z.scale, tx0: z.tx, ty0: z.ty, mid0: mid, d0: dist };
-        }
-
-        // Middle mouse button: drag to move around while zoomed in (never draws)
-        let pan = null;
-        viewport.addEventListener('pointerdown', (e) => {
-            if (e.pointerType !== 'mouse' || e.button !== 1) return;
-            e.stopPropagation();
-            e.preventDefault();
-            if (z.scale <= 1) return;
-            pan = { id: e.pointerId, x: e.clientX, y: e.clientY, tx: z.tx, ty: z.ty };
-            try { viewport.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
-            viewport.classList.add('panning');
-        }, true);
-        viewport.addEventListener('pointermove', (e) => {
-            if (!pan || e.pointerId !== pan.id) return;
-            e.stopPropagation();
-            e.preventDefault();
-            z.tx = pan.tx + (e.clientX - pan.x);
-            z.ty = pan.ty + (e.clientY - pan.y);
-            apply();
-        }, true);
-        const endPan = (e) => {
-            if (!pan || e.pointerId !== pan.id) return;
-            e.stopPropagation();
-            pan = null;
-            viewport.classList.remove('panning');
-        };
-        viewport.addEventListener('pointerup', endPan, true);
-        viewport.addEventListener('pointercancel', endPan, true);
-        // no auto-scroll circle / paste-on-middle-click in the drawing area
-        viewport.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); });
-        viewport.addEventListener('auxclick', (e) => { if (e.button === 1) e.preventDefault(); });
-
-        // capture phase: runs before the canvas' own drawing handlers
-        viewport.addEventListener('pointerdown', (e) => {
-            if (e.pointerType !== 'touch') return;
-            touches.set(e.pointerId, local(e));
-            if (touches.size >= 2) {
-                e.stopPropagation();
-                e.preventDefault();
-                if (!lock && onPinchStart) onPinchStart();
-                lock = true;
-                startPinch();
-            } else if (lock) {
-                e.stopPropagation();
-            }
-        }, true);
-
-        viewport.addEventListener('pointermove', (e) => {
-            if (!touches.has(e.pointerId)) return;
-            touches.set(e.pointerId, local(e));
-            if (!lock) return;
-            e.stopPropagation();
-            e.preventDefault();
-            if (pinch && touches.size >= 2) {
-                const { mid, dist } = pinchInfo();
-                const s = Math.min(MAX, Math.max(1, pinch.s0 * dist / pinch.d0));
-                const px = (pinch.mid0.x - pinch.tx0) / pinch.s0;
-                const py = (pinch.mid0.y - pinch.ty0) / pinch.s0;
-                z.scale = s;
-                z.tx = mid.x - px * s;
-                z.ty = mid.y - py * s;
-                apply();
-            }
-        }, true);
-
-        const up = (e) => {
-            if (!touches.has(e.pointerId)) return;
-            touches.delete(e.pointerId);
-            if (lock) e.stopPropagation();
-            if (touches.size >= 2) startPinch();
-            else pinch = null;
-            if (touches.size === 0) lock = false;
-        };
-        viewport.addEventListener('pointerup', up, true);
-        viewport.addEventListener('pointercancel', up, true);
-
-        viewport.addEventListener('wheel', (e) => {
-            const rz = rightZoomWheel(e);
-            if (e.ctrlKey || e.metaKey || rz) {
-                // Ctrl + scroll (or right button + scroll): zoom in small steps
-                e.preventDefault();
-                if (rz && onPinchStart) onPinchStart(); // no erasing while zooming with the right button
-                const p = local(e);
-                const s0 = z.scale;
-                const s = Math.min(MAX, Math.max(1, s0 * wheelZoomFactor(e)));
-                z.tx = p.x - (p.x - z.tx) * (s / s0);
-                z.ty = p.y - (p.y - z.ty) * (s / s0);
-                z.scale = s;
-                apply();
-            } else if (e.shiftKey) {
-                // Shift + scroll: move the canvas sideways
-                e.preventDefault();
-                z.tx -= wheelSideways(e);
-                apply();
-            }
-            // plain scrolling is left alone: it moves the page up and down
-        }, { passive: false });
-
-        if (resetBtn) resetBtn.addEventListener('click', () => { z.scale = 1; apply(); });
-
-        return { apply, reset() { z.scale = 1; apply(); }, isPinching: () => lock };
-    }
-
-    // Sharper canvases (and still sharp-ish when zoomed in)
-    // aspect: height / width of the field (a bigger field gets fewer pixels per point, so it stays light for phones)
-    function backingScale(cssWidth, aspect = 0.75) {
-        const k = Math.min(3, Math.max(1.5, (window.devicePixelRatio || 1) * 1.5));
-        const w = Math.max(1, cssWidth);
-        return Math.max(0.5, Math.min(k, 3200 / w, Math.sqrt(16000000 / (w * w * aspect))));
-    }
     // (an old drawing made bigger with the former + button: its height unit stays 0.75 × 2 or 4, so it keeps its shape)
     const drawSizeOf = (note) => (note && (note.drawSize === 2 || note.drawSize === 4) ? note.drawSize : 1);
 
@@ -10326,7 +10233,7 @@ RemminStore.ready.then(() => {
 
     /* ---- the windows of a note (Text, Collage, Draw, Project, File Drive, Record Meeting): a new note has none, + adds them ---- */
     const ALL_WINDOWS = ['text', 'collage', 'draw', 'project', 'files', 'meeting'];
-    const WINDOW_INFO = { text: ['Text', '📝'], collage: ['Collage', '🧩'], draw: ['Draw', '✏️'], project: ['Project', '📋'], files: ['File Drive', '🗂'], meeting: ['Record Meeting', '🎙'] };
+    const WINDOW_INFO = { text: ['Text', '📝'], collage: ['Collage', '🧩'], draw: ['Draw', '✏️'], project: ['Project', '📋'], files: ['File Drive', '🗂'], meeting: ['Transcribe', '🎙'] };
     const WINDOW_TABS = ['modeText', 'modeCollage', 'modeDraw', 'modeProject', 'modeFiles', 'modeMeeting'];
     // older notes (from before windows existed) have the first four
     const noteWindows = (note) => (note && Array.isArray(note.windows) ? ALL_WINDOWS.filter((w) => note.windows.includes(w)) : ALL_WINDOWS.filter((w) => w !== 'files' && w !== 'meeting'));
@@ -10385,6 +10292,7 @@ RemminStore.ready.then(() => {
         if (noWindows) {
             ['collageBoard', 'collageToolbar', 'projectBoard', 'driveBoard', 'meetingBoard', 'textToolbar', 'drawToolbar', 'gridToolbar', 'zoomHint'].forEach((id) => { $(id).style.display = 'none'; });
             editorEl.style.display = 'none'; drawContainer.style.display = 'none'; gridContainer.style.display = 'none';
+            $('viewNote').classList.remove('board-mode');
             WINDOW_TABS.forEach((id) => $(id).classList.remove('active'));
             return;
         }
@@ -10412,9 +10320,11 @@ RemminStore.ready.then(() => {
         gridContainer.style.display = mode === 'grid' ? 'block' : 'none';
         $('gridToolbar').style.display = mode === 'grid' ? 'block' : 'none';
         $('zoomHint').style.display = mode === 'text' || mode === 'project' || mode === 'files' || mode === 'meeting' ? 'none' : 'block';
+        // Collage / Draw / Grid: little room under the hint below the board
+        $('viewNote').classList.toggle('board-mode', mode === 'collage' || mode === 'draw' || mode === 'grid');
         $('zoomHint').textContent = mode === 'collage'
             ? 'Ctrl + scroll to zoom · Shift + scroll to move sideways · drag with the middle mouse button (or hold Space) to move · double-click to add a sticky note · ✎ (P) draws on the board, ⌫ (E) erases lines · pinch with two fingers on a phone'
-            : mode === 'draw'
+            : mode === 'draw' || mode === 'grid'
             ? 'Ctrl + scroll to zoom · Shift + scroll to move sideways · drag with the middle mouse button, ✋ or hold Space to move · two fingers on a phone to move and zoom · ⛶ shows everything'
             : 'Pinch with two fingers to zoom and move · on a computer: Ctrl + scroll to zoom, Shift + scroll to move sideways, middle mouse button to move';
         if (mode === 'collage') requestAnimationFrame(cbShow);
@@ -15868,21 +15778,21 @@ RemminStore.ready.then(() => {
     let gridHistory = [];    // undo steps for the open note
     let gridRedo = [];       // undone steps that Ctrl+Y can redo
 
-    // Cell size: L = the original size, M = half, S = a quarter (side length)
-    const GRID_SIZES = { L: 1, M: 0.5, S: 0.25 };
+    /* The grid is a board without edges, like Draw and Collage: the canvas is a window on it.
+     * Positions are in units: the old fixed field was exactly 1 × 1 of these, so old grids keep their place.
+     * A cell's id is its place in the endless pattern ("12.-3"; octagons "o12.-3" and the small squares "s12.-3"). */
     // Turning a grid by this many degrees gives the same grid again
     const GRID_PERIOD = { square: 90, octagon: 90, triangle: 180, hexagon: 180 };
     const GRID_STEP = { square: 45, octagon: 45, triangle: 90, hexagon: 90 };
+    const GRID_D = Math.sqrt(GRID_CELL_AREA); // side of a cell (units)
 
     function gridSettings(note) {
         const type = currentGridType(note);
-        const size = GRID_SIZES[note && note.gridSize] ? note.gridSize : 'L';
         let rot = ((((note && +note.gridRotation) || 0) % GRID_PERIOD[type]) + GRID_PERIOD[type]) % GRID_PERIOD[type];
         rot -= rot % GRID_STEP[type]; // triangles and hexagons only turn in steps of 90°
-        return { type, size, rot };
+        return { type, rot };
     }
-    // Where the filled cells are stored: the original L / 0° grids keep their old key
-    // every grid (type / size / turn) has its own background colour; Draw has note.canvasBackground
+    // every grid (type / turn) has its own background colour; Draw has note.canvasBackground
     const gridBgOf = (note) => (note && note.gridBgs && note.gridBgs[gridKey(note)]) || DEFAULT_CANVAS_BG;
     // the background colour of what is on screen now (Draw, or the grid that is open)
     function setCanvasBg(note, color) {
@@ -15891,109 +15801,144 @@ RemminStore.ready.then(() => {
             note.gridBgs[gridKey(note)] = color;
         } else note.canvasBackground = color;
     }
+    // Where the filled cells are stored: the grids that are not turned keep their old key
+    // (the "@L" is left from the time grids had sizes L / M / S)
     function gridKey(note) {
-        const { type, size, rot } = gridSettings(note);
-        return size === 'L' && rot === 0 ? type : `${type}@${size}@${rot}`;
+        const { type, rot } = gridSettings(note);
+        return rot === 0 ? type : `${type}@L@${rot}`;
     }
-    const gridOf = (note) => { const g = gridSettings(note); return buildGrid(g.type, g.size, g.rot); };
+    const gridOf = (note) => { const g = gridSettings(note); return buildGrid(g.type, g.rot); };
 
-    // All cell polygons for a grid, in coordinates 0..1 (the canvas is square)
-    function buildGrid(type, size = 'L', rot = 0) {
-        const cacheKey = `${type}@${size}@${rot}`;
+    // The endless pattern of one grid type and turn: its cells are made from their id when needed
+    function buildGrid(type, rot = 0) {
+        const cacheKey = `${type}@${rot}`;
         if (gridCache[cacheKey]) return gridCache[cacheKey];
-        const raw = [];
-        const add = (id, pts) => raw.push({ id, pts });
-        // A turned grid must also cover the corners: build it on a larger area around the canvas
+        const d = GRID_D;
+        // a turned grid turns around the middle of the old field (and its pattern starts a bit outside it, as before)
         const lo = rot ? 0.5 - Math.SQRT1_2 - 0.02 : 0;
-        const span = rot ? 2 * (Math.SQRT1_2 + 0.02) : 1;
-        const k = GRID_SIZES[size] || 1;
-        const A = GRID_CELL_AREA * k * k / (span * span); // cell area on the 0..1 building area
+        const cos = Math.cos(rot * Math.PI / 180), sin = Math.sin(rot * Math.PI / 180);
+        const toWorld = (lx, ly) => {
+            const x = lo + lx, y = lo + ly;
+            if (!rot) return [x, y];
+            const dx = x - 0.5, dy = y - 0.5;
+            return [0.5 + dx * cos - dy * sin, 0.5 + dx * sin + dy * cos];
+        };
+        const toLocal = (x, y) => {
+            if (rot) {
+                const dx = x - 0.5, dy = y - 0.5;
+                x = 0.5 + dx * cos + dy * sin;
+                y = 0.5 - dx * sin + dy * cos;
+            }
+            return [x - lo, y - lo];
+        };
+        // sizes in the pattern (the same cell area for every shape; triangles are a bit smaller: 25%)
+        const ta = 0.75 * Math.sqrt(4 * d * d / Math.sqrt(3)), th = ta * Math.sqrt(3) / 2;
+        const hR = Math.sqrt(2 * d * d / (3 * Math.sqrt(3))), hw = Math.sqrt(3) * hR, hstep = 1.5 * hR;
+        const ot = d / (2 + Math.SQRT2), oq = d / 2 - ot;
 
-        if (type === 'square') {
-            const s = Math.sqrt(A);
-            const n = Math.round(1 / s);
-            for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
-                add(`${c}.${r}`, [[c * s, r * s], [(c + 1) * s, r * s], [(c + 1) * s, (r + 1) * s], [c * s, (r + 1) * s]]);
+        // the corners of a cell in the pattern (before turning), or null for an id that is not part of it
+        function localPts(id) {
+            const m = /^([os]?)(-?\d+)\.(-?\d+)$/.exec(id);
+            if (!m || (type === 'octagon') !== !!m[1]) return null;
+            const i = +m[2], j = +m[3];
+            if (type === 'square') return [[i * d, j * d], [(i + 1) * d, j * d], [(i + 1) * d, (j + 1) * d], [i * d, (j + 1) * d]];
+            if (type === 'triangle') {
+                const x = (i - 1) * ta / 2, y = j * th;
+                return ((i + j) & 1) === 0
+                    ? [[x, y + th], [x + ta, y + th], [x + ta / 2, y]]
+                    : [[x, y], [x + ta, y], [x + ta / 2, y + th]];
             }
-        } else if (type === 'triangle') {
-            const a = 0.75 * Math.sqrt(4 * A / Math.sqrt(3)); // triangles are a bit smaller (25%)
-            const h = a * Math.sqrt(3) / 2;
-            const rows = Math.ceil(1 / h);
-            const per = Math.ceil(2 / a) + 2;
-            for (let r = 0; r < rows; r++) {
-                const y = r * h;
-                for (let j = 0; j <= per; j++) {
-                    const x = (j - 1) * a / 2;
-                    const up = (j + r) % 2 === 0;
-                    add(`${j}.${r}`, up
-                        ? [[x, y + h], [x + a, y + h], [x + a / 2, y]]
-                        : [[x, y], [x + a, y], [x + a / 2, y + h]]);
-                }
-            }
-        } else if (type === 'hexagon') {
-            const R = Math.sqrt(2 * A / (3 * Math.sqrt(3)));
-            const w = Math.sqrt(3) * R;
-            const step = 1.5 * R;
-            const rows = Math.ceil(1 / step) + 1;
-            const cols = Math.ceil(1 / w) + 1;
-            for (let r = 0; r <= rows; r++) for (let c = -1; c <= cols; c++) {
-                const cx = c * w + (r % 2 ? w / 2 : 0);
-                const cy = r * step;
+            if (type === 'hexagon') {
+                const cx = i * hw + (j & 1 ? hw / 2 : 0), cy = j * hstep;
                 const pts = [];
                 for (let q = 0; q < 6; q++) {
                     const t = (Math.PI / 180) * (60 * q - 90);
-                    pts.push([cx + R * Math.cos(t), cy + R * Math.sin(t)]);
+                    pts.push([cx + hR * Math.cos(t), cy + hR * Math.sin(t)]);
                 }
-                add(`${c}.${r}`, pts);
+                return pts;
             }
-        } else if (type === 'octagon') {
-            // octagons with small diamonds in between (truncated square tiling)
-            const s = Math.sqrt(A);
-            const n = Math.round(1 / s);
-            const t = s / (2 + Math.SQRT2);
-            const q = s / 2 - t;
-            for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-                const cx = (i + 0.5) * s, cy = (j + 0.5) * s;
-                add(`o${i}.${j}`, [[cx - s / 2, cy - q], [cx - q, cy - s / 2], [cx + q, cy - s / 2], [cx + s / 2, cy - q],
-                    [cx + s / 2, cy + q], [cx + q, cy + s / 2], [cx - q, cy + s / 2], [cx - s / 2, cy + q]]);
+            // octagons with small squares (diamonds) in between
+            if (m[1] === 'o') {
+                const cx = (i + 0.5) * d, cy = (j + 0.5) * d, h = d / 2;
+                return [[cx - h, cy - oq], [cx - oq, cy - h], [cx + oq, cy - h], [cx + h, cy - oq],
+                    [cx + h, cy + oq], [cx + oq, cy + h], [cx - oq, cy + h], [cx - h, cy + oq]];
             }
-            for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) {
-                const x = i * s, y = j * s;
-                add(`s${i}.${j}`, [[x, y - t], [x + t, y], [x, y + t], [x - t, y]]);
-            }
+            const x = i * d, y = j * d;
+            return [[x, y - ot], [x + ot, y], [x, y + ot], [x - ot, y]];
         }
 
-        // place on the canvas (scale + turn around the middle) and keep the cells that are visible
-        const cos = Math.cos(rot * Math.PI / 180), sin = Math.sin(rot * Math.PI / 180);
-        const cells = [];
-        raw.forEach(({ id, pts }) => {
-            let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-            const out = pts.map(([px, py]) => {
-                let x = lo + px * span, y = lo + py * span;
-                if (rot) {
-                    const dx = x - 0.5, dy = y - 0.5;
-                    x = 0.5 + dx * cos - dy * sin;
-                    y = 0.5 + dx * sin + dy * cos;
-                }
-                x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
-                return [x, y];
-            });
-            if (x1 <= 0 || y1 <= 0 || x0 >= 1 || y0 >= 1) return;
-            cells.push({ id, pts: out, x0, y0, x1, y1 });
-        });
-
-        // bucket index for fast "which cell is under the pen?"
-        const B = Math.round(40 / k);
-        const buckets = Array.from({ length: B * B }, () => []);
-        const clampB = (v) => Math.min(B - 1, Math.max(0, Math.floor(v * B)));
-        cells.forEach((c) => {
-            for (let by = clampB(c.y0); by <= clampB(c.y1); by++) {
-                for (let bx = clampB(c.x0); bx <= clampB(c.x1); bx++) buckets[by * B + bx].push(c);
+        const made = new Map();
+        // a cell: its id, corners (units) and the box around it
+        function cell(id) {
+            let c = made.get(id);
+            if (c !== undefined) return c;
+            const lp = localPts(id);
+            c = null;
+            if (lp) {
+                let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+                const pts = lp.map(([px, py]) => {
+                    const [x, y] = toWorld(px, py);
+                    x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+                    return [x, y];
+                });
+                c = { id, pts, x0, y0, x1, y1 };
             }
-        });
-        const byId = new Map(cells.map((c) => [c.id, c]));
-        const cellSide = Math.sqrt(GRID_CELL_AREA) * k;
-        gridCache[cacheKey] = { cells, buckets, B, clampB, byId, cellSide };
+            if (made.size > 120000) made.clear();
+            made.set(id, c);
+            return c;
+        }
+        // the ids of the cells in a part of the pattern (pattern units; a few too many is fine)
+        function eachId(lx0, ly0, lx1, ly1, fn) {
+            if (type === 'square' || type === 'octagon') {
+                const i0 = Math.floor(lx0 / d) - 1, i1 = Math.floor(lx1 / d) + 1;
+                const j0 = Math.floor(ly0 / d) - 1, j1 = Math.floor(ly1 / d) + 1;
+                for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+                    if (type === 'square') fn(`${i}.${j}`);
+                    else { fn(`o${i}.${j}`); fn(`s${i}.${j}`); }
+                }
+            } else if (type === 'triangle') {
+                const i0 = Math.floor(lx0 / (ta / 2)) - 1, i1 = Math.floor(lx1 / (ta / 2)) + 2;
+                const j0 = Math.floor(ly0 / th) - 1, j1 = Math.floor(ly1 / th) + 1;
+                for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) fn(`${i}.${j}`);
+            } else {
+                const i0 = Math.floor(lx0 / hw) - 1, i1 = Math.ceil(lx1 / hw) + 1;
+                const j0 = Math.floor(ly0 / hstep) - 1, j1 = Math.ceil(ly1 / hstep) + 1;
+                for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) fn(`${i}.${j}`);
+            }
+        }
+        // the part of the pattern under a box (units): for a turned grid, the box around the turned box
+        function localBox(x0, y0, x1, y1) {
+            const ps = [toLocal(x0, y0), toLocal(x1, y0), toLocal(x0, y1), toLocal(x1, y1)];
+            return [Math.min(...ps.map((p) => p[0])), Math.min(...ps.map((p) => p[1])),
+                Math.max(...ps.map((p) => p[0])), Math.max(...ps.map((p) => p[1]))];
+        }
+        // every cell that touches a box (units)
+        function cellsIn(x0, y0, x1, y1) {
+            const out = [];
+            const [a, b, c, e] = localBox(x0, y0, x1, y1);
+            eachId(a, b, c, e, (id) => {
+                const t = cell(id);
+                if (t && t.x1 >= x0 && t.x0 <= x1 && t.y1 >= y0 && t.y0 <= y1) out.push(t);
+            });
+            return out;
+        }
+        // about how many cells a box holds (to skip drawing the lines when there are far too many)
+        function countIn(x0, y0, x1, y1) {
+            const [a, b, c, e] = localBox(x0, y0, x1, y1);
+            return 2 * (c - a) * (e - b) / (d * d);
+        }
+        // which cell is under this spot (units)?
+        function hit(x, y) {
+            const [lx, ly] = toLocal(x, y);
+            let found = null;
+            eachId(lx, ly, lx, ly, (id) => {
+                if (found) return;
+                const lp = localPts(id);
+                if (lp && pointInPoly(lx, ly, lp)) found = id;
+            });
+            return found ? cell(found) : null;
+        }
+        gridCache[cacheKey] = { type, rot, cell, cellsIn, countIn, hit, byId: { get: cell }, cellSide: d };
         return gridCache[cacheKey];
     }
 
@@ -16006,14 +15951,7 @@ RemminStore.ready.then(() => {
         return inside;
     }
 
-    function gridHit(grid, x, y) {
-        const list = grid.buckets[grid.clampB(y) * grid.B + grid.clampB(x)];
-        for (const c of list) {
-            if (x < c.x0 || x > c.x1 || y < c.y0 || y > c.y1) continue;
-            if (pointInPoly(x, y, c.pts)) return c;
-        }
-        return null;
-    }
+    const gridHit = (grid, x, y) => grid.hit(x, y);
 
     function currentGridType(note) {
         return GRID_TYPES.includes(note && note.gridType) ? note.gridType : 'square';
@@ -16026,15 +15964,37 @@ RemminStore.ready.then(() => {
         return note.grids[type];
     }
 
-    function gridLineColor(bg) {
+    // the lines: dark on a light background, light on a dark one
+    function gridLineInk(bg) {
         const m = /^#?([0-9a-f]{6})$/i.exec(bg || '');
         const v = m ? parseInt(m[1], 16) : 0;
         const lum = (0.299 * ((v >> 16) & 255) + 0.587 * ((v >> 8) & 255) + 0.114 * (v & 255)) / 255;
-        return lum > 0.55 ? 'rgba(0,0,0,0.22)' : 'rgba(255,255,255,0.16)';
+        return lum > 0.55 ? { rgb: '0,0,0', a: 0.22 } : { rgb: '255,255,255', a: 0.16 };
+    }
+    function gridLineColor(bg) {
+        const ink = gridLineInk(bg);
+        return `rgba(${ink.rgb},${ink.a})`;
     }
 
-    // A drawing target: canvas context + how 0..1 grid coordinates map to its pixels
-    const mainGridView = () => ({ g: gctx, sx: gridCanvas.width, sy: gridCanvas.height, ox: 0, oy: 0 });
+    /* ---- the view: where the grid is and how far it is zoomed (the same as Draw) ----
+     * Move: middle mouse button, ✋ or Space + drag, Shift + scroll, two fingers on a phone.
+     * Zoom: Ctrl + scroll (or right button + scroll), pinch, Ctrl + / −. ⛶ shows everything. */
+    const GRID_UNIT = 1000;                  // CSS px per unit at 100%
+    const GRID_MIN_ZOOM = 0.1, GRID_MAX_ZOOM = 8;
+    const gv = { x: 0, y: 0, s: 1 };         // where 0,0 of the grid is (CSS px in the canvas), and the zoom
+    const gridViews = new Map();             // note id → its view while the app is open
+    let gvNeedFit = true;
+    let gridDpr = 1;                         // canvas pixels per CSS pixel
+    function loadGridView(note) {
+        const v = note && gridViews.get(note.id);
+        if (v) { Object.assign(gv, v); gvNeedFit = false; } else gvNeedFit = true;
+    }
+
+    // A drawing target: canvas context + how grid units map to its pixels (px: canvas px per CSS px)
+    const mainGridView = () => {
+        const k = GRID_UNIT * gv.s * gridDpr;
+        return { g: gctx, sx: k, sy: k, ox: gv.x * gridDpr, oy: gv.y * gridDpr, px: gridDpr };
+    };
 
     function tracePoly(c, v) {
         const { g, sx, sy, ox, oy } = v;
@@ -16042,6 +16002,12 @@ RemminStore.ready.then(() => {
         for (let i = 1; i < c.pts.length; i++) g.lineTo(ox + c.pts[i][0] * sx, oy + c.pts[i][1] * sy);
         g.closePath();
     }
+
+    // the lines are left out when the cells get tiny (zoomed far out), and fade in as they grow
+    const GRID_LINES_MIN_PX = 8, GRID_LINES_FULL_PX = 16;
+    const gridLineAlpha = (cellPx) => Math.min(1, (cellPx - GRID_LINES_MIN_PX) / (GRID_LINES_FULL_PX - GRID_LINES_MIN_PX));
+    const gridLineWidth = (v) => Math.max(1, Math.min(2, v.sx / 1600));
+    const gridLinesLayer = document.createElement('canvas');
 
     function drawGridOn(v, note, bg) {
         const { g } = v;
@@ -16051,112 +16017,133 @@ RemminStore.ready.then(() => {
         if (!note) return;
         const grid = gridOf(note);
         const cells = gridCellsOf(note);
-        // only the cells that are visible on this target
+        // the part that is visible on this target (units)
         const x0 = -v.ox / v.sx, y0 = -v.oy / v.sy;
         const x1 = (g.canvas.width - v.ox) / v.sx, y1 = (g.canvas.height - v.oy) / v.sy;
-        const list = (v.ox || v.oy || x1 < 1 || y1 < 1)
-            ? grid.cells.filter((c) => c.x1 >= x0 && c.x0 <= x1 && c.y1 >= y0 && c.y0 <= y1)
-            : grid.cells;
-        list.forEach((c) => {
-            const color = cells[c.id];
+        // the coloured cells: one path per colour
+        const byColor = new Map();
+        Object.keys(cells).forEach((id) => {
+            const color = cells[id];
             if (!color) return;
+            const c = grid.cell(id);
+            if (!c || c.x1 < x0 || c.x0 > x1 || c.y1 < y0 || c.y0 > y1) return;
+            let list = byColor.get(color);
+            if (!list) byColor.set(color, (list = []));
+            list.push(c);
+        });
+        byColor.forEach((list, color) => {
             g.beginPath();
-            tracePoly(c, v);
+            list.forEach((c) => tracePoly(c, v));
             g.fillStyle = color;
             g.fill();
         });
-        g.strokeStyle = gridLineColor(bg);
-        g.lineWidth = Math.max(1, v.sx / 1600);
-        // draw the lines in small batches: one huge path is very slow for the small (S) grids
-        for (let i = 0; i < list.length; i += 100) {
-            g.beginPath();
-            for (let j = i; j < Math.min(i + 100, list.length); j++) tracePoly(list[j], v);
-            g.stroke();
+        const cellPx = grid.cellSide * v.sx / (v.px || 1);
+        if (cellPx >= GRID_LINES_MIN_PX && grid.countIn(x0, y0, x1, y1) <= 90000) {
+            const list = grid.cellsIn(x0, y0, x1, y1);
+            // the lines go solid on a layer of their own, which is then laid over the cells see-through
+            // (in batches, because one huge path is slow; solid, so edges drawn twice don't look brighter)
+            const ink = gridLineInk(bg);
+            const L = gridLinesLayer;
+            if (L.width !== g.canvas.width || L.height !== g.canvas.height) { L.width = g.canvas.width; L.height = g.canvas.height; }
+            const lg = L.getContext('2d');
+            lg.setTransform(1, 0, 0, 1, 0, 0);
+            lg.clearRect(0, 0, L.width, L.height);
+            lg.strokeStyle = `rgb(${ink.rgb})`;
+            lg.lineWidth = gridLineWidth(v);
+            const lv = { ...v, g: lg };
+            for (let i = 0; i < list.length; i += 300) {
+                lg.beginPath();
+                for (let j = i; j < Math.min(i + 300, list.length); j++) tracePoly(list[j], lv);
+                lg.stroke();
+            }
+            g.save();
+            g.globalAlpha = ink.a * gridLineAlpha(cellPx);
+            g.drawImage(L, 0, 0);
+            g.restore();
         }
         drawGridPickOverlay(v);
     }
 
     function renderGrid() {
+        if (gridRenderRaf) { cancelAnimationFrame(gridRenderRaf); gridRenderRaf = 0; }
         const note = noteById(state.currentNoteId);
-        const bg = gridBgOf(note);
-        drawGridOn(mainGridView(), note, bg);
-        renderGridDetail();
+        drawGridOn(mainGridView(), note, gridBgOf(note));
     }
 
     function paintGridCell(c, color, bg) {
-        const views = [mainGridView()];
-        if (gridDetailView) views.push(gridDetailView);
-        views.forEach((v) => {
-            v.g.beginPath();
-            tracePoly(c, v);
-            v.g.fillStyle = color || bg;
-            v.g.fill();
-            v.g.strokeStyle = gridLineColor(bg);
-            v.g.lineWidth = Math.max(1, v.sx / 1600);
-            v.g.stroke();
-        });
+        const v = mainGridView();
+        v.g.beginPath();
+        tracePoly(c, v);
+        v.g.fillStyle = color || bg;
+        v.g.fill();
+        const cellPx = GRID_D * GRID_UNIT * gv.s;
+        if (cellPx < GRID_LINES_MIN_PX) return;
+        v.g.save();
+        v.g.globalAlpha = gridLineAlpha(cellPx);
+        v.g.strokeStyle = gridLineColor(bg);
+        v.g.lineWidth = gridLineWidth(v);
+        v.g.stroke();
+        v.g.restore();
     }
 
-    /* Sharp zoom: when zoomed in, an extra canvas on top shows only the visible part,
-     * drawn at the screen's full resolution (the big canvas underneath only gets stretched). */
-    const gridDetail = document.createElement('canvas');
-    gridDetail.className = 'grid-detail';
-    gridDetail.hidden = true;
-    gridContainer.appendChild(gridDetail);
-    const gridDetailCtx = gridDetail.getContext('2d');
-    let gridDetailView = null;
-    let gridDetailTimer = null;
-    let gridZoomState = { scale: 1, tx: 0, ty: 0 };
-
-    function onGridZoom(z) {
-        gridZoomState = { scale: z.scale, tx: z.tx, ty: z.ty };
-        // while zooming/moving show the stretched picture, sharpen it as soon as you stop
-        gridDetail.hidden = true;
-        gridDetailView = null;
-        clearTimeout(gridDetailTimer);
-        if (z.scale > 1) gridDetailTimer = setTimeout(renderGridDetail, 120);
-    }
-
-    function renderGridDetail() {
-        const { scale, tx, ty } = gridZoomState;
-        if (scale <= 1 || gridContainer.style.display === 'none') {
-            gridDetail.hidden = true;
-            gridDetailView = null;
-            return;
-        }
-        const note = noteById(state.currentNoteId);
-        const dpr = Math.min(3, window.devicePixelRatio || 1);
-        const w = gridContainer.clientWidth, h = gridCanvas.offsetHeight;
-        gridDetail.style.width = `${w}px`;
-        gridDetail.style.height = `${h}px`;
-        gridDetail.width = Math.round(w * dpr);
-        gridDetail.height = Math.round(h * dpr);
-        gridDetailView = {
-            g: gridDetailCtx,
-            sx: gridCanvas.offsetWidth * scale * dpr,
-            sy: gridCanvas.offsetHeight * scale * dpr,
-            ox: tx * dpr,
-            oy: ty * dpr
-        };
-        drawGridOn(gridDetailView, note, gridBgOf(note));
-        gridDetail.hidden = false;
-    }
-
+    // the canvas is as big as the window on the grid (never stretched)
     function fitGrid() {
         if (!gridContainer || gridContainer.style.display === 'none') return;
-        const cssW = Math.max(200, gridContainer.clientWidth);
-        const W = Math.round(cssW * backingScale(cssW));
-        if (gridCanvas.width !== W || gridCanvas.height !== W) {
-            gridCanvas.width = W;
-            gridCanvas.height = W;
+        const cssW = Math.max(100, gridCanvas.clientWidth), cssH = Math.max(100, gridCanvas.clientHeight);
+        gridDpr = Math.min(2.5, Math.max(1, window.devicePixelRatio || 1));
+        const w = Math.round(cssW * gridDpr), h = Math.round(cssH * gridDpr);
+        if (gridCanvas.width !== w || gridCanvas.height !== h) { gridCanvas.width = w; gridCanvas.height = h; }
+        if (gvNeedFit) gridFitView(); else applyGridView();
+    }
+    if (window.ResizeObserver) new ResizeObserver(() => fitGrid()).observe(gridContainer);
+    let gridRenderRaf = 0;
+    function applyGridView(now = true) {
+        $('gridZoomBtn').textContent = `${Math.round(gv.s * 100)}%`;
+        if (state.currentNoteId) gridViews.set(state.currentNoteId, { ...gv });
+        if (now) { renderGrid(); return; }
+        // while moving / zooming: at most once a frame
+        if (!gridRenderRaf) gridRenderRaf = requestAnimationFrame(() => { gridRenderRaf = 0; renderGrid(); });
+    }
+    function gridZoomAt(mx, my, k) {
+        const s0 = gv.s, s1 = Math.min(GRID_MAX_ZOOM, Math.max(GRID_MIN_ZOOM, s0 * k));
+        gv.x = mx - (mx - gv.x) * s1 / s0;
+        gv.y = my - (my - gv.y) * s1 / s0;
+        gv.s = s1;
+        applyGridView(false);
+    }
+    // ⛶ Show everything: all coloured cells in view, in the middle (never bigger than 100%)
+    function gridFitView() {
+        const W = gridCanvas.clientWidth, H = gridCanvas.clientHeight;
+        if (!W || !H || gridContainer.style.display === 'none') { gvNeedFit = true; return; }
+        gvNeedFit = false;
+        const note = noteById(state.currentNoteId);
+        let b = null;
+        if (note) {
+            const grid = gridOf(note);
+            const cells = gridCellsOf(note);
+            Object.keys(cells).forEach((id) => {
+                const c = cells[id] && grid.cell(id);
+                if (!c) return;
+                b = b ? { x0: Math.min(b.x0, c.x0), y0: Math.min(b.y0, c.y0), x1: Math.max(b.x1, c.x1), y1: Math.max(b.y1, c.y1) }
+                    : { x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1 };
+            });
         }
-        renderGrid();
-        gridZoom.apply();
+        if (!b) { gv.s = 1; gv.x = 0; gv.y = 0; }
+        else {
+            const bw = (b.x1 - b.x0) * GRID_UNIT, bh = (b.y1 - b.y0) * GRID_UNIT;
+            const k = Math.min(1, Math.max(GRID_MIN_ZOOM, Math.min((W - 80) / Math.max(1, bw), (H - 80) / Math.max(1, bh))));
+            gv.s = k;
+            gv.x = W / 2 - (b.x0 * GRID_UNIT + bw / 2) * k;
+            gv.y = H / 2 - (b.y0 * GRID_UNIT + bh / 2) * k;
+        }
+        applyGridView();
     }
 
+    // a spot on the screen → grid units
     function gridPos(e) {
-        const rect = gridCanvas.getBoundingClientRect();
-        return { x: (e.clientX - rect.left) / rect.width, y: (e.clientY - rect.top) / rect.height };
+        const r = gridCanvas.getBoundingClientRect();
+        const u = GRID_UNIT * gv.s;
+        return { x: (e.clientX - r.left - gv.x) / u, y: (e.clientY - r.top - gv.y) / u };
     }
 
     function gridPaintAt(note, pos) {
@@ -16172,8 +16159,127 @@ RemminStore.ready.then(() => {
         paintGridCell(c, next, gridBgOf(note));
     }
 
+    /* ---- moving and zooming the grid (capture phase: before the painting handlers) ---- */
+    let gridSpace = false, gridPan = null, gridPinch = null, gridPinchLock = false;
+    const gridTouches = new Map();
+    const gridLocal = (e) => { const r = gridCanvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+    function gridPinchInfo() {
+        const [p, q] = [...gridTouches.values()];
+        return { mid: { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }, dist: Math.hypot(p.x - q.x, p.y - q.y) || 1 };
+    }
+    function startGridPinch() {
+        const { mid, dist } = gridPinchInfo();
+        gridPinch = { s0: gv.s, x0: gv.x, y0: gv.y, mid0: mid, d0: dist };
+    }
+    gridContainer.addEventListener('pointerdown', (e) => {
+        if (e.target !== gridCanvas) return;
+        if (e.pointerType === 'touch') {
+            gridTouches.set(e.pointerId, gridLocal(e));
+            if (gridTouches.size >= 2) {
+                // two fingers: move + zoom (never paints)
+                e.stopPropagation();
+                e.preventDefault();
+                if (!gridPinchLock) cancelGridStroke();
+                if (gridPan) { gridPan = null; gridContainer.classList.remove('panning'); }
+                gridPinchLock = true;
+                startGridPinch();
+                return;
+            }
+            if (gridPinchLock) { e.stopPropagation(); return; }
+        }
+        const hand = e.button === 1 || (e.button === 0 && (gridSpace || gridTool === 'hand'));
+        if (!hand) return;
+        e.stopPropagation();
+        e.preventDefault();
+        gridPan = { id: e.pointerId, x: e.clientX, y: e.clientY, vx: gv.x, vy: gv.y };
+        try { gridCanvas.setPointerCapture(e.pointerId); } catch (_) { /* fine */ }
+        gridContainer.classList.add('panning');
+    }, true);
+    gridContainer.addEventListener('pointermove', (e) => {
+        if (gridTouches.has(e.pointerId)) {
+            gridTouches.set(e.pointerId, gridLocal(e));
+            if (gridPinchLock) {
+                e.stopPropagation();
+                e.preventDefault();
+                if (gridPinch && gridTouches.size >= 2) {
+                    const { mid, dist } = gridPinchInfo();
+                    const k = Math.min(GRID_MAX_ZOOM, Math.max(GRID_MIN_ZOOM, gridPinch.s0 * dist / gridPinch.d0));
+                    const px = (gridPinch.mid0.x - gridPinch.x0) / gridPinch.s0, py = (gridPinch.mid0.y - gridPinch.y0) / gridPinch.s0;
+                    gv.s = k;
+                    gv.x = mid.x - px * k;
+                    gv.y = mid.y - py * k;
+                    applyGridView(false);
+                }
+                return;
+            }
+        }
+        if (gridPan && e.pointerId === gridPan.id) {
+            e.stopPropagation();
+            e.preventDefault();
+            gv.x = gridPan.vx + (e.clientX - gridPan.x);
+            gv.y = gridPan.vy + (e.clientY - gridPan.y);
+            applyGridView(false);
+        }
+    }, true);
+    function gridPointerEnd(e) {
+        if (gridTouches.has(e.pointerId)) {
+            gridTouches.delete(e.pointerId);
+            if (gridPinchLock) e.stopPropagation();
+            if (gridTouches.size >= 2) startGridPinch(); else gridPinch = null;
+            if (!gridTouches.size) gridPinchLock = false;
+        }
+        if (gridPan && e.pointerId === gridPan.id) {
+            e.stopPropagation();
+            gridPan = null;
+            gridContainer.classList.remove('panning');
+        }
+    }
+    gridContainer.addEventListener('pointerup', gridPointerEnd, true);
+    gridContainer.addEventListener('pointercancel', gridPointerEnd, true);
+    // no auto-scroll circle / paste-on-middle-click on the grid
+    gridContainer.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); });
+    gridContainer.addEventListener('auxclick', (e) => { if (e.button === 1) e.preventDefault(); });
+    gridContainer.addEventListener('wheel', (e) => {
+        if (state.prefs.mode !== 'grid') return;
+        const rz = rightZoomWheel(e);
+        if (e.ctrlKey || e.metaKey || rz) {
+            // Ctrl + scroll (or right button + scroll): zoom in small steps
+            e.preventDefault();
+            if (rz) cancelGridStroke(); // no erasing while zooming with the right button
+            const l = gridLocal(e);
+            gridZoomAt(l.x, l.y, wheelZoomFactor(e));
+        } else if (e.shiftKey) {
+            // Shift + scroll: move sideways
+            e.preventDefault();
+            gv.x -= wheelSideways(e);
+            applyGridView(false);
+        }
+        // plain scrolling is left alone: it moves the page up and down
+    }, { passive: false });
+    // hold Space: drag to move; Ctrl + / Ctrl − zoom
+    document.addEventListener('keydown', (e) => {
+        if (state.prefs.mode !== 'grid' || state.prefs.activeTab === 'calendar' || !state.currentNoteId) return;
+        if (gridContainer.style.display === 'none' || document.querySelector('.modal.active')) return;
+        const t = document.activeElement && document.activeElement.closest && document.activeElement.closest('input, textarea, [contenteditable="true"]');
+        if (t && t.offsetParent !== null) return;
+        if (e.key === ' ') {
+            e.preventDefault();
+            if (!e.repeat) { gridSpace = true; gridContainer.classList.add('space-pan'); }
+            return;
+        }
+        const mod = e.ctrlKey || e.metaKey;
+        const W = gridCanvas.clientWidth / 2, H = gridCanvas.clientHeight / 2;
+        if (mod && (e.key === '=' || e.key === '+')) { e.preventDefault(); gridZoomAt(W, H, 1.25); }
+        else if (mod && e.key === '-') { e.preventDefault(); gridZoomAt(W, H, 0.8); }
+    });
+    const gridSpaceOff = () => { gridSpace = false; gridContainer.classList.remove('space-pan'); };
+    document.addEventListener('keyup', (e) => { if (e.key === ' ') gridSpaceOff(); });
+    window.addEventListener('blur', gridSpaceOff);
+    $('gridZoomBtn').addEventListener('click', () => gridZoomAt(gridCanvas.clientWidth / 2, gridCanvas.clientHeight / 2, 1 / gv.s));
+    $('gridFit').addEventListener('click', gridFitView);
+
     gridCanvas.addEventListener('pointerdown', (e) => {
-        if (state.prefs.mode !== 'grid' || gridZoom.isPinching()) return;
+        if (state.prefs.mode !== 'grid' || gridPinchLock) return;
         const note = noteById(state.currentNoteId);
         if (!note) return;
         e.preventDefault();
@@ -16183,6 +16289,7 @@ RemminStore.ready.then(() => {
         const erase = isEraseButton(e);
         if (!erase && e.button > 0) return;
         if (erase && (gridStroke || gridPickDrag || gridMarquee)) return;
+        if (gridTool === 'hand' && !erase) return;
         if (gridTool === 'select' && !erase) { startGridPick(note, pos, e.altKey, e.shiftKey); return; }
         gridStroke = { changes: new Map(), last: pos, type: gridKey(note), erase };
         gridPaintAt(note, pos);
@@ -16217,6 +16324,7 @@ RemminStore.ready.then(() => {
         if (gridHistory.length > 100) gridHistory.shift();
         touch(note);
         renderTree();
+        renderGrid(); // (clean edges after erasing)
     }
 
     function revertGridChanges(note, stroke) {
@@ -16228,18 +16336,19 @@ RemminStore.ready.then(() => {
         });
     }
 
-    // A pinch started while the first finger was already painting: undo that paint
+    // A pinch (or right button + scroll) started while painting or selecting: undo that
     function cancelGridStroke() {
         const note = noteById(state.currentNoteId);
         if (gridStroke && note) revertGridChanges(note, gridStroke);
         gridStroke = null;
+        if (note && gridPickDrag) { note.grids[gridPickDrag.key] = gridPickDrag.base; gridPick = gridPickDrag.colors.map(([id]) => id); }
+        if (note && gridScaleDrag) { note.grids[gridScaleDrag.key] = gridScaleDrag.base; gridPick = gridScaleDrag.orig; }
+        gridPickDrag = null; gridScaleDrag = null; gridMarquee = null;
         renderGrid();
     }
 
     gridCanvas.addEventListener('pointerup', endGridStroke);
     gridCanvas.addEventListener('pointercancel', endGridStroke);
-
-    const gridZoom = createZoom(gridContainer, gridCanvas, cancelGridStroke, onGridZoom);
 
     function setGridTool(tool) {
         gridTool = tool;
@@ -16247,7 +16356,9 @@ RemminStore.ready.then(() => {
         $('gridPen').classList.toggle('active', tool === 'pen');
         $('gridEraser').classList.toggle('active', tool === 'eraser');
         $('gridSelect').classList.toggle('active', tool === 'select');
-        gridCanvas.style.cursor = tool === 'eraser' ? 'cell' : tool === 'select' ? 'default' : 'crosshair';
+        $('gridHand').classList.toggle('active', tool === 'hand');
+        gridContainer.classList.toggle('hand-tool', tool === 'hand');
+        gridCanvas.style.cursor = tool === 'eraser' ? 'cell' : tool === 'select' ? 'default' : tool === 'hand' ? 'grab' : 'crosshair';
         updateGridPickBar();
     }
 
@@ -16267,8 +16378,8 @@ RemminStore.ready.then(() => {
     }
     function onGridScaleHandle(pos, box) {
         if (!box) return false;
-        const r = gridCanvas.getBoundingClientRect();
-        return Math.abs(pos.x - box.x1) * r.width <= 12 && Math.abs(pos.y - box.y1) * r.height <= 12;
+        const u = GRID_UNIT * gv.s; // CSS px per unit
+        return Math.abs(pos.x - box.x1) * u <= 12 && Math.abs(pos.y - box.y1) * u <= 12;
     }
     // the selected colours drawn again, f times as big, from the top-left corner of the selection
     function scaleGridCells(grid, colors, box, f) {
@@ -16276,8 +16387,7 @@ RemminStore.ready.then(() => {
         const back = (q) => ({ x: box.x0 + (q.x - box.x0) / f, y: box.y0 + (q.y - box.y0) / f });
         const nx1 = box.x0 + (box.x1 - box.x0) * f, ny1 = box.y0 + (box.y1 - box.y0) * f;
         const out = [];
-        grid.cells.forEach((t) => {
-            if (t.x1 < box.x0 || t.x0 > nx1 || t.y1 < box.y0 || t.y0 > ny1) return;
+        grid.cellsIn(box.x0, box.y0, nx1, ny1).forEach((t) => {
             const m = cellCenter(t);
             const spots = [m, ...[0, 1, 2, 3].map((k) => {
                 const v = t.pts[Math.floor(k * t.pts.length / 4)];
@@ -16323,7 +16433,7 @@ RemminStore.ready.then(() => {
         if (!note) return;
         const grid = gridOf(note);
         const { g } = v;
-        const px = Math.max(1, v.sx / 800);
+        const px = v.px || 1;
         g.save();
         g.setLineDash([5 * px, 3 * px]);
         g.lineWidth = 2 * px;
@@ -16516,11 +16626,12 @@ RemminStore.ready.then(() => {
             const grid = gridOf(note);
             const cells = gridCellsOf(note);
             // every filled cell whose middle is inside the box
-            const inside = grid.cells.filter((c) => {
-                if (!cells[c.id]) return false;
+            const inside = Object.keys(cells).filter((id) => {
+                const c = cells[id] && grid.cell(id);
+                if (!c) return false;
                 const m = cellCenter(c);
                 return m.x >= x0 && m.x <= x1 && m.y >= y0 && m.y <= y1;
-            }).map((c) => c.id);
+            });
             gridPick = [...new Set([...base, ...inside])];
         }
         renderGrid();
@@ -16562,7 +16673,7 @@ RemminStore.ready.then(() => {
         if (!list.length) return null;
         let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
         list.forEach((c) => { x0 = Math.min(x0, c.x0); y0 = Math.min(y0, c.y0); x1 = Math.max(x1, c.x1); y1 = Math.max(y1, c.y1); });
-        const side = Math.min(gridCanvas.width, 1600 / Math.max(x1 - x0, y1 - y0, 0.001));
+        const side = Math.min(2000, 1600 / Math.max(x1 - x0, y1 - y0, 0.001));
         const pad = 6;
         const out = document.createElement('canvas');
         out.width = Math.max(1, Math.round((x1 - x0) * side) + 2 * pad);
@@ -16584,11 +16695,11 @@ RemminStore.ready.then(() => {
         return out.toDataURL('image/png');
     }
 
-    // Copied cells from one grid → the cells of another grid (other size, shape or angle).
+    // Copied cells from one grid → the cells of another grid (other shape or angle).
     // Each target cell looks at 5 spots (its middle + 4 spots towards its corners) in the copied
     // part; if at least 2 land on copied cells, it gets the colour that came up most.
     function resampleGridCells(clip, target) {
-        const src = buildGrid(clip.settings.type, clip.settings.size, clip.settings.rot);
+        const src = buildGrid(clip.settings.type, clip.settings.rot);
         const colorOf = new Map(clip.cells);
         let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
         clip.cells.forEach(([id]) => {
@@ -16598,8 +16709,7 @@ RemminStore.ready.then(() => {
         });
         if (x0 === Infinity) return [];
         const out = [];
-        target.cells.forEach((t) => {
-            if (t.x1 < x0 || t.x0 > x1 || t.y1 < y0 || t.y0 > y1) return;
+        target.cellsIn(x0, y0, x1, y1).forEach((t) => {
             const m = cellCenter(t);
             const spots = [m, ...[0, 1, 2, 3].map((k) => {
                 const v = t.pts[Math.floor(k * t.pts.length / 4)];
@@ -16665,6 +16775,7 @@ RemminStore.ready.then(() => {
     $('gridPickCopy').addEventListener('click', copyGridPick);
     $('gridPickDelete').addEventListener('click', deleteGridPick);
     $('gridEraser').addEventListener('click', () => setGridTool('eraser'));
+    $('gridHand').addEventListener('click', () => setGridTool('hand'));
     $('gridColorSwatch').addEventListener('click', () => openModal('colorModal'));
     $('gridBg').addEventListener('click', () => $('toolCanvasBg').click());
 
@@ -16682,22 +16793,10 @@ RemminStore.ready.then(() => {
 
     function updateGridControls(note) {
         const g = gridSettings(note);
-        $('gridSize').value = g.size;
         $('gridRotate').textContent = `⟳ ${g.rot}°`;
         $('gridRotate').title = `Turn the grid ${GRID_STEP[g.type]}° (now ${g.rot}°)`;
     }
 
-    $('gridSize').addEventListener('change', () => {
-        const note = noteById(state.currentNoteId);
-        if (!note) return;
-        note.gridSize = $('gridSize').value;
-        gridPick = []; gridCopyMode = false;
-        gridHistory = [];
-        gridRedo = [];
-        updateGridControls(note);
-        touch(note);
-        renderGrid();
-    });
 
     $('gridRotate').addEventListener('click', () => {
         const note = noteById(state.currentNoteId);

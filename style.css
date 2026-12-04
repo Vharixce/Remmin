@@ -1354,14 +1354,8 @@ input[type="color"] {
 .zoom-viewport { position: relative; touch-action: none; }
 .zoom-viewport canvas { transform-origin: 0 0; will-change: transform; }
 #gridCanvas { display: block; width: 100%; touch-action: none; cursor: crosshair; }
-.zoom-reset {
-    position: absolute; top: 8px; right: 8px; z-index: 2;
-    background: rgba(18,18,26,.85); color: var(--text);
-    border: 1px solid var(--border); border-radius: 6px;
-    padding: 4px 9px; font-size: 12px; cursor: pointer;
-}
-.zoom-reset[hidden] { display: none; }
 .zoom-hint { font-size: 11px; color: var(--text-dim); margin-top: 6px; text-align: center; }
+#viewNote.board-mode { padding-bottom: 0; } /* Collage / Draw / Grid: little room under the hint */
 .grid-type { width: auto; }
 
 /* ---------- voice notes ---------- */
@@ -1798,13 +1792,8 @@ body.touch-dragging, body.touch-dragging * { -webkit-user-select: none !importan
 .sync-choice-text small { color: var(--text-dim); font-size: 11px; line-height: 1.4; }
 .sync-choice-state { font-size: 11px; color: var(--text-dim); white-space: nowrap; flex-shrink: 0; }
 
-/* grid size + turn */
-.grid-size { width: auto; min-width: 52px; }
+/* grid turn */
 .tool-btn.grid-rotate { width: auto; padding: 0 8px; white-space: nowrap; }
-
-/* sharp zoomed-in grid (drawn on top, clicks go to the grid underneath) */
-.grid-detail { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 1; }
-.grid-detail[hidden] { display: none; }
 
 /* moving the zoomed-in view with the middle mouse button */
 .zoom-viewport.panning, .zoom-viewport.panning canvas { cursor: grabbing !important; }
@@ -2040,7 +2029,7 @@ body.touch-dragging, body.touch-dragging * { -webkit-user-select: none !importan
 /* ---------- collage (a big board like Miro) ---------- */
 .collage-board {
     position: relative; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none;
-    height: max(420px, calc(100dvh - 230px));
+    height: max(454px, calc((100dvh - 230px) * 1.08));
     background-color: var(--card);
     background-image: radial-gradient(circle, rgba(255, 255, 255, .13) 1px, transparent 1.4px),
                       radial-gradient(circle, rgba(255, 255, 255, .13) 1px, transparent 1.4px);
@@ -3280,10 +3269,15 @@ button.dictate-agenda:hover { border-color: var(--primary); }
 @media (max-width: 760px) { #tabCalendar { margin-left: -5px; } } /* (the gap is 4px on a phone) */
 
 /* Draw: a board without edges, as big as the Collage board */
-#drawContainer { position: relative; height: max(420px, calc(100dvh - 230px)); touch-action: none; }
+#drawContainer { position: relative; height: max(454px, calc((100dvh - 230px) * 1.08)); touch-action: none; }
 #drawCanvas { height: 100%; }
 #drawContainer.space-pan #drawCanvas { cursor: grab !important; }
 #drawContainer.panning #drawCanvas { cursor: grabbing !important; }
+/* Grid: the same board without edges, just as big */
+#gridContainer { position: relative; height: max(454px, calc((100dvh - 230px) * 1.08)); touch-action: none; }
+#gridCanvas { height: 100%; }
+#gridContainer.space-pan #gridCanvas, #gridContainer.hand-tool #gridCanvas { cursor: grab !important; }
+#gridContainer.panning #gridCanvas { cursor: grabbing !important; }
 
 /* Collage: | divider in the bar, and lines drawn with ✎ */
 .tool-divider { color: var(--text-dim); opacity: .6; padding: 0 2px; user-select: none; align-self: center; }

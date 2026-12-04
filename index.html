@@ -130,7 +130,7 @@
                             <button class="toggle-btn" id="modeDraw">Draw</button>
                             <button class="toggle-btn" id="modeProject">Project</button>
                             <button class="toggle-btn" id="modeFiles">File Drive</button>
-                            <button class="toggle-btn" id="modeMeeting">Record Meeting</button>
+                            <button class="toggle-btn" id="modeMeeting">Transcribe</button>
                             <button class="toggle-btn add-window-btn" id="addWindowBtn" type="button" title="Add a window to this note (right-click a window to remove it)" hidden>+</button>
                         </div>
                     </div>
@@ -308,6 +308,7 @@
                         <div class="draw-tools">
                             <button class="swatch" id="gridColorSwatch" title="Color"></button>
                             <button class="tool-btn" id="gridSelect" title="Select: drag a box around coloured cells, then move, copy (Ctrl+D or Alt+drag) or delete them">⬚</button>
+                            <button class="tool-btn" id="gridHand" type="button" title="Move the grid – or drag with the middle mouse button / hold Space">✋</button>
                             <button class="tool-btn active" id="gridPen" title="Fill cells">✎</button>
                             <button class="tool-btn" id="gridEraser" title="Erase cells">⌫</button>
                             <select id="gridType" class="folder-select grid-type" title="Grid shape">
@@ -316,15 +317,12 @@
                                 <option value="hexagon">Hexagons</option>
                                 <option value="octagon">Octagons</option>
                             </select>
-                            <select id="gridSize" class="folder-select grid-size" title="Cell size">
-                                <option value="L">L</option>
-                                <option value="M">M</option>
-                                <option value="S">S</option>
-                            </select>
                             <button class="tool-btn grid-rotate" id="gridRotate" type="button" title="Turn the grid 45°">⟳ 0°</button>
                             <button class="tool-btn" id="gridUndo" title="Undo">↶</button>
                             <button class="tool-btn" id="gridClear" title="Clear grid">✕</button>
                             <button class="tool-btn" id="gridBg" title="Background">◧</button>
+                            <button class="tool-btn cb-zoom" type="button" id="gridZoomBtn" title="Back to 100%">100%</button>
+                            <button class="tool-btn" type="button" id="gridFit" title="Show everything">⛶</button>
                             <button class="tool-btn mode-grid-btn" id="gridBack" type="button" title="Back to Draw">✎ Draw</button>
                             <span class="pick-actions" id="gridPickActions" hidden>
                                 <span class="pick-count" id="gridPickCount"></span>
@@ -385,8 +383,7 @@
                             <canvas id="drawCanvas" width="800" height="600"></canvas>
                         </div>
                         <div class="draw-container zoom-viewport" id="gridContainer" style="display:none;">
-                            <canvas id="gridCanvas" width="800" height="800"></canvas>
-                            <button class="zoom-reset" type="button" hidden title="Reset zoom">1:1</button>
+                            <canvas id="gridCanvas" width="800" height="600"></canvas>
                         </div>
                         <div class="zoom-hint" id="zoomHint" style="display:none;">Pinch with two fingers to zoom and move · on a computer: Ctrl + scroll to zoom, Shift + scroll to move sideways, middle mouse button to move</div>
                     </div>

@@ -147,8 +147,8 @@
                             <div class="schedule-row">
                                 <input type="date" id="scheduleDate" aria-label="Date">
                                 <input type="time" id="scheduleTime" step="1" aria-label="Start time" title="Start time">
-                                <span class="schedule-dash" aria-hidden="true">–</span>
-                                <input type="time" id="scheduleEndTime" step="1" aria-label="End time" title="End time (standard: 1 hour after the start)">
+                                <span class="schedule-dash" aria-hidden="true">⏱</span>
+                                <input type="text" id="scheduleDuration" class="duration-input" inputmode="text" autocomplete="off" spellcheck="false" placeholder="1h" aria-label="Duration" title="Duration (standard: 1h) – e.g. 1h, 1h 30m, 45m, 1:30">
                             </div>
                             <div class="step-row">
                                 <span title="How long “Snooze” waits before the alarm rings again">Snooze (min)</span>
@@ -472,8 +472,8 @@
                 <label for="planFromTreeTime">Time</label>
                 <div class="schedule-row plan-times">
                     <input type="time" id="planFromTreeTime" step="1" aria-label="Start time" title="Start time">
-                    <span class="schedule-dash" aria-hidden="true">–</span>
-                    <input type="time" id="planFromTreeEndTime" step="1" aria-label="End time" title="End time (standard: 1 hour after the start)">
+                    <span class="schedule-dash" aria-hidden="true">⏱</span>
+                    <input type="text" id="planFromTreeDuration" class="duration-input" inputmode="text" autocomplete="off" spellcheck="false" placeholder="1h" aria-label="Duration" title="Duration (standard: 1h) – e.g. 1h, 1h 30m, 45m, 1:30">
                 </div>
             </div>
             <div class="check-row-group">

@@ -2782,11 +2782,12 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
 .cal-month-mode .cal-time { order: 2; }
 .cal-month-mode .ct-scroll { max-height: max(320px, calc(100dvh - 300px)); }
 
-/* Scheduled: date, start time – end time on one line */
+/* Scheduled: date, start time ⏱ duration on one line */
 .schedule-row { align-items: center; }
 .schedule-row input[type="date"] { flex: 1.4 1 0; }
 .schedule-row input[type="time"] { flex: 1 1 0; }
-.schedule-dash { color: var(--text-dim); flex: none; }
+.schedule-row input.duration-input { flex: 0 1 90px; font: inherit; }
+.schedule-dash { color: var(--text-dim); flex: none; font-size: 12px; }
 .schedule-summary .summary-line .dim { white-space: nowrap; }
 
 /* Alarm Sound Settings: the saved sounds */
@@ -2820,6 +2821,8 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
 
 /* Schedule note window: start – end next to each other; "Every day" next to the days */
 .plan-times input[type="time"] { flex: 1 1 0; min-width: 0; }
+/* the duration: looks like the start time next to it, not like the big text fields of the window */
+.plan-times input.duration-input { flex: 0 1 110px; min-width: 0; background: var(--panel); padding: 6px 8px; border-radius: 0; }
 .every-day-btn {
     height: 30px; padding: 0 11px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel);
     color: var(--text-dim); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;

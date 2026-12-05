@@ -201,22 +201,22 @@ RemminStore.ready.then(() => {
     // drawing, sticky notes, frames, arrows, backgrounds and project colours
     const PAL_DRAW = [
         ['#f5f5f5', '#ffa8a8', '#ffd3a8', '#ffffa8', '#e9ffa8', '#a8ffa8', '#a8ffe9', '#a8ffff', '#a8d3ff', '#a8a8ff', '#d3a8ff', '#ffa8ff', '#ffa8d3'],
-        ['#808080', '#ff0000', '#ff8000', '#ffff00', '#bfff00', '#00ff00', '#00ffbf', '#00ffff', '#0080ff', '#0000ff', '#8000ff', '#ff00ff', '#ff0080'],
+        ['#ababab', '#ff0000', '#ff8000', '#ffff00', '#bfff00', '#00ff00', '#00ffbf', '#00ffff', '#0080ff', '#0000ff', '#8000ff', '#ff00ff', '#ff0080'],
         ['#545454', '#570000', '#572c00', '#575700', '#415700', '#005700', '#005741', '#005757', '#002c57', '#000057', '#2c0057', '#570057', '#57002c'],
         ['#050505', '#290000', '#291500', '#292900', '#1f2900', '#002900', '#00291f', '#002929', '#001529', '#000029', '#150029', '#290029', '#290015']
     ];
     // background colours of folders and notes (in the list on the left)
     const PAL_FOLDER = [
-        ['', '#545454', '#362121', '#362c21', '#363621', '#313621', '#213621', '#213631'],
-        ['#d4d4d4', '#050505', '#213636', '#212c36', '#212136', '#2c2136', '#362136', '#36212c']
+        ['', '#d4d4d4', '#362121', '#362c21', '#363621', '#313621', '#213621', '#213631'],
+        ['#545454', '#050505', '#213636', '#212c36', '#212136', '#2c2136', '#362136', '#36212c']
     ];
-    // text colours (Text, Collage and the calendar colour of notes); white under ∅: on sticky notes the default is black
+    // text colours (Text, Collage and the calendar colour of notes); ∅ = the default colour (white, black on sticky notes)
     const PAL_TEXT = [
-        ['', '#050505', '#ff6666', '#ffb266', '#ffff66', '#66ff66', '#66ffff', '#66b2ff', '#6666ff', '#b266ff', '#ff66b2'],
-        ['#f5f5f5', '#808080', '#570000', '#572c00', '#575700', '#005700', '#005757', '#002c57', '#000057', '#2c0057', '#57002c']
+        ['', '#ffffff', '#ff6666', '#ffb266', '#ffff66', '#66ff66', '#66ffff', '#66b2ff', '#6666ff', '#b266ff', '#ff66b2'],
+        ['#808080', '#050505', '#570000', '#572c00', '#575700', '#005700', '#005757', '#002c57', '#000057', '#2c0057', '#57002c']
     ];
     const COLOR_NAMES = new Map([
-        ['#f5f5f5', 'White'], ['#808080', 'Grey'], ['#545454', 'Dark grey'], ['#050505', 'Black'], ['#d4d4d4', 'Light grey'],
+        ['#f5f5f5', 'White'], ['#ffffff', 'White'], ['#d4d4d4', 'Light grey'], ['#ababab', 'Grey'], ['#808080', 'Mid grey'], ['#545454', 'Dark grey'], ['#050505', 'Black'],
         ...PAL_DRAW.flatMap((row, r) => row.slice(1).map((c, i) => [c, `${['Light ', '', 'Dark ', 'Very dark '][r]}${r === 1 ? HUES[i] : HUES[i].toLowerCase()}`])),
         ...[...PAL_FOLDER[0].slice(2), ...PAL_FOLDER[1].slice(2)].map((c, i) => [c, HUES[i]]),
         ...PAL_TEXT[0].slice(2).map((c, i) => [c, `Light ${['red', 'orange', 'yellow', 'green', 'cyan', 'azure', 'blue', 'violet', 'rose'][i]}`])
@@ -2884,6 +2884,58 @@ RemminStore.ready.then(() => {
         if (failed.length) toast(`Could not copy: ${failed.join(', ')} (not on this device yet?)`);
         if (files.length) await driveUpload(files.map((file) => ({ file, dirs: [] })), drv.cwd, { copied: true });
     }
+    /* ---- several pictures / videos / audio selected (Text, Collage, Draw): Copy, Copy to File Drive and Download for all of them ----
+     * list: the copied-items format ({ kind: 'image' | 'video' | 'audio', src, name?, loop?, duration?, vol? }), in order */
+    function multiMediaActions(list) {
+        list = (list || []).filter((m) => m && m.src);
+        if (list.length < 2) return [];
+        const n = list.length;
+        const kinds = new Set(list.map((m) => m.kind));
+        const what = kinds.size > 1 ? 'items' : kinds.has('image') ? 'pictures' : kinds.has('video') ? 'videos' : 'audio files';
+        const first = list[0];
+        return [
+            { label: `Copy ${n} ${what}`, icon: '⧉', run: () => copyMediaItems(list) },
+            driveCopyAction(first.kind === 'image' ? 'picture' : first.kind, first.src, first.name || ''),
+            { label: `Download ${n} ${what}`, icon: '⬇', run: () => downloadMediaItems(list) }
+        ].filter(Boolean);
+    }
+    // copy them all at once: paste them (Ctrl+V) in Text, Collage or Draw, in any note
+    function copyMediaItems(list) {
+        let written = false;
+        const onCopy = (e) => {
+            written = writeClipItems(e, list);
+            e.preventDefault();
+            e.stopImmediatePropagation();
+        };
+        document.addEventListener('copy', onCopy, true);
+        let ok = false;
+        try { ok = document.execCommand('copy') && written; } catch (_) { ok = false; }
+        document.removeEventListener('copy', onCopy, true);
+        toast(ok ? `${list.length} copied: paste them (Ctrl+V) in Text, Collage or Draw` : 'Could not copy them');
+    }
+    // download them one after the other (a YouTube / Vimeo video is a link: it can't be downloaded)
+    function downloadMediaItems(list) {
+        const note = noteById(state.currentNoteId);
+        const base = ((note && note.title.trim()) || 'picture').replace(/[\\/:*?"<>|]+/g, '').slice(0, 60) || 'picture';
+        let k = 0, links = 0;
+        list.forEach((m, i) => {
+            if (m.kind === 'video' && !isMediaRef(m.src)) { links++; return; }
+            setTimeout(() => {
+                if (m.kind === 'video') downloadVideo(m.src);
+                else if (m.kind === 'audio') downloadAudio(m.src, m.name);
+                else {
+                    const mime = (/^data:([^;,]+)/.exec(m.src) || [])[1] || 'image/png';
+                    const ext = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'image/svg+xml': 'svg', 'image/bmp': 'bmp' }[mime] || 'png';
+                    const a = document.createElement('a');
+                    a.href = m.src;
+                    a.download = `${(m.name || '').replace(/[\\/:*?"<>|]+/g, '').slice(0, 60) || `${base}-${i + 1}`}.${ext}`;
+                    if (!/^data:/.test(m.src)) a.target = '_blank';
+                    document.body.appendChild(a); a.click(); a.remove();
+                }
+            }, (k++) * 300);
+        });
+        if (links) toast(`${links} video${links === 1 ? ' is a link' : 's are links'} (YouTube / Vimeo): ${links === 1 ? 'it' : 'they'} can't be downloaded`);
+    }
     function pictureMenuActions(src, { place, remove, x, y, title, name }) {
         const items = [
             ...(title ? [mediaTitleAction(title, 'picture')] : []),
@@ -3896,8 +3948,9 @@ RemminStore.ready.then(() => {
     function textSelectedItems() {
         const els = [...selectedImgs, ...textMediaSel].filter((x) => editorEl.contains(x));
         els.sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
-        return els.map((el) => (el.matches('img') ? { kind: 'image', src: el.getAttribute('src') || '' }
-            : el.classList.contains('video-embed') ? { kind: 'video', src: el.getAttribute('data-video'), loop: el.getAttribute('data-loop') === '1', w: el.getAttribute('data-w') }
+        const nm = (el) => el.getAttribute('data-title') || el.getAttribute('data-name') || '';
+        return els.map((el) => (el.matches('img') ? { kind: 'image', src: el.getAttribute('src') || '', name: nm(el) }
+            : el.classList.contains('video-embed') ? { kind: 'video', src: el.getAttribute('data-video'), loop: el.getAttribute('data-loop') === '1', w: el.getAttribute('data-w'), name: nm(el) }
                 : { kind: 'audio', src: el.getAttribute('data-voice'), name: el.getAttribute('data-name'), duration: el.getAttribute('data-duration'), loop: el.getAttribute('data-loop') === '1', vol: chipVolume(el) }));
     }
     ['copy', 'cut'].forEach((type) => editorEl.addEventListener(type, (e) => {
@@ -4106,7 +4159,7 @@ RemminStore.ready.then(() => {
         if (imgs.length && !media.length) {
             const one = imgs.length === 1 ? imgs[0] : null;
             const src = one ? one.getAttribute('src') || '' : '';
-            $('imageDownload').hidden = !!one;
+            $('imageDownload').hidden = true; // (several pictures: ⬇ is in the options below)
             $('imageRemove').hidden = !!one;
             textCtx.show({
                 key: one ? `img:${src.length}:${src.slice(-40)}` : `imgs:${imgs.length}`,
@@ -4119,7 +4172,7 @@ RemminStore.ready.then(() => {
                     name: one.getAttribute('data-name') || '',
                     place: (nsrc) => { if (!editorEl.contains(one)) return; recordText(); one.src = nsrc; markTextChanged(); updateTextCtx(); },
                     remove: () => { recordText(); selectImage(null); one.remove(); markTextChanged(); }
-                }) : [])
+                }) : multiMediaActions(textSelectedItems()))
             });
         } else if (media.length === 1 && !imgs.length) {
             const el = media[0];
@@ -4129,6 +4182,15 @@ RemminStore.ready.then(() => {
                 anchor: () => rectOf([el]),
                 after: updateTextCtx,
                 actions: () => (isVideo ? textVideoActions(el) : textAudioActions(el).filter((a) => !['▶', '⏸', '🔁'].includes(a.icon)))
+            });
+        } else if (imgs.length + media.length > 1) {
+            // several videos / audio, or pictures and other media together
+            const all = [...imgs, ...media];
+            textCtx.show({
+                key: `media:${all.length}:${media.length}`,
+                anchor: () => rectOf(all),
+                after: updateTextCtx,
+                actions: () => multiMediaActions(textSelectedItems())
             });
         } else textCtx.hide();
     }
@@ -9859,7 +9921,8 @@ RemminStore.ready.then(() => {
                 busy: () => !!pickDrag || !!marquee,
                 groups: [$('pickActions')],
                 after: updateDrawCtx,
-                actions: () => (one ? mediaActions(one).filter((a) => !a.danger) : [])
+                actions: () => (one ? mediaActions(one).filter((a) => !a.danger)
+                    : multiMediaActions(drawPick.filter((st) => st.image).map((st) => (st.video ? { kind: 'video', src: st.video, loop: st.loop !== false } : { kind: 'image', src: st.image }))))
             });
         } else drawCtx.hide();
     }
@@ -14433,7 +14496,13 @@ RemminStore.ready.then(() => {
             idx[key]++;
             el.style.left = `${it.x}px`;
             el.style.top = `${it.y}px`;
-            if (it.type === 'text') el.style.maxWidth = `${it.w}px`;
+            if (it.type === 'text') {
+                // a text drawn as a box (drag with the Text tool): that width, at least that height; otherwise as wide as its text (up to w)
+                el.classList.toggle('cb-textbox-fixed', !!it.box);
+                el.style.maxWidth = it.box ? '' : `${it.w}px`;
+                el.style.width = it.box ? `${it.w}px` : '';
+                el.style.minHeight = it.box && it.h ? `${it.h}px` : '';
+            }
             else if (it.type === 'audio') {
                 el.style.width = `${it.w}px`; el.style.height = '';
                 const chip = el.firstChild;
@@ -14653,9 +14722,10 @@ RemminStore.ready.then(() => {
         cbSave();
         cbStartEdit(it.id, true);
     }
-    function cbNewText(p) {
+    function cbNewText(p, box = null) {
         cbRecord();
-        const it = cbAdd({ type: 'text', x: p.x, y: p.y - 16, w: 280, html: '' });
+        const it = cbAdd(box ? { type: 'text', x: box.x, y: box.y, w: box.w, h: box.h, box: true, html: '' }
+            : { type: 'text', x: p.x, y: p.y - 16, w: 280, html: '' });
         cbRender();
         cbStartEdit(it.id, true);
     }
@@ -14700,6 +14770,11 @@ RemminStore.ready.then(() => {
         }
     }
     cbBoard.addEventListener('input', (e) => {
+        if (cb.editing && e.target.classList && e.target.classList.contains('cb-text')) {
+            const el = e.target.closest('.cb-item');
+            if (el && el.dataset.id === cb.editing) cbFitSticky(cbById(cb.editing), el);
+            return;
+        }
         if (e.target.classList && e.target.classList.contains('voice-seek')) {
             const chip = e.target.closest('.voice-chip');
             if (chip) voiceSeekTo(chip, Number(e.target.value) / 1000);
@@ -14778,7 +14853,10 @@ RemminStore.ready.then(() => {
             busy: () => !!cbAct && cbPointers.size > 0,
             groups,
             after: updateCbCtx,
-            actions: () => (!one ? [] : one.type === 'image' ? cbPicActions(one, null, null) : one.type === 'video' ? cbVidActions(one)
+            actions: () => (!one ? multiMediaActions(items.filter(isMedia).map((it) => (it.type === 'image' ? { kind: 'image', src: it.src, name: it.title || it.name || '' }
+                : it.type === 'video' ? { kind: 'video', src: it.src, loop: !!it.loop, name: it.title || it.name || '' }
+                    : { kind: 'audio', src: it.src, name: it.name, duration: it.duration, loop: !!it.loop, vol: Number.isFinite(it.volume) ? it.volume : DEF_VOL })))
+                : one.type === 'image' ? cbPicActions(one, null, null) : one.type === 'video' ? cbVidActions(one)
                 : cbAudioActions(one, cbEls.get(one.id) && cbEls.get(one.id).querySelector('.cb-chip'), null, null).filter((a) => !['▶', '⏸', '🔁'].includes(a.icon)))
                 .filter((a) => !a.danger) // 🗑 is already in the bar
         });
@@ -14858,6 +14936,23 @@ RemminStore.ready.then(() => {
         if (added.length) { cb.sel = new Set(added); cbRender(); cbSave(); }
     }
 
+    // a sticky note whose text no longer fits grows a bit (wider and taller) until it fits; the top-left corner stays put
+    function cbFitSticky(it, el) {
+        if (!it || it.type !== 'sticky' || !el) return false;
+        const t = el.querySelector('.cb-text');
+        if (!t) return false;
+        let grew = false;
+        for (let i = 0; i < 60 && (t.scrollHeight > t.clientHeight + 1 || t.scrollWidth > t.clientWidth + 1); i++) {
+            it.w = Math.round(it.w * 1.1);
+            it.h = Math.round(it.h * 1.1);
+            el.style.width = `${it.w}px`;
+            el.style.height = `${it.h}px`;
+            grew = true;
+        }
+        if (grew) cbRenderArrows();
+        return grew;
+    }
+
     /* ---- editing text in a sticky note, a text or a frame title ---- */
     function cbStartEdit(id, fresh = false) {
         const it = cbById(id), el = cbEls.get(id);
@@ -14893,6 +14988,7 @@ RemminStore.ready.then(() => {
             cbStripPlainColor(t, el);
             it.html = sanitizeHtml(t.innerHTML);
             el._html = null;
+            cbFitSticky(it, el);
             if (it.type === 'text' && !htmlToText(it.html).trim() && !/<img/i.test(it.html)) {
                 cb.items = cb.items.filter((i) => i !== it); // an empty text disappears
                 cb.sel.delete(id);
@@ -14960,6 +15056,7 @@ RemminStore.ready.then(() => {
             const it = cbById(id);
             it.html = sanitizeHtml(t.innerHTML);
             el._html = null;
+            cbFitSticky(it, el);
             t.contentEditable = 'false';
         });
         sel.removeAllRanges();
@@ -15319,7 +15416,7 @@ RemminStore.ready.then(() => {
         if (tool === 'eraser') { cbAct = { type: 'erase', recorded: false }; cbEraseAt(e); return; }
         if (tool === 'fill') { cbBucket(e, p); return; }
         if (tool === 'sticky') { cbSetTool('select'); cbNewSticky(p); return; }
-        if (tool === 'text') { cbSetTool('select'); cbNewText(p); return; }
+        if (tool === 'text') { cbAct = { type: 'newtext', start: p, box: null }; return; } // a click: a text there; a drag: a text box that size
         if (tool === 'frame') { cbAct = { type: 'newframe', start: p, id: null }; return; }
         if (tool === 'arrow') {
             const hit = cbItemAt(e.clientX, e.clientY);
@@ -15458,7 +15555,15 @@ RemminStore.ready.then(() => {
             if (it.type === 'ink') it.h = it.w * cbAct.ratio;
             else if (it.type === 'image' || it.type === 'video' || e.shiftKey) it.h = Math.max(20, it.w * cbAct.ratio);
             else if (it.type !== 'text') it.h = Math.max(it.type === 'frame' ? 60 : 40, cbAct.h + dy);
+            else if (it.box) it.h = Math.max(32, (it.h || cbAct.h) + 0 * dy, cbAct.h + dy);
             cbRender();
+        } else if (cbAct.type === 'newtext') {
+            if (!cbAct.box && !far) return;
+            const x1 = Math.min(cbAct.start.x, p.x), y1 = Math.min(cbAct.start.y, p.y);
+            cbAct.box = { x: x1, y: y1, w: Math.abs(dx), h: Math.abs(dy) };
+            const s = cb.view.s;
+            cbMarquee.hidden = false;
+            Object.assign(cbMarquee.style, { left: `${x1 * s + cb.view.x}px`, top: `${y1 * s + cb.view.y}px`, width: `${cbAct.box.w * s}px`, height: `${cbAct.box.h * s}px` });
         } else if (cbAct.type === 'newframe') {
             if (!cbAct.id && !far) return;
             if (!cbAct.id) { cbRecord(); cbAct.id = cbNewFrame(p.x, p.y, 1, 1).id; }
@@ -15523,6 +15628,11 @@ RemminStore.ready.then(() => {
             if (act.recorded && !act.moved) cbSave(); // an Alt-click copy
         } else if (act.type === 'resize' || act.type === 'arrowend' || act.type === 'groupscale') {
             if (act.recorded) cbSave();
+        } else if (act.type === 'newtext') {
+            cbSetTool('select');
+            const b = act.box && act.box.w * cb.view.s >= 12 && act.box.h * cb.view.s >= 12 ? act.box : null;
+            if (b) { b.w = Math.max(40, b.w); b.h = Math.max(32, b.h); }
+            cbNewText(act.start, b);
         } else if (act.type === 'newframe') {
             if (!act.id) { cbRecord(); cbNewFrame(p.x - 320, p.y - 210, 640, 420); }
             cbSetTool('select');

@@ -1520,7 +1520,7 @@ body.voice-dragging, body.voice-dragging * { cursor: grabbing !important; -webki
 .note-color.selected { border-color: var(--text); box-shadow: 0 0 0 2px var(--primary); }
 .note-color:disabled { opacity: .4; cursor: not-allowed; transform: none; }
 .note-color.reset {
-    background: #ffffff; color: #9ca3af; font-size: 11px; line-height: 1;
+    background: #808080; color: #bfbfbf; font-size: 11px; line-height: 1;
     display: inline-flex; align-items: center; justify-content: center;
 }
 .calendar-note-item.colored { border-left: 4px solid transparent; }
@@ -1562,8 +1562,8 @@ body.voice-dragging, body.voice-dragging * { cursor: grabbing !important; -webki
 .text-colors .swatch-grid.pal-text { gap: 2px; }
 .text-colors .pal-text .text-color { width: 15px; height: 15px; border-width: 1px; }
 .text-color.reset { font-size: 12px; font-weight: 400; }
-.pal-text .text-color.reset { background: #ffffff; color: #9ca3af; }
-.pal-folder .text-color.reset { background: #404040; color: #bfbfbf; }
+/* ∅ (no colour / default colour): grey with a light ∅, as in colours.svg */
+.pal-text .text-color.reset, .pal-folder .text-color.reset { background: #808080; color: #bfbfbf; }
 .text-color.selected, .swatch-grid .note-color.selected { outline: 2px solid var(--primary); outline-offset: 1px; }
 .pal-note { flex-basis: 100%; justify-content: start; }
 .pal-note .note-color { width: 16px; height: 16px; border-width: 1px; }
@@ -2080,6 +2080,7 @@ body.touch-dragging, body.touch-dragging * { -webkit-user-select: none !importan
 .collage-toolbar .tool-btn:disabled { opacity: .4; }
 .cb-zoom { min-width: 52px; }
 .cb-textbox.cb-editing { min-width: 160px; }
+.cb-textbox.cb-textbox-fixed, .cb-textbox.cb-textbox-fixed.cb-editing { min-width: 0; } /* drawn as a box: exactly that width */
 
 /* storage meters above Trash */
 .storage-meters { padding: 6px 10px 2px; display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; }

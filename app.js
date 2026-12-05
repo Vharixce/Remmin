@@ -2097,6 +2097,27 @@ RemminStore.ready.then(() => {
         return target * 1048576;
     }
     // a picture file → the picture text to store (big ones: to the size you choose); null = not added
+    /* The files of a drop on Text, Collage or Draw, each file once. Some browsers / apps deliver one drop twice (or
+     * list a file twice): the same files again within a moment are ignored, so a picture never lands twice. */
+    let lastDrop = null;
+    function droppedFiles(e) {
+        const seen = new Set();
+        const files = [...((e.dataTransfer && e.dataTransfer.files) || [])].filter((f) => {
+            const k = `${f.name}|${f.size}|${f.type}`;
+            if (seen.has(k)) return false;
+            seen.add(k);
+            return true;
+        });
+        if (!files.length) return files;
+        const sig = [...seen].join('/'), now = Date.now();
+        if (lastDrop && lastDrop.sig === sig && now - lastDrop.t < 1500) {
+            e.preventDefault(); // (already added: the browser must not open the file either)
+            e.stopPropagation();
+            return [];
+        }
+        lastDrop = { sig, t: now };
+        return files;
+    }
     async function pictureFileToStorable(file) {
         if (typeof file === 'string') return file;
         if (!file || file.size <= BIG_FILE_MB * 1048576) return imageFileToDataUrl(file);
@@ -4182,10 +4203,11 @@ RemminStore.ready.then(() => {
             markTextChanged();
             return;
         }
-        const files = [...(e.dataTransfer.files || [])].filter((f) => f.type.startsWith('image/'));
-        const audio = [...(e.dataTransfer.files || [])].filter((f) => f.type.startsWith('audio/'));
-        const videos = [...(e.dataTransfer.files || [])].filter(isVideoFile);
-        if (!files.length && !audio.length && !videos.length) return;
+        const all = droppedFiles(e);
+        const files = all.filter((f) => f.type.startsWith('image/'));
+        const audio = all.filter((f) => f.type.startsWith('audio/'));
+        const videos = all.filter(isVideoFile);
+        if (!files.length && !audio.length && !videos.length) { if (e.defaultPrevented) hideDropOutline(); return; }
         e.preventDefault();
         e.stopPropagation();
         hideDropOutline();
@@ -10114,8 +10136,9 @@ RemminStore.ready.then(() => {
         if (Array.from(e.dataTransfer.types || []).includes('Files')) e.preventDefault();
     });
     drawContainer.addEventListener('drop', (e) => {
-        const files = [...(e.dataTransfer.files || [])].filter((f) => f.type.startsWith('image/'));
-        const videos = [...(e.dataTransfer.files || [])].filter(isVideoFile);
+        const all = droppedFiles(e);
+        const files = all.filter((f) => f.type.startsWith('image/'));
+        const videos = all.filter(isVideoFile);
         if (!files.length && !videos.length) return;
         e.preventDefault();
         if (videos.length) addDrawVideos(videos, pointerPos(e));
@@ -15769,9 +15792,10 @@ RemminStore.ready.then(() => {
         if (Array.from(e.dataTransfer.types || []).includes('Files')) e.preventDefault();
     });
     cbBoard.addEventListener('drop', (e) => {
-        const files = [...(e.dataTransfer.files || [])].filter((f) => f.type.startsWith('image/'));
-        const videos = [...(e.dataTransfer.files || [])].filter(isVideoFile);
-        const audios = [...(e.dataTransfer.files || [])].filter((f) => f.type.startsWith('audio/'));
+        const all = droppedFiles(e);
+        const files = all.filter((f) => f.type.startsWith('image/'));
+        const videos = all.filter(isVideoFile);
+        const audios = all.filter((f) => f.type.startsWith('audio/'));
         if (!files.length && !videos.length && !audios.length) return;
         e.preventDefault();
         if (audios.length) cbAddAudioFiles(audios, cbWorldPt(e));

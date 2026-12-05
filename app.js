@@ -8153,6 +8153,8 @@ RemminStore.ready.then(() => {
             <circle cx="60" cy="60" r="${RING_R}" class="ring-night"/>
             <circle cx="60" cy="60" r="${RING_R}" class="ring-day" pathLength="1440" stroke-dasharray="0 1440"/>
             <circle cx="60" cy="60" r="${RING_R + 5.2}" class="ring-edge"/>
+            <!-- red marker under the 24-hour numbers, so they stay readable -->
+            <g class="ring-mark" visibility="hidden"><line x1="60" y1="0.6" x2="60" y2="13.5"/></g>
             <g class="ring-ticks">${ring}</g>
             <g transform="translate(10 10)">
                 <circle cx="50" cy="50" r="47" class="rim"/>
@@ -8162,7 +8164,6 @@ RemminStore.ready.then(() => {
                 <line x1="50" y1="60" x2="50" y2="11" class="hand second"/>
                 <circle cx="50" cy="50" r="2.4" class="pin"/>
             </g>
-            <g class="ring-mark" visibility="hidden"><line x1="60" y1="0.6" x2="60" y2="13.5"/></g>
         </svg>`;
     }
 

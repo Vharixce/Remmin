@@ -2755,49 +2755,113 @@ RemminStore.ready.then(() => {
         })]).then(() => { if (!quiet) toast('Picture copied: paste it in Text, Collage or Draw, or in another app (Paint, Discord…)'); },
             () => { if (!quiet) old(); });
     }
-    /* ---- the Paste button: reads the clipboard and pastes it like Ctrl+V (phones have no Ctrl+V) ---- */
+    /* ---- the Paste button: reads the clipboard and pastes it like Ctrl+V (phones have no Ctrl+V) ----
+     * Phones are strict: the clipboard may only be read once, right in the tap (iPhone: a second read after an
+     * await is refused or asks again), and focusing the text only works in the tap itself. So: focus first, read once. */
     async function clipboardAsTransfer() {
+        const clip = navigator.clipboard;
         const dt = new DataTransfer();
         let got = false;
-        try {
-            for (const item of await navigator.clipboard.read()) {
-                for (const type of item.types) {
-                    const blob = await item.getType(type);
-                    if (type === 'text/plain' || type === 'text/html') { dt.setData(type, await blob.text()); got = true; }
-                    else if (/^(image|audio|video)\//.test(type)) { dt.items.add(new File([blob], `pasted.${type.split('/')[1].replace('jpeg', 'jpg')}`, { type })); got = true; }
+        const addText = (t) => { if (t) { dt.setData('text/plain', t); got = true; } };
+        if (clip && typeof clip.read === 'function') {
+            let items = null, refused = false;
+            try { items = await clip.read(); } catch (err) { refused = !!err && err.name === 'NotAllowedError'; }
+            if (items) {
+                for (const item of items) {
+                    for (const type of item.types) {
+                        // one type that can't be read (some phones list types they can't give) must not lose the rest
+                        try {
+                            const blob = await item.getType(type);
+                            if (type === 'text/plain' || type === 'text/html') { const t = await blob.text(); if (t) { dt.setData(type, t); got = true; } }
+                            else if (/^(image|audio|video)\//.test(type)) { dt.items.add(new File([blob], `pasted.${type.split('/')[1].replace('jpeg', 'jpg')}`, { type })); got = true; }
+                        } catch (_) { /* skip this type */ }
+                    }
                 }
+            } else if (!refused && typeof clip.readText === 'function') {
+                // read() is there but can't be used (an older browser): text only
+                try { addText(await clip.readText()); } catch (_) { /* not allowed */ }
             }
-        } catch (err) {
-            try { const t = await navigator.clipboard.readText(); if (t) { dt.setData('text/plain', t); got = true; } } catch (_) { /* not allowed */ }
+        } else if (clip && typeof clip.readText === 'function') {
+            try { addText(await clip.readText()); } catch (_) { /* not allowed */ }
         }
         if (!got) return null;
         if (lastClip && dt.getData('text/plain') === lastClip.plain) dt.setData(ITEMS_TYPE, JSON.stringify(lastClip.list));
         return dt;
     }
-    async function pasteButton() {
-        const mode = state.prefs.mode;
-        if (!noteById(state.currentNoteId) || isPrivateLocked(noteById(state.currentNoteId))) return;
+    // where the cursor last was in the text (tapping a button on a phone may take the cursor out of the text)
+    let lastTextRange = null;
+    document.addEventListener('selectionchange', () => {
         const sel = window.getSelection();
-        const range = sel && sel.rangeCount ? sel.getRangeAt(0).cloneRange() : null;
-        if (!navigator.clipboard) { toast('This browser does not let websites read the clipboard: use Ctrl+V'); return; }
-        const dt = await clipboardAsTransfer();
-        if (!dt) { toast('Nothing to paste (or the browser did not allow reading the clipboard)'); return; }
-        let target = document.body;
-        if (mode === 'text') {
-            editorEl.focus({ preventScroll: true });
-            if (range && editorEl.contains(range.startContainer)) { sel.removeAllRanges(); sel.addRange(range); }
-            target = editorEl;
-        } else if (mode === 'collage' && cb.editing) {
+        if (sel && sel.rangeCount && editorEl.contains(sel.getRangeAt(0).startContainer)) lastTextRange = sel.getRangeAt(0).cloneRange();
+    });
+    // where the paste goes: the text (Text mode) or the sticky note / text being edited (Collage); null = the board / drawing
+    function pasteTarget() {
+        const mode = state.prefs.mode;
+        if (mode === 'text') return editorEl;
+        if (mode === 'collage' && cb.editing) {
             const el = cbEls.get(cb.editing);
-            const t = el && el.querySelector('.cb-text');
-            if (t) { t.focus({ preventScroll: true }); if (range && t.contains(range.startContainer)) { sel.removeAllRanges(); sel.addRange(range); } target = t; }
+            return (el && el.querySelector('.cb-text')) || null;
         }
-        const ev = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true });
-        if (!ev.clipboardData) Object.defineProperty(ev, 'clipboardData', { value: dt });
-        target.dispatchEvent(ev);
-        // plain text that nobody handled: type it in
-        const text = dt.getData('text/plain');
-        if (!ev.defaultPrevented && text && target !== document.body) document.execCommand('insertText', false, text);
+        return null;
+    }
+    function pasteButton() {
+        const note = noteById(state.currentNoteId);
+        if (!note || isPrivateLocked(note)) return;
+        if (!navigator.clipboard || (typeof navigator.clipboard.read !== 'function' && typeof navigator.clipboard.readText !== 'function')) {
+            toast('This browser does not let websites read the clipboard: long-press in the text and choose Paste');
+            return;
+        }
+        // 1. in the tap itself: back into the text, the cursor where it was (or at the end)
+        const target = pasteTarget();
+        const sel = window.getSelection();
+        let range = null;
+        if (target) {
+            const cur = sel && sel.rangeCount ? sel.getRangeAt(0) : null;
+            range = cur && target.contains(cur.startContainer) ? cur.cloneRange()
+                : target === editorEl && lastTextRange && editorEl.contains(lastTextRange.startContainer) ? lastTextRange.cloneRange() : null;
+            if (!range) { range = document.createRange(); range.selectNodeContents(target); range.collapse(false); }
+            target.focus({ preventScroll: true });
+            sel.removeAllRanges();
+            sel.addRange(range);
+        }
+        // 2. read the clipboard (right away: still in the tap), then paste it like Ctrl+V
+        clipboardAsTransfer().then((dt) => {
+            if (!dt) { toast('Nothing to paste (or the browser did not allow reading the clipboard)'); return; }
+            if (target && range && target.isConnected) {
+                // the focus / cursor may have moved while the phone showed its "Paste" button
+                if (document.activeElement !== target) target.focus({ preventScroll: true });
+                const now = sel.rangeCount ? sel.getRangeAt(0) : null;
+                if (!now || !target.contains(now.startContainer)) { sel.removeAllRanges(); sel.addRange(range); }
+            }
+            const on = target && target.isConnected ? target : document.body;
+            let ev;
+            try { ev = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }); } catch (_) { ev = new Event('paste', { bubbles: true, cancelable: true }); }
+            if (!ev.clipboardData) Object.defineProperty(ev, 'clipboardData', { value: dt });
+            on.dispatchEvent(ev);
+            // plain text that nobody handled: type it in
+            const text = dt.getData('text/plain');
+            if (ev.defaultPrevented || !text || on === document.body) return;
+            let ok = false;
+            try { ok = document.execCommand('insertText', false, text); } catch (_) { ok = false; }
+            if (!ok) insertPlainText(on, text);
+        });
+    }
+    // typing in the text failed (no focus on a phone): put the text in at the cursor ourselves
+    function insertPlainText(host, text) {
+        const sel = window.getSelection();
+        let r = sel && sel.rangeCount ? sel.getRangeAt(0) : null;
+        if (!r || !host.contains(r.startContainer)) { r = document.createRange(); r.selectNodeContents(host); r.collapse(false); }
+        r.deleteContents();
+        const frag = document.createDocumentFragment();
+        let last = null;
+        text.replace(/\r\n?/g, '\n').split('\n').forEach((line, i) => {
+            if (i) frag.appendChild(document.createElement('br'));
+            last = document.createTextNode(line);
+            frag.appendChild(last);
+        });
+        r.insertNode(frag);
+        if (last) { r.setStart(last, last.length); r.collapse(true); sel.removeAllRanges(); sel.addRange(r); }
+        host.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste' }));
     }
     // a picture copied with Remmin's Copy (it also carries a PNG: use the original picture instead)
     function ownPictureCopy(e) {
@@ -6119,7 +6183,12 @@ RemminStore.ready.then(() => {
 
     $('insertVoiceBtn').addEventListener('click', () => openVoiceModal('text'));
     textCtx = makeCtxBar($('textToolbar'), [$('imageTools')]);
-    ['textPasteBtn', 'cbPasteBtn', 'drawPasteBtn'].forEach((id) => $(id).addEventListener('click', pasteButton));
+    ['textPasteBtn', 'cbPasteBtn', 'drawPasteBtn'].forEach((id) => {
+        const b = $(id);
+        // the button doesn't take the focus: the cursor stays in the text
+        b.addEventListener('mousedown', (e) => e.preventDefault());
+        b.addEventListener('click', pasteButton);
+    });
     addMenu($('textAddBtn'), {
         ok: () => !!noteById(state.currentNoteId),
         at: () => caretPoint(),

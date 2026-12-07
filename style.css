@@ -1835,7 +1835,15 @@ body.touch-dragging, body.touch-dragging * { -webkit-user-select: none !importan
 /* ---------- Calendar ↔ Clock ---------- */
 .calendar-header { position: relative; }
 .calendar-header .icon-btn[hidden] { display: none; }
-.clock-toggle { position: absolute; right: 0; top: 50%; transform: translateY(-50%); padding: 6px 12px; white-space: nowrap; }
+.clock-toggle { position: absolute; right: 0; top: 50%; transform: translateY(-50%); white-space: nowrap; }
+/* Calendar | Clock: joined, like Note | Calendar at the top */
+.cal-modes { display: flex; }
+.cal-mode { position: relative; white-space: nowrap; }
+.cal-mode:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.cal-mode:last-child { border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: -1px; } /* (one shared border) */
+.cal-mode.active { z-index: 1; }
+.cal-mode:hover { z-index: 2; }
+@media (max-width: 760px) { .cal-mode { padding: 6px 9px; font-size: 13px; } }
 .calendar-pane { display: flex; flex-direction: column; gap: 12px; }
 .calendar-pane[hidden], .clock-pane[hidden] { display: none; }
 
@@ -3171,9 +3179,39 @@ body:has(> .med) .dialog-modal { z-index: 160; }
 }
 
 /* 🎙️ Dictate */
-.dictate-tab { display: inline-flex; align-items: center; gap: 5px; }
-@media (max-width: 760px) { .dictate-tab { padding-left: 9px; padding-right: 9px; } }
+.dictate-tab, .stopwatch-tab { display: inline-flex; align-items: center; gap: 5px; }
+@media (max-width: 760px) { .dictate-tab, .stopwatch-tab { padding-left: 9px; padding-right: 9px; } }
 @media (max-width: 389px) { .dictate-tab-label { display: none; } } /* narrow phones: only 🎙️, so ☰ keeps its room */
+@media (max-width: 520px) { .stopwatch-tab-label { display: none; } } /* phones: only ⏱ */
+.stopwatch-tab.running { color: #fff; border-color: #22a06b; background: rgba(34, 160, 107, .25); }
+
+/* ⏱ the stopwatch in a mini-view: the numbers grow with the window */
+.mini-stopwatch .mini-body { background: var(--card); container-type: inline-size; }
+.sw { display: flex; flex-direction: column; gap: 10px; width: 100%; min-height: 0; padding: 14px 12px 10px; box-sizing: border-box; }
+.sw-time { text-align: center; font-variant-numeric: tabular-nums; font-weight: 300; letter-spacing: .02em; line-height: 1.05;
+    font-size: clamp(30px, 17cqw, 30vh); color: var(--text); white-space: nowrap; }
+.sw-time small { font-size: .55em; color: var(--text-dim); }
+.sw-lapnow { text-align: center; font-size: clamp(12px, 4.2cqw, 28px); color: var(--text-dim); font-variant-numeric: tabular-nums; min-height: 1.3em; }
+.sw-btns { display: flex; justify-content: space-between; gap: 10px; }
+.sw-btn { flex: 1; max-width: 46%; height: clamp(40px, 13cqw, 90px); border-radius: 999px; border: 1px solid var(--border); background: rgba(255, 255, 255, .06);
+    color: var(--text); font: inherit; font-size: clamp(14px, 4.6cqw, 26px); font-weight: 600; cursor: pointer; }
+.sw-btn:hover:not(:disabled) { filter: brightness(1.2); }
+.sw-btn:disabled { opacity: .4; cursor: default; }
+.sw-go { background: rgba(34, 160, 107, .25); border-color: #22a06b; color: #6ee7b7; }
+.sw-go.stop { background: rgba(229, 72, 77, .22); border-color: #e5484d; color: #ff9a9d; }
+.sw-laps { flex: 1; min-height: 0; max-height: 220px; overflow: auto; border-top: 1px solid var(--border); font-variant-numeric: tabular-nums; font-size: clamp(12px, 3.8cqw, 22px); }
+.mini-stopwatch .mini-body { overflow: hidden; }
+.mini-max .sw-laps { max-height: none; } /* as big as the screen: the laps fill the rest */
+.sw-laps table { width: 100%; border-collapse: collapse; }
+.sw-laps td { padding: 5px 4px; border-bottom: 1px solid rgba(255, 255, 255, .06); text-align: right; }
+.sw-laps td:first-child { text-align: left; color: var(--text-dim); }
+.sw-laps tr.now td { color: var(--text-dim); font-style: italic; }
+.sw-laps tr.best td:nth-child(2) { color: #4ade80; }
+.sw-laps tr.worst td:nth-child(2) { color: #f87171; }
+.sw-foot { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; color: var(--text-dim); }
+.sw-foot .sw-keys { margin-left: auto; }
+.sw-small { padding: 4px 10px; border-radius: 6px; border: 1px solid var(--border); background: transparent; color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
+.sw-small:disabled { opacity: .4; cursor: default; }
 .dictate-modal { width: 460px; max-width: calc(100vw - 24px); }
 .dictate-modal .voice-rec-btn:disabled { animation: none; }
 .dictate-examples { font-size: 12px; color: var(--text-dim); line-height: 1.5; }

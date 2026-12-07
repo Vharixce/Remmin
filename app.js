@@ -5847,7 +5847,7 @@ RemminStore.ready.then(() => {
         try { return JSON.parse(localStorage.getItem(MINI_KEY)) || {}; } catch (_) { return {}; }
     }
     function miniSave(m) {
-        if (m.kind === 'text') return; // the place and size of pictures and videos only
+        if (m.kind === 'text' || m.kind === 'stopwatch') return; // the place and size of pictures and videos only
         const b = m.box;
         try { localStorage.setItem(MINI_KEY, JSON.stringify({ x: parseFloat(b.style.left) || 0, y: parseFloat(b.style.top) || 0, w: b.offsetWidth })); } catch (_) { /* full */ }
     }
@@ -5890,7 +5890,8 @@ RemminStore.ready.then(() => {
             for (const e of list.slice(0, 12)) {
                 if (!e || typeof e.src !== 'string') continue;
                 // only what Remmin itself opens there
-                const ok = e.kind === 'text' ? isMediaRef(e.src)
+                const ok = e.kind === 'stopwatch' ? e.src === 'stopwatch'
+                    : e.kind === 'text' ? isMediaRef(e.src)
                     : e.kind === 'video' ? isVideoSrc(e.src)
                         : e.kind === 'audio' ? isVoiceSrc(e.src)
                             : e.kind === 'picture' ? isMediaRef(e.src) || /^data:image\/[\w.+-]+;base64,/i.test(e.src) || /^https:\/\//i.test(e.src) : false;
@@ -5951,6 +5952,14 @@ RemminStore.ready.then(() => {
     function miniActions(m) {
         const md = m.media;
         if (m.kind === 'picture') return pictureMenuActions(m.src, {}).filter((a) => ['⧉', '⬇'].includes(a.icon));
+        if (m.kind === 'stopwatch') {
+            const total = swNow();
+            return [
+                { label: sw.running ? 'Stop' : total ? 'Resume' : 'Start', icon: sw.running ? '⏸' : '▶', run: swToggle },
+                ...(sw.running ? [{ label: 'Lap', icon: '🏁', run: swLap }] : total ? [{ label: 'Reset', icon: '↺', run: swReset }] : []),
+                ...(total ? [{ label: 'Copy times', icon: '⧉', run: swCopy }] : [])
+            ];
+        }
         if (m.kind === 'text') {
             const view = m.box.querySelector('.mini-textview');
             const size = (d) => { const now = parseFloat(view.style.fontSize) || 13; view.style.fontSize = `${Math.max(9, Math.min(24, now + d))}px`; saveOpenMinis(); };
@@ -6005,7 +6014,7 @@ RemminStore.ready.then(() => {
         minis.forEach((x) => x.box.classList.toggle('mini-active', x === m));
         const md = m.media;
         miniCtx.show({
-            key: `${minis.indexOf(m)}:${m.src.length}:${md ? `${md.paused}:${md.loop}:${md.muted}` : ''}`,
+            key: `${minis.indexOf(m)}:${m.src.length}:${md ? `${md.paused}:${md.loop}:${md.muted}` : m.kind === 'stopwatch' ? `${sw.running}:${!!swNow()}` : ''}`,
             anchor: () => (minis.includes(m) ? m.box.getBoundingClientRect() : null),
             after: () => { if (miniActive === m && minis.includes(m)) showMiniCtx(m); },
             actions: () => miniActions(m)
@@ -6021,7 +6030,139 @@ RemminStore.ready.then(() => {
         if (miniActive && !e.target.closest('.mini-player, .mini-ctx-host, .tree-menu, .modal')) hideMiniCtx();
     }, true);
 
-    // kind: 'picture' | 'audio' | 'video' | 'text'; src: as the note keeps it (a picture may also be a media reference);
+    /* ---------------- ⏱ Stopwatch (the button next to Calendar): in a mini-view ----------------
+     * One stopwatch. It goes on when its window is closed or the page reloads (the times are kept on this device):
+     *   start: when it was last started (ms, Date.now) · acc: the time before that · laps: the total time at each lap (ms) */
+    const SW_KEY = 'remmin.stopwatch.v1';
+    const sw = (() => {
+        let v = null;
+        try { v = JSON.parse(RemminStore.get(SW_KEY) || 'null'); } catch (_) { v = null; }
+        const ok = v && typeof v === 'object';
+        return {
+            running: !!(ok && v.running && Number(v.start) > 0),
+            start: ok ? Number(v.start) || 0 : 0,
+            acc: ok ? Math.max(0, Number(v.acc) || 0) : 0,
+            laps: ok && Array.isArray(v.laps) ? v.laps.map(Number).filter((x) => Number.isFinite(x) && x >= 0).slice(0, 999) : []
+        };
+    })();
+    const swSave = () => RemminStore.set(SW_KEY, JSON.stringify({ running: sw.running, start: sw.start, acc: sw.acc, laps: sw.laps }));
+    const swNow = () => sw.acc + (sw.running ? Math.max(0, Date.now() - sw.start) : 0);
+    // 83.456 s → "01:23.45", with hours "1:02:03.45"
+    function swFmt(ms, small = false) {
+        const cs = Math.floor(ms / 10), h = Math.floor(cs / 360000), m = Math.floor(cs / 6000) % 60, s = Math.floor(cs / 100) % 60, c = cs % 100;
+        const main = h ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+        return small ? `${main}<small>.${pad(c)}</small>` : `${main}.${pad(c)}`;
+    }
+    function swToggle() {
+        if (sw.running) { sw.acc = swNow(); sw.running = false; } else { sw.start = Date.now(); sw.running = true; }
+        swSave();
+        swChanged();
+    }
+    function swLap() {
+        if (!sw.running) return;
+        sw.laps.push(swNow());
+        swSave();
+        swChanged();
+    }
+    function swReset() {
+        if (sw.running || (!sw.acc && !sw.laps.length)) return;
+        sw.acc = 0; sw.start = 0; sw.laps = [];
+        swSave();
+        swChanged();
+    }
+    // the times as text (lap, lap time, total), e.g. to paste in a note
+    function swCopy() {
+        const total = swNow();
+        if (!total && !sw.laps.length) { toast('Nothing to copy yet'); return; }
+        const lines = sw.laps.map((t, i) => `Lap ${i + 1}\t${swFmt(t - (i ? sw.laps[i - 1] : 0))}\t${swFmt(t)}`);
+        const text = `${lines.length ? `${lines.join('\n')}\n` : ''}Total\t${swFmt(total)}`;
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(() => toast('Times copied'), () => toast('Could not copy'));
+        else toast('Could not copy');
+    }
+    const swWindow = () => minis.find((x) => x.kind === 'stopwatch');
+    // the button: opens the window, or brings it to the front
+    function openStopwatch() {
+        const m = swWindow();
+        if (!m) { openMiniPlayer('stopwatch', 'stopwatch', { name: 'Stopwatch' }); return; }
+        document.body.appendChild(m.box);
+        showMiniCtx(m);
+        saveOpenMinis();
+    }
+    function swBuild() {
+        const el = document.createElement('div');
+        el.className = 'sw';
+        el.innerHTML = '<div class="sw-time"></div><div class="sw-lapnow"></div>' +
+            '<div class="sw-btns"><button type="button" class="sw-btn sw-lap"></button><button type="button" class="sw-btn sw-go"></button></div>' +
+            '<div class="sw-laps" hidden><table><tbody></tbody></table></div>' +
+            '<div class="sw-foot"><button type="button" class="sw-small sw-copy" title="Copy the times (to paste in a note)">⧉ Copy times</button>' +
+            '<span class="sw-keys" title="Keys while this window is selected">Space start / stop · L lap · R reset</span></div>';
+        el.querySelector('.sw-go').addEventListener('click', swToggle);
+        el.querySelector('.sw-lap').addEventListener('click', () => (sw.running ? swLap() : swReset()));
+        el.querySelector('.sw-copy').addEventListener('click', swCopy);
+        return el;
+    }
+    // the numbers on screen (every frame while it runs)
+    function swTick(m) {
+        const el = m.box.querySelector('.sw');
+        if (!el) return;
+        const total = swNow();
+        el.querySelector('.sw-time').innerHTML = swFmt(total, true);
+        const last = sw.laps.length ? sw.laps[sw.laps.length - 1] : 0;
+        const now = el.querySelector('.sw-lapnow');
+        now.textContent = sw.laps.length ? `Lap ${sw.laps.length + 1} · ${swFmt(total - last)}` : '';
+        const cur = el.querySelector('tr.now td:nth-child(2)');
+        if (cur) cur.textContent = swFmt(total - last);
+        const tot = el.querySelector('tr.now td:nth-child(3)');
+        if (tot) tot.textContent = swFmt(total);
+    }
+    // the buttons and the list of laps (when something changes)
+    function swRender(m) {
+        const el = m.box.querySelector('.sw');
+        if (!el) return;
+        const go = el.querySelector('.sw-go'), lap = el.querySelector('.sw-lap');
+        const total = swNow();
+        go.textContent = sw.running ? 'Stop' : total ? 'Resume' : 'Start';
+        go.classList.toggle('stop', sw.running);
+        lap.textContent = sw.running || !total ? 'Lap' : 'Reset';
+        lap.disabled = !sw.running && !total;
+        el.querySelector('.sw-copy').disabled = !total;
+        const laps = sw.laps.map((t, i) => t - (i ? sw.laps[i - 1] : 0));
+        const best = laps.length > 1 ? Math.min(...laps) : -1, worst = laps.length > 1 ? Math.max(...laps) : -1;
+        const box = el.querySelector('.sw-laps');
+        box.hidden = !laps.length;
+        // the newest on top: the running lap, then the laps that are done (fastest green, slowest red)
+        const rows = laps.map((d, i) => `<tr class="${d === best ? 'best' : d === worst ? 'worst' : ''}"><td>Lap ${i + 1}</td><td>${swFmt(d)}</td><td>${swFmt(sw.laps[i])}</td></tr>`).reverse();
+        if (laps.length) rows.unshift(`<tr class="now"><td>Lap ${laps.length + 1}</td><td></td><td></td></tr>`);
+        box.querySelector('tbody').innerHTML = rows.join('');
+        swTick(m);
+    }
+    let swRaf = 0;
+    function swChanged() {
+        const m = swWindow();
+        const btn = $('stopwatchBtn');
+        if (btn) { btn.classList.toggle('running', sw.running); btn.title = sw.running ? 'Stopwatch (running)' : 'Stopwatch (opens in a mini-view)'; }
+        if (!m) return;
+        swRender(m);
+        if (miniActive === m) showMiniCtx(m); // (Start ↔ Stop in its options)
+        cancelAnimationFrame(swRaf);
+        const loop = () => { if (!sw.running || swWindow() !== m) return; swTick(m); swRaf = requestAnimationFrame(loop); };
+        if (sw.running) swRaf = requestAnimationFrame(loop);
+    }
+    $('stopwatchBtn').addEventListener('click', openStopwatch);
+    swChanged(); // (the button shows when it is still running from before)
+    // keys while its window is the selected one: Space start / stop, L lap, R reset, C copy
+    document.addEventListener('keydown', (e) => {
+        const m = swWindow();
+        if (!m || miniActive !== m || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('.modal.active')) return;
+        if (e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]')) return;
+        const k = e.key.toLowerCase();
+        if (k === ' ') { e.preventDefault(); swToggle(); }
+        else if (k === 'l') { e.preventDefault(); swLap(); }
+        else if (k === 'r') { e.preventDefault(); swReset(); }
+        else if (k === 'c') { e.preventDefault(); swCopy(); }
+    });
+
+    // kind: 'picture' | 'audio' | 'video' | 'text' | 'stopwatch'; src: as the note keeps it (a picture may also be a media reference);
     // opts: { name, loop, volume, html, file, restore } (restore: a saved window, after a reload: same place, paused)
     async function openMiniPlayer(kind, src, opts = {}) {
         if (!src) return;
@@ -6051,7 +6192,7 @@ RemminStore.ready.then(() => {
                 document.querySelectorAll('iframe').forEach((f) => { if (f.getAttribute('src') === src && !f.closest('.mini-player')) f.setAttribute('src', src); });
             }
         }
-        const names = { picture: ['🖼', 'Picture'], audio: ['🎵', 'Audio'], video: ['🎬', 'Video'], text: ['📝', 'Text'] }[kind];
+        const names = { picture: ['🖼', 'Picture'], audio: ['🎵', 'Audio'], video: ['🎬', 'Video'], text: ['📝', 'Text'], stopwatch: ['⏱', 'Stopwatch'] }[kind];
         const box = document.createElement('div');
         box.className = `mini-player mini-${kind}`;
         box.innerHTML = '<div class="mini-bar" title="Drag to move · double-click: as big as the screen"><span class="mini-title"></span>' +
@@ -6061,7 +6202,8 @@ RemminStore.ready.then(() => {
         box.querySelector('.mini-title').textContent = `${names[0]} ${opts.name || names[1]}`;
         const body = box.querySelector('.mini-body');
         let media = null;
-        if (kind === 'text') {
+        if (kind === 'stopwatch') body.appendChild(swBuild());
+        else if (kind === 'text') {
             // only shown, never run: HTML goes through the same clean-up as pasted text (colours stay, scripts go)
             const data = mediaData(src);
             if (!data) { fail('This file is not on this device yet (sync to get it)'); return; }
@@ -6119,8 +6261,9 @@ RemminStore.ready.then(() => {
             ['play', 'pause', 'volumechange'].forEach((t) => media.addEventListener(t, () => { if (miniActive === m) showMiniCtx(m); }));
         }
         // the first window where the last one was; more windows a bit further, so they don't cover each other
-        const saved = kind === 'text' ? {} : miniSaved();
-        const w = kind === 'text' ? Math.min(560, window.innerWidth - 16) : saved.w || window.innerWidth / (isMobile() ? 2 : 4);
+        const saved = kind === 'text' || kind === 'stopwatch' ? {} : miniSaved();
+        const w = kind === 'text' ? Math.min(560, window.innerWidth - 16) : kind === 'stopwatch' ? Math.min(340, window.innerWidth - 16)
+            : saved.w || window.innerWidth / (isMobile() ? 2 : 4);
         const step = minis.length * 28;
         box.style.width = `${w}px`;
         box.style.left = `${(saved.x != null ? saved.x : window.innerWidth - w - (isMobile() ? 64 : 90)) - step}px`;
@@ -6137,10 +6280,11 @@ RemminStore.ready.then(() => {
         minis.push(m);
         miniFit(m);
         if (r) { const view = body.querySelector('.mini-textview'); if (view && r.scroll) view.scrollTop = r.scroll; }
-        if (kind === 'text' && !r) { // the whole window on the screen
+        if ((kind === 'text' || kind === 'stopwatch') && !r) { // the whole window on the screen
             box.style.left = `${Math.max(0, Math.min(parseFloat(box.style.left) || 0, window.innerWidth - box.offsetWidth - 8))}px`;
             box.style.top = `${Math.max(0, Math.min(parseFloat(box.style.top) || 0, window.innerHeight - box.offsetHeight - 8))}px`;
         }
+        if (kind === 'stopwatch') swChanged(); // (its time, and it goes on counting when it runs)
         box.querySelector('.mini-close').addEventListener('click', () => closeMiniPlayer(m));
         // ⤢ or a double click on the bar: as big as the screen; again: back to how it was
         box.querySelector('.mini-maxbtn').addEventListener('click', () => miniToggleMax(m));
@@ -6181,7 +6325,7 @@ RemminStore.ready.then(() => {
                 : body.querySelector('iframe') ? 16 / 9 : 0;
         const w = ratio > 0 && Number.isFinite(ratio) ? Math.min(W, H * ratio) : W;
         box.style.width = `${Math.round(w)}px`;
-        if (m.kind === 'text') body.style.height = `${Math.round(H)}px`;
+        if (m.kind === 'text' || m.kind === 'stopwatch') body.style.height = `${Math.round(H)}px`;
         box.style.left = `${Math.round((W - w) / 2)}px`;
         box.style.top = `${Math.max(0, Math.round((window.innerHeight - box.offsetHeight) / 2))}px`;
     }
@@ -8576,8 +8720,11 @@ RemminStore.ready.then(() => {
         $('calNext').hidden = inCal;
         $('calViews').hidden = inCal;
         $('calendarMonth').textContent = inCal ? 'World clocks' : $('calendarMonth').textContent;
-        $('clockToggle').innerHTML = inCal ? '📅 Calendar' : '🕐 Clock';
-        $('clockToggle').title = inCal ? 'Back to the calendar' : 'World clocks';
+        // Calendar | Clock: two buttons side by side (like Note | Calendar), the one that is open is lit
+        $('calModeCalendar').classList.toggle('active', !inCal);
+        $('calModeClock').classList.toggle('active', inCal);
+        $('calModeCalendar').setAttribute('aria-pressed', String(!inCal));
+        $('calModeClock').setAttribute('aria-pressed', String(inCal));
         clearInterval(clockTimer);
         clockTimer = null;
         if (clock) {
@@ -8593,7 +8740,10 @@ RemminStore.ready.then(() => {
             renderCalendar();
         }
     }
-    $('clockToggle').addEventListener('click', () => setCalendarMode(state.prefs.calendarMode === 'clock' ? 'calendar' : 'clock'));
+    $('clockToggle').addEventListener('click', (e) => {
+        const b = e.target.closest('.cal-mode');
+        if (b && b.dataset.mode !== (state.prefs.calendarMode === 'clock' ? 'clock' : 'calendar')) setCalendarMode(b.dataset.mode);
+    });
 
     $('clockGrid').addEventListener('click', (e) => {
         if (e.target.closest('#clockAdd')) { openClockPicker(); return; }

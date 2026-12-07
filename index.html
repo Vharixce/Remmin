@@ -85,6 +85,7 @@
                 <div class="tabs">
                     <button class="tab active" id="tabNote">Note</button>
                     <button class="tab" id="tabCalendar">Calendar</button>
+                    <button class="tab stopwatch-tab" id="stopwatchBtn" type="button" title="Stopwatch (opens in a mini-view)">⏱<span class="stopwatch-tab-label">Stopwatch</span></button>
                     <button class="tab dictate-tab" id="dictateBtn" type="button" title="Dictate: plan or add notes, or ask what is planned, with your voice">🎙️<span class="dictate-tab-label">Dictate</span></button>
                 </div>
                 <div class="broadcast-slot">
@@ -402,7 +403,10 @@
                             <div class="calendar-month" id="calendarMonth"></div>
                             <button class="icon-btn" id="calNext" title="Next month">›</button>
                         </div>
-                        <button class="btn clock-toggle" id="clockToggle" type="button" title="World clocks">🕐 Clock</button>
+                        <div class="clock-toggle cal-modes" id="clockToggle" role="group" aria-label="Calendar or world clocks">
+                            <button class="tab cal-mode" id="calModeCalendar" type="button" data-mode="calendar" title="The calendar">📅 Calendar</button>
+                            <button class="tab cal-mode" id="calModeClock" type="button" data-mode="clock" title="World clocks">🕐 Clock</button>
+                        </div>
                     </div>
                     <div class="calendar-pane" id="calendarPane">
                         <div class="calendar-weekdays" id="calendarWeekdays"></div>

@@ -2247,9 +2247,11 @@ RemminStore.ready.then(() => {
         };
     }
     // maxH 'auto': the resolution follows the bitrate (for "compress to … MB")
-    async function compressVideoUrl(url, { maxH = 720, bitrate = 1600000, maxBytes = 0, label = 'video', audioBps = 96000 } = {}) {
+    // want: 'video/mp4' or 'video/webm' to get only that type (otherwise MP4 when the browser can)
+    async function compressVideoUrl(url, { maxH = 720, bitrate = 1600000, maxBytes = 0, label = 'video', audioBps = 96000, want = '' } = {}) {
         // MP4 (H.264) first: that plays on every phone; WebM when this browser can't make MP4
         const mime = ['video/mp4;codecs=avc1.42E01F,mp4a.40.2', 'video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
+            .filter((t) => !want || t.startsWith(want))
             .find((t) => window.MediaRecorder && MediaRecorder.isTypeSupported(t));
         if (!mime || !HTMLCanvasElement.prototype.captureStream) throw new Error('unsupported');
         const v = document.createElement('video');
@@ -2460,7 +2462,8 @@ RemminStore.ready.then(() => {
         return new Blob(pages, { type: 'audio/ogg' });
     }
     // fast: decode the whole file, encode it to Opus with WebCodecs (much faster than playing it)
-    async function compressAudioFast(url, targetBytes, label, fixedBps = 0) {
+    // ogg: only Opus in an .ogg file (no AAC)
+    async function compressAudioFast(url, targetBytes, label, fixedBps = 0, { ogg = false } = {}) {
         if (!window.AudioEncoder || !window.AudioData || !window.OfflineAudioContext) return null;
         const ui = compressProgress(`Compressing ${label}…`, () => {});
         try {
@@ -2472,10 +2475,10 @@ RemminStore.ready.then(() => {
             const channels = bps < 48000 ? 1 : Math.min(2, decoded.numberOfChannels);
             // AAC first (plays on every phone, also iPhones); Opus (.ogg) when this browser can't make AAC
             let cfg = { codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: channels, bitrate: Math.max(32000, bps), aac: { format: 'adts' } };
-            let sup = await AudioEncoder.isConfigSupported(cfg).catch(() => null);
+            let sup = ogg ? null : await AudioEncoder.isConfigSupported(cfg).catch(() => null);
             const aac = !!(sup && sup.supported);
             if (!aac) {
-                if (!new Audio().canPlayType('audio/ogg; codecs=opus')) return null;
+                if (!ogg && !new Audio().canPlayType('audio/ogg; codecs=opus')) return null;
                 cfg = { codec: 'opus', sampleRate: 48000, numberOfChannels: channels, bitrate: bps };
                 sup = await AudioEncoder.isConfigSupported(cfg).catch(() => null);
                 if (!sup || !sup.supported) return null;
@@ -2587,39 +2590,65 @@ RemminStore.ready.then(() => {
         const kbps = MP3_KBPS.filter((k) => k <= Math.max(8, bps / 1000)).pop();
         return { kbps, channels: kbps >= 96 && channelsIn > 1 ? 2 : 1, rate: kbps >= 64 ? 44100 : kbps >= 24 ? 22050 : 11025 };
     }
-    // a piece of sound (AudioBuffer) → an MP3 (Blob); progress(0..1), cancelled() stops it
-    async function audioBufferToMp3(buf, bps, { progress, cancelled } = {}) {
-        const lame = await loadLame();
-        const { kbps, channels, rate } = mp3Settings(bps, buf.numberOfChannels);
-        // to the sample rate and the channels of the MP3 (stereo → mono: both sides mixed)
-        const off = new OfflineAudioContext(channels, Math.max(1, Math.ceil(buf.duration * rate)), rate);
-        const node = off.createBufferSource();
-        node.buffer = buf;
-        node.connect(off.destination);
-        node.start();
-        const pcm = await off.startRendering();
+    // the loudest sample of (a part of) a piece of sound: to see whether it is silent
+    function audioPeak(buf) {
+        let peak = 0;
+        for (let c = 0; c < buf.numberOfChannels; c++) {
+            const d = buf.getChannelData(c);
+            const step = Math.max(1, Math.floor(d.length / 200000)); // (a long sound: every so many samples is enough)
+            for (let i = 0; i < d.length; i += step) { const v = Math.abs(d[i]); if (v > peak) peak = v; }
+        }
+        return peak;
+    }
+    // one try: the sound (already at `rate`, with `channels`) → MP3 blob, in blocks of 1152 samples (as lamejs wants)
+    async function lameEncode(lame, pcm, channels, rate, kbps, { progress, cancelled } = {}) {
         const int16 = (f) => {
             const o = new Int16Array(f.length);
-            for (let i = 0; i < f.length; i++) { const s = Math.max(-1, Math.min(1, f[i])); o[i] = s < 0 ? s * 0x8000 : s * 0x7fff; }
+            for (let i = 0; i < f.length; i++) { const s = Math.max(-1, Math.min(1, f[i])); o[i] = s < 0 ? Math.round(s * 32768) : Math.round(s * 32767); }
             return o;
         };
-        const left = int16(pcm.getChannelData(0)), right = channels > 1 ? int16(pcm.getChannelData(1)) : null;
+        const left = int16(pcm.getChannelData(0));
+        const right = channels > 1 ? int16(pcm.getChannelData(pcm.numberOfChannels > 1 ? 1 : 0)) : null;
         const enc = new lame.Mp3Encoder(channels, rate, kbps);
         const parts = [];
-        const BLOCK = 1152 * 16;
+        const BLOCK = 1152;
         for (let at = 0, n = 0; at < left.length; at += BLOCK, n++) {
-            const out = right ? enc.encodeBuffer(left.subarray(at, at + BLOCK), right.subarray(at, at + BLOCK)) : enc.encodeBuffer(left.subarray(at, at + BLOCK));
-            if (out.length) parts.push(out);
-            if (n % 8 === 7) { // let the page breathe (and show how far it is)
+            const l = left.subarray(at, at + BLOCK);
+            const out = right ? enc.encodeBuffer(l, right.subarray(at, at + BLOCK)) : enc.encodeBuffer(l);
+            if (out.length) parts.push(new Int8Array(out));
+            if (n % 300 === 299) { // let the page breathe (and show how far it is)
                 if (cancelled && cancelled()) throw new Error('cancelled');
                 if (progress) progress(at / left.length);
                 await new Promise((r) => setTimeout(r, 0));
             }
         }
         const end = enc.flush();
-        if (end.length) parts.push(end);
-        if (!parts.length) throw new Error('failed');
+        if (end.length) parts.push(new Int8Array(end));
         return new Blob(parts, { type: 'audio/mpeg' });
+    }
+    // a piece of sound (AudioBuffer) → an MP3 (Blob); progress(0..1), cancelled() stops it.
+    // Every MP3 is played back (decoded) once to check it has sound; silent: once more as stereo 128 kbps, then 'failed'
+    async function audioBufferToMp3(buf, bps, { progress, cancelled } = {}) {
+        const lame = await loadLame();
+        const want = mp3Settings(bps, buf.numberOfChannels);
+        const tries = [want];
+        if (want.channels !== 2 || want.kbps < 128) tries.push({ kbps: Math.max(128, want.kbps), channels: 2, rate: 44100 });
+        const srcPeak = audioPeak(buf);
+        for (const [i, { kbps, channels, rate }] of tries.entries()) {
+            // to the sample rate and the channels of the MP3 (stereo → mono: both sides mixed)
+            const off = new OfflineAudioContext(channels, Math.max(1, Math.ceil(buf.duration * rate)), rate);
+            const node = off.createBufferSource();
+            node.buffer = buf;
+            node.connect(off.destination);
+            node.start();
+            const pcm = await off.startRendering();
+            const blob = await lameEncode(lame, pcm, channels, rate, kbps, { cancelled, progress: (f) => progress && progress((i + f) / tries.length) });
+            let gotPeak = 0;
+            try { gotPeak = audioPeak(await new OfflineAudioContext(1, 1, 44100).decodeAudioData(await blob.arrayBuffer())); } catch (_) { gotPeak = 0; }
+            if (blob.size > 0 && (srcPeak < 0.003 || gotPeak > srcPeak * 0.1)) return blob;
+            console.warn(`MP3 check failed (${channels} ch, ${rate} Hz, ${kbps} kbps): sound ${srcPeak.toFixed(3)} → ${gotPeak.toFixed(3)}, ${blob.size} bytes`);
+        }
+        throw new Error('failed');
     }
     async function decodeAudioUrl(url) {
         const raw = await (await fetch(url)).arrayBuffer();
@@ -2649,59 +2678,72 @@ RemminStore.ready.then(() => {
             return null;
         } finally { if (box) box.close(); }
     }
-    // a stored audio as MP3 data (null: it didn't work; the toast said why)
-    async function mp3Of(ref) {
-        const data = mediaData(ref);
-        if (!data) { toast('This audio is not on this device yet'); return null; }
+    /* ---- ⬇ Download as…: a picture as WEBP / JPG / PNG, audio as MP3 / OGG, a video as MP4 / WEBM ----
+     * The file in the note stays as it is: only what is downloaded gets the chosen type. */
+    const DL_TYPES = {
+        picture: [['webp', 'image/webp'], ['jpg', 'image/jpeg'], ['png', 'image/png']],
+        audio: [['mp3', 'audio/mpeg'], ['ogg', 'audio/ogg']],
+        video: [['mp4', 'video/mp4'], ['webm', 'video/webm']]
+    };
+    const DL_SAME = { 'audio/mp3': 'audio/mpeg', 'image/jpg': 'image/jpeg', 'audio/opus': 'audio/ogg' };
+    // the file as data (a reference, older audio kept as data itself, or a picture as data)
+    const dlData = (kind, src) => (kind === 'audio' ? resolveAudio(src) || '' : isMediaRef(src) ? mediaData(src) : /^data:/i.test(src || '') ? src : '');
+    // the choices: the types above (the one it is already: downloaded as it is) and, when it is another type, the original
+    function downloadAsItems(kind, src, name) {
+        const data = dlData(kind, src);
+        if (!data) return [];
+        const raw = ((/^data:([^;,]+)/.exec(data) || [])[1] || '').toLowerCase();
+        const mime = DL_SAME[raw] || raw;
+        const base = String(name || '').replace(/\.[a-z0-9]{2,5}$/i, '').replace(/[\/:*?"<>|]+/g, '_').trim().slice(0, 120) || kind;
+        const items = DL_TYPES[kind].map(([ext, type]) => ({
+            label: `.${ext}${type === mime ? ' (as it is)' : ''}`, icon: '⬇',
+            run: () => downloadAs(kind, data, type, `${base}.${ext}`, ext)
+        }));
+        if (!DL_TYPES[kind].some(([, type]) => type === mime)) {
+            const ext = DRIVE_EXT[raw] || (raw.split('/')[1] || 'bin').replace(/[^a-z0-9]/gi, '').slice(0, 5) || 'bin';
+            items.unshift({ label: `.${ext} (as it is)`, icon: '⬇', run: () => drvSaveBlob(dataUrlToBlob(data), `${base}.${ext}`) });
+        }
+        return items;
+    }
+    // "Download …": the choices in a menu next to it
+    function downloadAsAction(kind, src, name, label) {
+        return {
+            label: label || `Download ${kind}…`, icon: '⬇',
+            run: () => {
+                const items = downloadAsItems(kind, src, name);
+                if (!items.length) { toast(`This ${kind} is not on this device yet`); return; }
+                setTimeout(() => menuAt(parseFloat(pointAnchor.style.left) || 200, parseFloat(pointAnchor.style.top) || 200, 'Download as', items), 0);
+            }
+        };
+    }
+    async function downloadAs(kind, data, type, filename, ext) {
+        const raw = ((/^data:([^;,]+)/.exec(data) || [])[1] || '').toLowerCase();
+        if ((DL_SAME[raw] || raw) === type) { drvSaveBlob(dataUrlToBlob(data), filename); return; }
+        const what = ext.toUpperCase();
+        let out = null;
         try {
-            const out = await audioUrlToMp3(await mediaUrl(ref), { like: sizeOfData(data), label: 'the audio' });
-            if (!out) toast('This browser cannot make MP3 (or could not read this audio)');
-            return out;
-        } catch (err) { toast(err && err.message === 'cancelled' ? 'Converting stopped' : 'Could not convert this audio'); return null; }
-    }
-    // the converted media takes the place of the old one everywhere it is used; the original stays a week (undo)
-    function replaceMedia(ref, out) {
-        const id = ref.slice(6);
-        const before = state.media[id];
-        if (!before || !out) return false;
-        keepOriginal(id, before);
-        state.media[id] = out;
-        scheduleSaveMedia();
-        refreshMediaPlayers(id);
-        markChanged();
-        scheduleGithubSave();
-        return true;
-    }
-    // put(out): where the result goes (File Drive: a file with the new extension); otherwise everywhere it is used
-    async function convertToMp3(ref, put) {
-        const out = await mp3Of(ref);
-        if (!out) return;
-        if (voicePlayingChip && voicePlayingChip.getAttribute('data-voice') === ref) stopVoicePlayback();
-        if (put) put(out); else if (!replaceMedia(ref, out)) return;
-        toast(`Converted to MP3 (${mbOf(out).toFixed(2)} MB)`);
-    }
-    const isMp3Data = (data) => /^data:audio\/(mpeg|mp3)[;,]/i.test(data || '');
-    const canMakeMp4 = () => !!(window.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported('video/mp4'));
-    // a video re-recorded as MP4 (about the same quality); null when it didn't work (the toast said why)
-    async function mp4Of(ref) {
-        const before = mediaData(ref);
-        if (!before) { toast('This video is not on this device yet'); return null; }
-        let out;
-        try {
-            const url = await mediaUrl(ref);
-            const dur = await new Promise((res) => { const v = document.createElement('video'); v.preload = 'metadata'; v.onloadedmetadata = () => res(v.duration); v.onerror = () => res(0); v.src = url; });
-            const rate = Number.isFinite(dur) && dur > 0 ? Math.max(500000, Math.min(6000000, (before.length * 0.75 * 8) / dur)) : 2500000;
-            out = await compressVideoUrl(url, { maxH: 1080, bitrate: rate, label: 'video to MP4' });
-        } catch (err) { toast(err && err.message === 'cancelled' ? 'Converting stopped' : 'Could not convert this video'); return null; }
-        if (!/^data:video\/mp4/.test(out)) { toast('This browser cannot make MP4 videos (try Chrome or Edge)'); return null; }
-        return out;
-    }
-    // re-record a WebM / MOV video as MP4, everywhere it is used (can be undone); put(out): see convertToMp3
-    async function convertToMp4(ref, put) {
-        const out = await mp4Of(ref);
-        if (!out) return;
-        if (put) put(out); else if (!replaceMedia(ref, out)) return;
-        toast(`Converted to MP4 (${mbOf(out).toFixed(1)} MB): it now plays on phones too`);
+            if (kind === 'picture') out = await pictureAs(data, type.split('/')[1]);
+            else {
+                const url = URL.createObjectURL(dataUrlToBlob(data));
+                try {
+                    if (kind === 'audio') {
+                        out = type === 'audio/mpeg'
+                            ? await audioUrlToMp3(url, { like: sizeOfData(data), label: filename })
+                            : await compressAudioFast(url, 0, filename, 128000, { ogg: true });
+                    } else {
+                        const dur = await new Promise((res) => { const v = document.createElement('video'); v.preload = 'metadata'; v.onloadedmetadata = () => res(v.duration); v.onerror = () => res(0); v.src = url; });
+                        const rate = Number.isFinite(dur) && dur > 0 ? Math.max(500000, Math.min(6000000, (sizeOfData(data) * 8) / dur)) : 2500000;
+                        out = await compressVideoUrl(url, { maxH: 1080, bitrate: rate, label: `video to ${what}`, want: type });
+                    }
+                } finally { URL.revokeObjectURL(url); }
+            }
+        } catch (err) {
+            toast(err && err.message === 'cancelled' ? 'Stopped' : err && err.message === 'unsupported' ? `This browser cannot make ${what}${what === 'MP4' ? ' (try Chrome or Edge)' : ''}` : `Could not make the ${what}`);
+            return;
+        }
+        if (kind === 'picture' && !out) return; // (pictureAs said why)
+        if (!out || !out.startsWith(`data:${type}`)) { toast(`Could not make the ${what}${kind === 'audio' ? ' (this browser cannot, or the result had no sound)' : ''}`); return; }
+        drvSaveBlob(dataUrlToBlob(out), filename);
     }
     // compress a video that is already in a note (all its places get the smaller version)
     async function compressMedia(ref, preset) {
@@ -2797,12 +2839,8 @@ RemminStore.ready.then(() => {
         const t = preset.targetBytes;
         toast(`Picture compressed: ${fmtSize(sizeOfData(src))} → ${fmtSize(sizeOfData(out))}${t && sizeOfData(out) > t ? ' (the smallest possible)' : ''}`);
     }
-    /* ---- converting a picture to PNG or JPG (same size; a GIF keeps its first frame) ---- */
-    const PIC_FORMATS = { png: 'PNG', jpeg: 'JPG' };
-    const picMime = (src) => ((/^data:(image\/[\w.+-]+)/i.exec(src || '') || [])[1] || '').toLowerCase();
-    // the formats this picture can become (not the one it is already)
-    const picTargets = (src) => (/^data:image\//i.test(src || '') ? Object.keys(PIC_FORMATS).filter((f) => picMime(src) !== `image/${f}`) : []);
-    // the picture as PNG / JPG data (null: it didn't work; the toast said why)
+    // a picture as PNG / JPG / WEBP data, the same size (a GIF: its first frame); null: it didn't work (the toast said why)
+    const PIC_FORMATS = { png: 'PNG', jpeg: 'JPG', webp: 'WEBP' };
     async function pictureAs(src, fmt) {
         try {
             const im = await loadImg(src);
@@ -2815,14 +2853,8 @@ RemminStore.ready.then(() => {
             const out = c.toDataURL(`image/${fmt}`, 0.92);
             if (out.startsWith(`data:image/${fmt}`)) return out;
         } catch (_) { /* below */ }
-        toast(`Could not convert this picture to ${PIC_FORMATS[fmt]}`);
+        toast(`Could not make a ${PIC_FORMATS[fmt]} of this picture${fmt === 'webp' ? ' (this browser cannot make WEBP)' : ''}`);
         return null;
-    }
-    async function convertPicture(src, fmt, place) {
-        const out = await pictureAs(src, fmt);
-        if (!out) return;
-        place(out);
-        toast(`Converted to ${PIC_FORMATS[fmt]} (${fmtSize(sizeOfData(out))})`);
     }
     /* ---- Ctrl+C / Ctrl+V of pictures, videos and audio between Text, Collage and Draw (several at once) ----
      * The items go on the clipboard as JSON (own type), the pictures also as html for other programs. */
@@ -3209,14 +3241,9 @@ RemminStore.ready.then(() => {
                 } });
             }
         } else if (/^data:image\/gif/i.test(src || '')) items.push({ label: 'GIFs cannot be compressed (they would stop moving)', icon: 'ℹ', run: () => {} });
-        if (place) {
-            const gif = picMime(src) === 'image/gif';
-            picTargets(src).forEach((fmt) => items.push({
-                label: `Convert to ${PIC_FORMATS[fmt]}${gif ? ' (the first frame: it stops moving)' : fmt === 'jpeg' && picMime(src) === 'image/png' ? ' (smaller, no transparency)' : ''}`,
-                icon: '🔄', run: () => convertPicture(src, fmt, place)
-            }));
-        }
-        items.push({ label: 'Download picture', icon: '⬇', run: () => {
+        // a picture kept as data: download it as WEBP / JPG / PNG; one from the web: as it is
+        if (/^data:image\//i.test(src || '')) items.push(downloadAsAction('picture', src, (title && title.value) || name || 'picture', 'Download picture…'));
+        else items.push({ label: 'Download picture', icon: '⬇', run: () => {
             const a = document.createElement('a');
             a.href = src;
             a.download = `picture.${((/^data:image\/([\w+]+)/.exec(src) || [])[1] || 'png').replace('jpeg', 'jpg').replace('svg+xml', 'svg')}`;
@@ -3414,8 +3441,7 @@ RemminStore.ready.then(() => {
         });
     }
     // the same video options in Text, Collage and Draw
-    // convert(out): where an MP4 made of it goes (File Drive); without, it replaces the video everywhere it is used
-    function videoMenuActions(src, { remove, sizes, sizeNow, sound, playing, loop, title, edit, name, convert } = {}) {
+    function videoMenuActions(src, { remove, sizes, sizeNow, sound, playing, loop, title, edit, name } = {}) {
         const items = [
             ...(title ? [mediaTitleAction(title, 'video')] : []),
             ...(edit && isMediaRef(src) ? [{ label: 'Edit video… (trim, crop, rotate, speed)', icon: '✂️', run: edit }] : []),
@@ -3427,7 +3453,7 @@ RemminStore.ready.then(() => {
             driveCopyAction('video', src, (title && title.value) || name || '')
         ].filter(Boolean);
         if (isMediaRef(src)) {
-            items.push({ label: 'Download video', icon: '⬇', run: () => downloadVideo(src) });
+            items.push(downloadAsAction('video', src, (title && title.value) || name || 'video', 'Download video…'));
             // the alarm sound is called after the title of the video
             const soundName = (title && title.value) || 'Sound of a video';
             items.push(alarmSoundAction(src, soundName, true));
@@ -3439,9 +3465,6 @@ RemminStore.ready.then(() => {
                     [{ label: `Compress to … MB${data ? ` (now ${mbOf(data).toFixed(1)} MB)` : ''}`, icon: '✎', run: () => compressMediaTo(src) },
                         ...COMPRESS_PRESETS.map((pr) => ({ label: pr.label, icon: '🗜', run: () => compressMedia(src, pr) }))]), 0)
             });
-            if (data && !/^data:video\/mp4/.test(data) && canMakeMp4()) {
-                items.push({ label: 'Convert to MP4 (plays on every phone)', icon: '📱', run: () => convertToMp4(src, convert) });
-            }
             const orig = state.mediaOrig && state.mediaOrig[src.slice(6)];
             if (orig) {
                 items.push({ label: `Undo compression (back to ${mbOf(orig.data).toFixed(1)} MB)`, icon: '↺', run: () => undoCompression(src) });
@@ -5801,12 +5824,9 @@ RemminStore.ready.then(() => {
             ...(o.setLoop ? [{ label: o.loop ? 'Loop off' : 'Loop on (play again and again)', icon: '🔁', run: o.setLoop }] : []),
             { label: 'Copy audio', icon: '⧉', run: () => copyAudio(a) },
             ...[driveCopyAction('audio', a.src, a.name)].filter(Boolean),
-            { label: 'Download audio', icon: '⬇', run: () => (o.download ? o.download() : downloadAudio(a.src, a.name)) },
+            o.download ? { label: 'Download audio', icon: '⬇', run: o.download } : downloadAsAction('audio', a.src, a.name, 'Download audio…'),
             alarmSoundAction(a.src, a.name),
             alarmLibAction(a.src, a.name),
-            // (o.convert: where the MP3 goes, as in videoMenuActions)
-            ...(isMediaRef(a.src) && mediaData(a.src) && !isMp3Data(mediaData(a.src))
-                ? [{ label: 'Convert to MP3 (plays everywhere)', icon: '🎵', run: () => convertToMp3(a.src, o.convert) }] : []),
             ...audioCompressActions(a.src, o.x, o.y),
             ...(o.rename ? [{ label: 'Rename', icon: '✎', run: o.rename }] : []),
             ...(o.remove ? [{ label: 'Remove audio', icon: '🗑', danger: true, run: o.remove }] : [])
@@ -5903,7 +5923,7 @@ RemminStore.ready.then(() => {
     // drag a part of a window: move(dx, dy, start, box) is called while the finger / mouse moves
     function miniDrag(m, handle, move) {
         handle.addEventListener('pointerdown', (e) => {
-            if (e.button > 0 || e.target.closest('.mini-close')) return;
+            if (e.button > 0 || e.target.closest('.mini-close, .mini-maxbtn')) return;
             e.preventDefault();
             const box = m.box;
             const s = { px: e.clientX, py: e.clientY, x: parseFloat(box.style.left) || 0, y: parseFloat(box.style.top) || 0, w: box.offsetWidth,
@@ -5953,7 +5973,7 @@ RemminStore.ready.then(() => {
             { label: md.paused ? 'Play' : 'Pause', icon: md.paused ? '▶' : '⏸', run: () => { if (md.paused) md.play().catch(() => {}); else md.pause(); } },
             { label: md.loop ? 'Loop off' : 'Loop on (play again and again)', icon: '🔁', run: () => { md.loop = !md.loop; toast(md.loop ? 'Loop on: the audio plays again and again' : 'Loop off'); } },
             { label: 'Copy audio', icon: '⧉', run: () => copyAudio({ src: m.src, name, duration: md.duration || 0, loop: md.loop, vol: Math.round(md.volume * 100) }) },
-            { label: 'Download audio', icon: '⬇', run: () => downloadAudio(m.src, name) },
+            downloadAsAction('audio', m.src, name, 'Download audio…'),
             alarmSoundAction(m.src, name),
             alarmLibAction(m.src, name),
             ...audioCompressActions(m.src)
@@ -6034,7 +6054,8 @@ RemminStore.ready.then(() => {
         const names = { picture: ['🖼', 'Picture'], audio: ['🎵', 'Audio'], video: ['🎬', 'Video'], text: ['📝', 'Text'] }[kind];
         const box = document.createElement('div');
         box.className = `mini-player mini-${kind}`;
-        box.innerHTML = '<div class="mini-bar" title="Drag to move"><span class="mini-title"></span>' +
+        box.innerHTML = '<div class="mini-bar" title="Drag to move · double-click: as big as the screen"><span class="mini-title"></span>' +
+            '<button type="button" class="mini-maxbtn" title="As big as the screen" aria-label="Maximize">⤢</button>' +
             '<button type="button" class="mini-close" title="Close" aria-label="Close mini-player">✕</button></div>' +
             '<div class="mini-body"></div><span class="mini-resize" title="Drag to resize"></span>';
         box.querySelector('.mini-title').textContent = `${names[0]} ${opts.name || names[1]}`;
@@ -6121,22 +6142,79 @@ RemminStore.ready.then(() => {
             box.style.top = `${Math.max(0, Math.min(parseFloat(box.style.top) || 0, window.innerHeight - box.offsetHeight - 8))}px`;
         }
         box.querySelector('.mini-close').addEventListener('click', () => closeMiniPlayer(m));
-        miniDrag(m, box.querySelector('.mini-bar'), (dx, dy, s, b) => { b.style.left = `${s.x + dx}px`; b.style.top = `${s.y + dy}px`; });
+        // ⤢ or a double click on the bar: as big as the screen; again: back to how it was
+        box.querySelector('.mini-maxbtn').addEventListener('click', () => miniToggleMax(m));
+        box.querySelector('.mini-bar').addEventListener('dblclick', (e) => { if (!e.target.closest('button')) miniToggleMax(m); });
+        // (as big as the screen: a few pixels of movement, as in a double click, don't count)
+        const held = (dx, dy) => m.max && Math.abs(dx) + Math.abs(dy) < 6;
+        miniDrag(m, box.querySelector('.mini-bar'), (dx, dy, s, b) => {
+            if (held(dx, dy)) return;
+            miniLeaveMax(m);
+            b.style.left = `${s.x + dx}px`; b.style.top = `${s.y + dy}px`;
+        });
         miniDrag(m, box.querySelector('.mini-resize'), (dx, dy, s, b) => {
+            if (held(dx, dy)) return;
+            miniLeaveMax(m);
             b.style.width = `${Math.max(1, s.w + dx)}px`;
             if (kind === 'text') body.style.height = `${Math.round(Math.max(80, Math.min(window.innerHeight * 0.85, s.bh + dy)))}px`; // text: also taller / lower
         });
         box.querySelectorAll('img').forEach((img) => img.addEventListener('load', () => miniFit(m), { once: true }));
         // a click on a window: it comes to the front and its options show above it
         box.addEventListener('pointerdown', (e) => {
-            if (e.target.closest('.mini-close')) return;
+            if (e.target.closest('.mini-close, .mini-maxbtn')) return;
             if (box.nextElementSibling) { document.body.appendChild(box); saveOpenMinis(); }
             showMiniCtx(m);
         });
         if (!r) showMiniCtx(m); // (after a reload the windows just come back, without their options open)
         saveOpenMinis();
     }
-    window.addEventListener('resize', () => { minis.forEach(miniFit); if (minis.length) saveOpenMinis(); });
+    window.addEventListener('resize', () => { minis.forEach((m) => (m.max ? miniPlaceMax(m) : miniFit(m))); if (minis.length) saveOpenMinis(); });
+    /* ---- a window as big as the screen: as wide as fits (a picture / video keeps its shape), in the middle ----
+     * m.max: { x, y, w, h } how it was before, for going back */
+    function miniPlaceMax(m) {
+        const box = m.box, body = box.querySelector('.mini-body');
+        const bar = box.querySelector('.mini-bar').offsetHeight || 28;
+        const W = window.innerWidth, H = window.innerHeight - bar;
+        const el = body.querySelector('img, video');
+        const ratio = el && el.tagName === 'IMG' ? el.naturalWidth / el.naturalHeight
+            : el && el.videoWidth ? el.videoWidth / el.videoHeight
+                : body.querySelector('iframe') ? 16 / 9 : 0;
+        const w = ratio > 0 && Number.isFinite(ratio) ? Math.min(W, H * ratio) : W;
+        box.style.width = `${Math.round(w)}px`;
+        if (m.kind === 'text') body.style.height = `${Math.round(H)}px`;
+        box.style.left = `${Math.round((W - w) / 2)}px`;
+        box.style.top = `${Math.max(0, Math.round((window.innerHeight - box.offsetHeight) / 2))}px`;
+    }
+    function miniToggleMax(m) {
+        const box = m.box, body = box.querySelector('.mini-body');
+        if (m.max) {
+            const was = m.max;
+            m.max = null;
+            box.classList.remove('mini-max');
+            box.style.width = `${was.w}px`;
+            box.style.left = `${was.x}px`;
+            box.style.top = `${was.y}px`;
+            body.style.height = was.h;
+            miniFit(m);
+        } else {
+            m.max = { x: parseFloat(box.style.left) || 0, y: parseFloat(box.style.top) || 0, w: box.offsetWidth, h: body.style.height };
+            box.classList.add('mini-max');
+            miniPlaceMax(m);
+        }
+        const b = box.querySelector('.mini-maxbtn');
+        b.textContent = m.max ? '⤡' : '⤢';
+        b.title = m.max ? 'Back to the size it was' : 'As big as the screen';
+        saveOpenMinis();
+    }
+    // moved or resized by hand: it is not "as big as the screen" any more (the size stays as it is now)
+    function miniLeaveMax(m) {
+        if (!m.max) return;
+        m.max = null;
+        m.box.classList.remove('mini-max');
+        const b = m.box.querySelector('.mini-maxbtn');
+        b.textContent = '⤢';
+        b.title = 'As big as the screen';
+    }
     /* ---- compressing audio that is already in a note (all its places get the smaller version) ---- */
     const AUDIO_PRESETS = [
         { label: 'Good quality (96 kbps)', bps: 96000 },
@@ -11240,39 +11318,21 @@ RemminStore.ready.then(() => {
         const own = (a) => a && a.icon !== '⬇' && !a.drive && !a.danger;
         const edit = (kind) => () => openMediaEditor({ kind, src: f.src, name: f.name, onSave: (out) => drvPutEdited(f.id, out), onCopy: (out) => drvPutEdited(f.id, out, true) });
         if (m.startsWith('image/')) return pictureMenuActions(data, { name, place: (out) => drvPutEdited(f.id, out) }).filter(own);
-        // converted: the file itself becomes the MP4 / MP3 (with that extension)
-        const put = (out) => drvPutEdited(f.id, out);
-        if (m.startsWith('video/')) return videoMenuActions(f.src, { name, edit: edit('video'), convert: put }).filter(own);
-        if (m.startsWith('audio/')) return audioMenuActions(null, { src: f.src, name, edit: edit('audio'), convert: put }).filter(own);
+        if (m.startsWith('video/')) return videoMenuActions(f.src, { name, edit: edit('video') }).filter(own);
+        if (m.startsWith('audio/')) return audioMenuActions(null, { src: f.src, name, edit: edit('audio') }).filter(own);
         return [];
     }
-    // what a file can be converted to: 'png' / 'jpeg' (pictures), 'mp3' (audio), 'mp4' (video)
-    function drvConvertTargets(f) {
-        const data = mediaData(f.src);
-        if (!data || drvLinkOf(f)) return [];
+    // a picture / audio / video file: Download offers the file types (see downloadAsItems); null for other files
+    function drvDownloadKind(f) {
+        if (!mediaData(f.src) || drvLinkOf(f)) return null;
         const m = drvMime(f);
-        if (m.startsWith('image/')) return picTargets(data);
-        if (m.startsWith('audio/')) return isMp3Data(data) ? [] : ['mp3'];
-        if (m.startsWith('video/')) return /^data:video\/mp4/.test(data) || !canMakeMp4() ? [] : ['mp4'];
-        return [];
+        return m.startsWith('image/') ? 'picture' : m.startsWith('audio/') ? 'audio' : m.startsWith('video/') ? 'video' : null;
     }
-    const DRV_CONVERT_LABEL = { png: 'PNG', jpeg: 'JPG', mp3: 'MP3', mp4: 'MP4' };
-    // several files after each other (the File Drive's multi-select); each one becomes the new format
-    async function drvConvertMany(ids, fmt) {
-        let done = 0, failed = 0;
-        for (const [i, id] of ids.entries()) {
-            const f = drvNote() && drvFile(driveOf(drvNote()), id);
-            if (!f || !drvConvertTargets(f).includes(fmt)) continue;
-            if (ids.length > 1) toast(`Converting ${i + 1} of ${ids.length} to ${DRV_CONVERT_LABEL[fmt]}: ${f.name}`);
-            let out = null;
-            try {
-                out = fmt === 'mp3' ? await audioUrlToMp3(await mediaUrl(f.src), { like: drvSize(f), label: f.name })
-                    : fmt === 'mp4' ? await mp4Of(f.src)
-                        : await pictureAs(mediaData(f.src), fmt);
-            } catch (err) { if (err && err.message === 'cancelled') { toast('Converting stopped'); break; } }
-            if (out) { drvPutEdited(id, out); done++; } else failed++;
-        }
-        if (done || failed) toast(`Converted ${done} to ${DRV_CONVERT_LABEL[fmt]}${failed ? ` · ${failed} could not be converted` : ''}`);
+    // Download of a file: the choice of file types in a menu at (x, y); other files right away
+    function drvDownloadMenu(f, x, y) {
+        const kind = drvDownloadKind(f);
+        const items = kind ? downloadAsItems(kind, f.src, f.name) : [];
+        if (items.length) menuAt(x, y, 'Download as', items); else driveDownload(f);
     }
     function driveActions(kind, id) {
         const d = driveRead(noteById(drv.noteId));
@@ -11285,7 +11345,9 @@ RemminStore.ready.then(() => {
                 : { label: 'Open', icon: '👁', run: () => driveOpen(item) },
             kind === 'folder'
                 ? { label: 'Download (.zip)', icon: '⬇', run: () => driveZip(id, item.name) }
-                : { label: 'Download', icon: '⬇', run: () => driveDownload(item) },
+                : drvDownloadKind(item)
+                    ? { label: 'Download…', icon: '⬇', run: () => setTimeout(() => drvDownloadMenu(item, parseFloat(pointAnchor.style.left) || 200, parseFloat(pointAnchor.style.top) || 200), 0) }
+                    : { label: 'Download', icon: '⬇', run: () => driveDownload(item) },
             ...(kind === 'file' ? drvFileExtras(item) : []),
             { label: 'Rename', icon: '✎', run: () => driveRename(kind, id) },
             ...(moveTargets.length ? [{ label: 'Move to…', icon: '➜', run: () => setTimeout(() => menuAt(parseFloat(pointAnchor.style.left) || 200, parseFloat(pointAnchor.style.top) || 200, 'Move to',
@@ -11297,13 +11359,10 @@ RemminStore.ready.then(() => {
     function drvManyActions(items) {
         const n = items.length;
         const d = driveRead(noteById(drv.noteId));
-        const conv = {}; // format → the files that can become it
-        items.filter((x) => x.kind === 'file').forEach(({ item }) => drvConvertTargets(item).forEach((t) => { (conv[t] = conv[t] || []).push(item.id); }));
         const moveTargets = drvMoveTargets(d, items);
         const list = items.map(({ kind, id }) => ({ kind, id }));
         return [
             { label: `Download ${n} items (.zip)`, icon: '⬇', run: () => drvZipItems(items) },
-            ...Object.entries(conv).map(([t, ids]) => ({ label: `Convert ${ids.length === n ? 'all' : ids.length} to ${DRV_CONVERT_LABEL[t]}`, icon: '🔄', run: () => drvConvertMany(ids, t) })),
             ...(moveTargets.length ? [{ label: `Move ${n} items to…`, icon: '➜', run: () => setTimeout(() => menuAt(parseFloat(pointAnchor.style.left) || 200, parseFloat(pointAnchor.style.top) || 200, 'Move to',
                 moveTargets.map((x) => ({ label: x.name, run: () => driveMoveMany(list, x.id) }))), 0) }] : []),
             { label: `Delete ${n} items`, icon: '🗑', danger: true, run: () => driveDeleteMany(items) }
@@ -11637,7 +11696,11 @@ RemminStore.ready.then(() => {
             const many = drv.sel.size > 1 && drv.sel.has(id) ? drvSelItems() : [];
             if (a === 'rename') driveRename(kind, id);
             else if (a === 'delete') { if (many.length > 1) driveDeleteMany(many); else driveDelete(kind, id); }
-            else if (a === 'download') { if (many.length > 1) drvZipItems(many); else if (kind === 'folder') driveZip(id, item.name); else driveDownload(item); }
+            else if (a === 'download') {
+                if (many.length > 1) drvZipItems(many);
+                else if (kind === 'folder') driveZip(id, item.name);
+                else { const r = act.getBoundingClientRect(); drvDownloadMenu(item, r.left, r.bottom); } // (a picture / audio / video: which file type)
+            }
             else if (a === 'more') { const r = act.getBoundingClientRect(); const m = drvMenuFor(kind, id); menuAt(r.left, r.bottom, m.title, m.actions); }
             return;
         }
@@ -12808,7 +12871,13 @@ RemminStore.ready.then(() => {
                 else { e.aspect = b.dataset.aspect; e.crop = medAspectBox(e, e.aspect); }
             } else if (b.dataset.rot) e.rot = ((e.rot + Number(b.dataset.rot)) % 360 + 360) % 360;
             else if (b.dataset.flip) { if (b.dataset.flip === 'h') e.flipH = !e.flipH; else e.flipV = !e.flipV; }
-            else if (b.dataset.speed) { e.speed = Number(b.dataset.speed); medRevStop(e); el.pause(); } // another speed: playing stops
+            else if (b.dataset.speed) { // another speed: playing stops; backwards: it starts at the end
+                const wasRev = e.speed < 0;
+                e.speed = Number(b.dataset.speed);
+                medRevStop(e);
+                el.pause();
+                if (e.speed < 0 && !wasRev) medRevToEnd(e);
+            }
             else if (b.dataset.mute) e.vol = e.vol === 0 ? 1 : 0;
             else return;
             medRender(e);
@@ -13219,8 +13288,15 @@ RemminStore.ready.then(() => {
         const segs = medSegments(e).slice().reverse().map(([a, b]) => [Math.min(a, maxT), Math.min(b, maxT)]).filter(([a, b]) => b - a > 0.02);
         let plan = [];
         segs.forEach(([a, b]) => { if (a < t - 0.02) plan.push([a, Math.min(b, t)]); });
-        if (!plan.length) plan = segs.map(([a, b]) => [a, b]); // at the start: from the end again
+        // at (or just after) the start: from the end
+        if (plan.reduce((s, [a, b]) => s + b - a, 0) < 0.3) plan = segs.map(([a, b]) => [a, b]);
         return plan;
+    }
+    // backwards: the moment goes to the end of what is played (so ▶ plays from the end)
+    function medRevToEnd(e) {
+        const segs = medSegments(e);
+        const end = segs.length ? segs[segs.length - 1][1] : e.dur;
+        try { e.el.currentTime = Math.max(0, Math.min(e.dur, end) - 0.01); } catch (_) { /* not loaded yet */ }
     }
     // the preview: the moment goes back with the clock, the sound plays backwards (a video element can't play backwards)
     async function medRevPlay(e) {

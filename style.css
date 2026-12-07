@@ -2614,6 +2614,13 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
     color: var(--text); font-size: 13px; line-height: 1; cursor: pointer;
 }
 .mini-close:hover { background: var(--danger); color: #fff; }
+.mini-maxbtn {
+    flex-shrink: 0; width: 24px; height: 24px; border: none; border-radius: 5px; background: transparent;
+    color: var(--text); font-size: 14px; line-height: 1; cursor: pointer;
+}
+.mini-maxbtn:hover { background: var(--hover); }
+/* as big as the screen (⤢ or a double click on the bar) */
+.mini-max .mini-body img, .mini-max .mini-body video, .mini-max .mini-body iframe { max-height: calc(100vh - 32px); }
 .mini-body { display: flex; background: #000; }
 .mini-body img, .mini-body video { display: block; width: 100%; height: auto; max-height: 85vh; object-fit: contain; }
 .mini-body iframe { display: block; width: 100%; aspect-ratio: 16 / 9; height: auto; max-height: 85vh; border: 0; }
@@ -2624,7 +2631,7 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
     position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; cursor: nwse-resize; touch-action: none; z-index: 1;
     background: linear-gradient(135deg, transparent 50%, var(--text-dim) 50%, var(--text-dim) 60%, transparent 60%, transparent 70%, var(--text-dim) 70%, var(--text-dim) 80%, transparent 80%);
 }
-@media (hover: none) { .mini-resize { width: 26px; height: 26px; } .mini-close { width: 32px; height: 32px; } }
+@media (hover: none) { .mini-resize { width: 26px; height: 26px; } .mini-close, .mini-maxbtn { width: 32px; height: 32px; } }
 
 /* the options of a mini-player, right above it; the window whose options show gets a ring */
 .mini-ctx-host .ctx-bar { z-index: 96; }

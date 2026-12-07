@@ -5902,10 +5902,26 @@ RemminStore.ready.then(() => {
         saveOpenMinis(); // (without the ones that could not come back, e.g. a file deleted on another device)
     }
     // keep the size within 1/20 of the screen – the whole screen width, and the window on the screen
+    // the shape (width / height) of the picture or video in a window: 0 while it is not known yet
+    function miniRatio(m) {
+        const body = m.box.querySelector('.mini-body');
+        const el = body && body.querySelector('img, video');
+        const ratio = el ? (el.tagName === 'IMG' ? el.naturalWidth / el.naturalHeight : el.videoWidth / el.videoHeight)
+            : body && body.querySelector('iframe') ? 16 / 9 : 0;
+        return ratio > 0 && Number.isFinite(ratio) ? ratio : 0;
+    }
+    // the whole window on the screen
+    function miniOnScreen(box) {
+        box.style.left = `${Math.max(0, Math.min(parseFloat(box.style.left) || 0, window.innerWidth - box.offsetWidth - 8))}px`;
+        box.style.top = `${Math.max(0, Math.min(parseFloat(box.style.top) || 0, window.innerHeight - box.offsetHeight - 8))}px`;
+    }
     function miniFit(m) {
         const box = m.box;
         const { min, max } = miniBounds(m);
-        const w = Math.round(Math.min(max, Math.max(min, parseFloat(box.style.width) || box.offsetWidth)));
+        let w = Math.round(Math.min(max, Math.max(min, parseFloat(box.style.width) || box.offsetWidth)));
+        // a picture / video is at most 85% of the screen high: not wider than that allows, so it keeps its own shape (no black bars)
+        const ratio = m.max ? 0 : miniRatio(m);
+        if (ratio) w = Math.min(w, Math.floor(window.innerHeight * 0.85 * ratio));
         box.style.width = `${w}px`;
         const bar = box.querySelector('.mini-bar').offsetHeight || 28;
         box.style.left = `${Math.min(window.innerWidth - w, Math.max(0, parseFloat(box.style.left) || 0))}px`;
@@ -6471,10 +6487,24 @@ RemminStore.ready.then(() => {
         minis.push(m);
         miniFit(m);
         if (r) { const view = body.querySelector('.mini-textview'); if (view && r.scroll) view.scrollTop = r.scroll; }
-        if ((kind === 'text' || kind === 'stopwatch') && !r) { // the whole window on the screen
-            box.style.left = `${Math.max(0, Math.min(parseFloat(box.style.left) || 0, window.innerWidth - box.offsetWidth - 8))}px`;
-            box.style.top = `${Math.max(0, Math.min(parseFloat(box.style.top) || 0, window.innerHeight - box.offsetHeight - 8))}px`;
-        }
+        if ((kind === 'text' || kind === 'stopwatch') && !r) miniOnScreen(box);
+        // a picture / video: only shown once its size is known, so it opens in its own shape right away
+        const shaped = body.querySelector('img, video');
+        if (shaped && !miniRatio(m)) {
+            box.style.visibility = 'hidden';
+            let t = 0;
+            const show = () => {
+                clearTimeout(t);
+                if (box.style.visibility !== 'hidden') return;
+                box.style.visibility = '';
+                miniFit(m);
+                if (!r) miniOnScreen(box);
+                if (miniActive === m) showMiniCtx(m);
+            };
+            t = setTimeout(show, 2500); // (never longer than this: then just as it is)
+            shaped.addEventListener(shaped.tagName === 'IMG' ? 'load' : 'loadedmetadata', show, { once: true });
+            shaped.addEventListener('error', show, { once: true });
+        } else if (shaped && !r) miniOnScreen(box);
         if (kind === 'stopwatch') swChanged(); // (its time, and it goes on counting when it runs)
         box.querySelector('.mini-close').addEventListener('click', () => closeMiniPlayer(m));
         // ⤢ or a double click on the bar: as big as the screen; again: back to how it was
@@ -6510,11 +6540,8 @@ RemminStore.ready.then(() => {
         const box = m.box, body = box.querySelector('.mini-body');
         const bar = box.querySelector('.mini-bar').offsetHeight || 28;
         const W = window.innerWidth, H = window.innerHeight - bar;
-        const el = body.querySelector('img, video');
-        const ratio = el && el.tagName === 'IMG' ? el.naturalWidth / el.naturalHeight
-            : el && el.videoWidth ? el.videoWidth / el.videoHeight
-                : body.querySelector('iframe') ? 16 / 9 : 0;
-        const w = ratio > 0 && Number.isFinite(ratio) ? Math.min(W, H * ratio) : W;
+        const ratio = miniRatio(m);
+        const w = ratio ? Math.min(W, H * ratio) : W;
         box.style.width = `${Math.round(w)}px`;
         if (m.kind === 'text' || m.kind === 'stopwatch') body.style.height = `${Math.round(H)}px`;
         box.style.left = `${Math.round((W - w) / 2)}px`;

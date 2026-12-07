@@ -8910,6 +8910,7 @@ RemminStore.ready.then(() => {
         $('calPrev').hidden = inCal;
         $('calNext').hidden = inCal;
         $('calViews').hidden = inCal;
+        $('stopwatchBtn').hidden = !inCal; // ⏱ Stopwatch: only with the world clocks
         $('calendarMonth').textContent = inCal ? 'World clocks' : $('calendarMonth').textContent;
         // Calendar | Clock: two buttons side by side (like Note | Calendar), the one that is open is lit
         $('calModeCalendar').classList.toggle('active', !inCal);

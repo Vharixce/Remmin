@@ -3185,6 +3185,7 @@ body:has(> .med) .dialog-modal { z-index: 160; }
 @media (max-width: 760px) { .dictate-tab, .stopwatch-tab { padding-left: 9px; padding-right: 9px; } }
 @media (max-width: 389px) { .dictate-tab-label { display: none; } } /* narrow phones: only 🎙️, so ☰ keeps its room */
 @media (max-width: 1100px) { .stopwatch-tab-label { display: none; } } /* smaller screens: only ⏱ (so it stays clear of ‹ month › in the middle) */
+.stopwatch-tab[hidden] { display: none; } /* (only in the Clock view) */
 .stopwatch-tab.running { color: #fff; border-color: #22a06b; background: rgba(34, 160, 107, .25); }
 
 /* ⏱ the stopwatch in a mini-view: the numbers grow with the window */

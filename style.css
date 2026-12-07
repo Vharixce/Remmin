@@ -2678,7 +2678,9 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
 
 /* ---------- Calendar: Month / Week / Day (left, opposite the Clock button) ---------- */
 .cal-nav { display: flex; align-items: center; gap: 16px; }
-.cal-views { position: absolute; left: 0; top: 50%; transform: translateY(-50%); display: flex; gap: 4px; }
+/* on the left: ⏱ Stopwatch, then Month / Week / Day (at the height of Calendar | Clock on the right) */
+.cal-left { position: absolute; left: 0; top: 50%; transform: translateY(-50%); display: flex; align-items: center; gap: 10px; }
+.cal-views { display: flex; gap: 4px; }
 .cal-views[hidden] { display: none; }
 .cal-view-btn {
     padding: 6px 12px; border-radius: 6px; border: 1px solid var(--border); background: var(--card);
@@ -2690,7 +2692,7 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
 @media (max-width: 760px) {
     /* phones: Month / Week / Day and Clock on the first line, ‹ date › below */
     .calendar-header { flex-wrap: wrap; row-gap: 6px; }
-    .cal-views { position: static; transform: none; order: 0; }
+    .cal-left { position: static; transform: none; order: 0; gap: 6px; }
     .cal-view-btn { padding: 6px 9px; font-size: 12px; }
     .clock-toggle { order: 1; }
     .cal-nav { order: 2; flex: 1 1 100%; justify-content: space-between; gap: 8px; }
@@ -3182,7 +3184,7 @@ body:has(> .med) .dialog-modal { z-index: 160; }
 .dictate-tab, .stopwatch-tab { display: inline-flex; align-items: center; gap: 5px; }
 @media (max-width: 760px) { .dictate-tab, .stopwatch-tab { padding-left: 9px; padding-right: 9px; } }
 @media (max-width: 389px) { .dictate-tab-label { display: none; } } /* narrow phones: only 🎙️, so ☰ keeps its room */
-@media (max-width: 520px) { .stopwatch-tab-label { display: none; } } /* phones: only ⏱ */
+@media (max-width: 1100px) { .stopwatch-tab-label { display: none; } } /* smaller screens: only ⏱ (so it stays clear of ‹ month › in the middle) */
 .stopwatch-tab.running { color: #fff; border-color: #22a06b; background: rgba(34, 160, 107, .25); }
 
 /* ⏱ the stopwatch in a mini-view: the numbers grow with the window */
@@ -3212,6 +3214,30 @@ body:has(> .med) .dialog-modal { z-index: 160; }
 .sw-foot .sw-keys { margin-left: auto; }
 .sw-small { padding: 4px 10px; border-radius: 6px; border: 1px solid var(--border); background: transparent; color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
 .sw-small:disabled { opacity: .4; cursor: default; }
+.stopwatch-tab.ringing { color: #fff; border-color: #e5484d; background: rgba(229, 72, 77, .35); animation: tm-flash 1s steps(2) infinite; }
+
+/* Stopwatch | Timer: joined, like Calendar | Clock */
+.sw-modes { display: flex; justify-content: center; }
+.sw-mode { position: relative; padding: 5px 12px; font-size: clamp(12px, 3.6cqw, 18px); }
+.sw-mode:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.sw-mode:last-child { border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: -1px; }
+.sw-mode.active { z-index: 1; }
+.sw-pane { display: flex; flex-direction: column; gap: 10px; flex: 1; min-height: 0; }
+.sw-pane[hidden], .tm-set[hidden], .tm-time[hidden], .tm-bar[hidden], .tm-presets[hidden] { display: none; }
+/* ⏲ the timer: hours : minutes : seconds to type in, then the countdown */
+.tm-set { display: flex; align-items: center; justify-content: center; gap: 4px; font-size: clamp(26px, 13cqw, 24vh); font-weight: 300; color: var(--text-dim); }
+.tm-in { width: 2.3ch; padding: 0 .1em; border: 1px solid var(--border); border-radius: 8px; background: rgba(255, 255, 255, .04); color: var(--text);
+    font: inherit; font-variant-numeric: tabular-nums; text-align: center; -moz-appearance: textfield; appearance: textfield; }
+.tm-in::-webkit-outer-spin-button, .tm-in::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.tm-in:focus { outline: none; border-color: var(--primary); }
+.tm-bar { height: 5px; border-radius: 3px; background: rgba(255, 255, 255, .08); overflow: hidden; }
+.tm-bar > div { height: 100%; width: 100%; background: var(--primary); transition: width .25s linear; }
+.tm-presets { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+/* time's up: the numbers flash red */
+.tm-done .tm-time { color: #f87171; animation: tm-flash 1s steps(2) infinite; }
+.tm-done .tm-bar > div { background: #e5484d; }
+@keyframes tm-flash { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .tm-done .tm-time, .stopwatch-tab.ringing { animation: none; } }
 .dictate-modal { width: 460px; max-width: calc(100vw - 24px); }
 .dictate-modal .voice-rec-btn:disabled { animation: none; }
 .dictate-examples { font-size: 12px; color: var(--text-dim); line-height: 1.5; }

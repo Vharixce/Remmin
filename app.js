@@ -5952,14 +5952,7 @@ RemminStore.ready.then(() => {
     function miniActions(m) {
         const md = m.media;
         if (m.kind === 'picture') return pictureMenuActions(m.src, {}).filter((a) => ['⧉', '⬇'].includes(a.icon));
-        if (m.kind === 'stopwatch') {
-            const total = swNow();
-            return [
-                { label: sw.running ? 'Stop' : total ? 'Resume' : 'Start', icon: sw.running ? '⏸' : '▶', run: swToggle },
-                ...(sw.running ? [{ label: 'Lap', icon: '🏁', run: swLap }] : total ? [{ label: 'Reset', icon: '↺', run: swReset }] : []),
-                ...(total ? [{ label: 'Copy times', icon: '⧉', run: swCopy }] : [])
-            ];
-        }
+        if (m.kind === 'stopwatch') return swActions();
         if (m.kind === 'text') {
             const view = m.box.querySelector('.mini-textview');
             const size = (d) => { const now = parseFloat(view.style.fontSize) || 13; view.style.fontSize = `${Math.max(9, Math.min(24, now + d))}px`; saveOpenMinis(); };
@@ -6014,7 +6007,7 @@ RemminStore.ready.then(() => {
         minis.forEach((x) => x.box.classList.toggle('mini-active', x === m));
         const md = m.media;
         miniCtx.show({
-            key: `${minis.indexOf(m)}:${m.src.length}:${md ? `${md.paused}:${md.loop}:${md.muted}` : m.kind === 'stopwatch' ? `${sw.running}:${!!swNow()}` : ''}`,
+            key: `${minis.indexOf(m)}:${m.src.length}:${md ? `${md.paused}:${md.loop}:${md.muted}` : m.kind === 'stopwatch' ? swCtxKey() : ''}`,
             anchor: () => (minis.includes(m) ? m.box.getBoundingClientRect() : null),
             after: () => { if (miniActive === m && minis.includes(m)) showMiniCtx(m); },
             actions: () => miniActions(m)
@@ -6030,29 +6023,48 @@ RemminStore.ready.then(() => {
         if (miniActive && !e.target.closest('.mini-player, .mini-ctx-host, .tree-menu, .modal')) hideMiniCtx();
     }, true);
 
-    /* ---------------- ⏱ Stopwatch (the button next to Calendar): in a mini-view ----------------
-     * One stopwatch. It goes on when its window is closed or the page reloads (the times are kept on this device):
-     *   start: when it was last started (ms, Date.now) · acc: the time before that · laps: the total time at each lap (ms) */
+    /* ---------------- ⏱ Stopwatch / ⏲ Timer (the button left in the Calendar view): in a mini-view ----------------
+     * One window with two modes (Stopwatch | Timer at the top). Both go on when the window is closed or the page
+     * reloads (kept on this device), and both can run at the same time.
+     *   stopwatch: start (ms, Date.now, when last started) · acc (the time before that) · laps (the total time at each lap)
+     *   timer: set (the time chosen) · end (when it runs: the moment it reaches 0) · left (when paused) · done (it rang) */
     const SW_KEY = 'remmin.stopwatch.v1';
-    const sw = (() => {
+    const sw = { mode: 'stopwatch', running: false, start: 0, acc: 0, laps: [] };
+    const tm = { set: 5 * 60000, running: false, end: 0, left: 5 * 60000, done: false };
+    (() => {
         let v = null;
         try { v = JSON.parse(RemminStore.get(SW_KEY) || 'null'); } catch (_) { v = null; }
-        const ok = v && typeof v === 'object';
-        return {
-            running: !!(ok && v.running && Number(v.start) > 0),
-            start: ok ? Number(v.start) || 0 : 0,
-            acc: ok ? Math.max(0, Number(v.acc) || 0) : 0,
-            laps: ok && Array.isArray(v.laps) ? v.laps.map(Number).filter((x) => Number.isFinite(x) && x >= 0).slice(0, 999) : []
-        };
+        if (!v || typeof v !== 'object') return;
+        const num = (x, d = 0) => (Number.isFinite(Number(x)) && Number(x) >= 0 ? Number(x) : d);
+        sw.mode = v.mode === 'timer' ? 'timer' : 'stopwatch';
+        sw.running = !!(v.running && num(v.start) > 0);
+        sw.start = num(v.start);
+        sw.acc = num(v.acc);
+        sw.laps = Array.isArray(v.laps) ? v.laps.map(Number).filter((x) => Number.isFinite(x) && x >= 0).slice(0, 999) : [];
+        const t = v.timer && typeof v.timer === 'object' ? v.timer : {};
+        tm.set = Math.min(100 * 3600000, num(t.set, tm.set)) || tm.set;
+        tm.running = !!(t.running && num(t.end) > 0);
+        tm.end = num(t.end);
+        tm.left = Math.min(100 * 3600000, num(t.left, tm.set));
+        tm.done = !!t.done;
     })();
-    const swSave = () => RemminStore.set(SW_KEY, JSON.stringify({ running: sw.running, start: sw.start, acc: sw.acc, laps: sw.laps }));
+    const swSave = () => RemminStore.set(SW_KEY, JSON.stringify({ mode: sw.mode, running: sw.running, start: sw.start, acc: sw.acc, laps: sw.laps,
+        timer: { set: tm.set, running: tm.running, end: tm.end, left: tm.left, done: tm.done } }));
     const swNow = () => sw.acc + (sw.running ? Math.max(0, Date.now() - sw.start) : 0);
+    const tmLeft = () => (tm.running ? Math.max(0, tm.end - Date.now()) : tm.left);
     // 83.456 s → "01:23.45", with hours "1:02:03.45"
     function swFmt(ms, small = false) {
         const cs = Math.floor(ms / 10), h = Math.floor(cs / 360000), m = Math.floor(cs / 6000) % 60, s = Math.floor(cs / 100) % 60, c = cs % 100;
         const main = h ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
         return small ? `${main}<small>.${pad(c)}</small>` : `${main}.${pad(c)}`;
     }
+    // the timer: whole seconds, rounded up (it shows 00:01 until it really is 0): "04:59", "1:00:00"
+    function tmFmt(ms) {
+        const t = Math.ceil(ms / 1000), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = t % 60;
+        return h ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+    }
+
+    /* -- stopwatch -- */
     function swToggle() {
         if (sw.running) { sw.acc = swNow(); sw.running = false; } else { sw.start = Date.now(); sw.running = true; }
         swSave();
@@ -6079,47 +6091,172 @@ RemminStore.ready.then(() => {
         if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(() => toast('Times copied'), () => toast('Could not copy'));
         else toast('Could not copy');
     }
+
+    /* -- timer (counting down) -- */
+    let tmTimeout = 0, tmSoundStop = 0;
+    // the moment it reaches 0: a timeout (also when its window is closed)
+    function tmSchedule() {
+        clearTimeout(tmTimeout);
+        if (tm.running) tmTimeout = setTimeout(tmFire, Math.max(0, tm.end - Date.now()) + 20);
+    }
+    function tmToggle() {
+        if (tm.running) { tm.left = tmLeft(); tm.running = false; }
+        else {
+            if (tm.done || tm.left <= 0) { tmStopSound(); tm.done = false; tm.left = tm.set; }
+            if (tm.left <= 0) { toast('Set a time first'); return; }
+            tm.end = Date.now() + tm.left;
+            tm.running = true;
+        }
+        swSave();
+        tmSchedule();
+        swChanged();
+    }
+    // back to the time that was set
+    function tmReset() {
+        tmStopSound();
+        tm.running = false; tm.done = false; tm.left = tm.set;
+        swSave();
+        tmSchedule();
+        swChanged();
+    }
+    // a new time (only while it doesn't run)
+    function tmSetTime(ms) {
+        if (tm.running) return;
+        ms = Math.max(0, Math.min(100 * 3600000 - 1000, Math.round(ms / 1000) * 1000));
+        tmStopSound();
+        tm.set = ms; tm.left = ms; tm.done = false;
+        swSave();
+        swChanged();
+    }
+    // + 1 minute (also while it runs; after it rang: 1 minute more from now)
+    function tmAdd(ms) {
+        if (tm.done) { tmStopSound(); tm.done = false; tm.left = 0; tm.end = Date.now(); tm.running = true; }
+        if (tm.running) tm.end += ms; else tm.left += ms;
+        swSave();
+        tmSchedule();
+        swChanged();
+    }
+    function tmStopSound() {
+        clearTimeout(tmSoundStop);
+        if (tm.done) stopAlarmSound();
+    }
+    // the alarm sound of Settings (the title said aloud has no title here: then the standard tune)
+    function tmRing() {
+        if (RemminStore.get(ALARM_SOUND_KEY) === ALARM_TTS) { stopAlarmSound(); playBeepPattern(); }
+        else playAlarmSound(null);
+        clearTimeout(tmSoundStop);
+        tmSoundStop = setTimeout(() => { if (tm.done) stopAlarmSound(); }, ALARM_MAX_SOUND_MS);
+    }
+    // 0: it rings, the window opens (on the timer) and says so
+    function tmFire() {
+        if (!tm.running) return;
+        if (tm.end - Date.now() > 50) { tmSchedule(); return; } // (woke up too early)
+        tm.running = false; tm.left = 0; tm.done = true;
+        swSave();
+        tmRing();
+        if (!swWindow()) openStopwatch('timer');
+        else if (sw.mode !== 'timer') { sw.mode = 'timer'; swSave(); }
+        swChanged();
+        toast(`⏲ Time's up (${tmFmt(tm.set)})`, { label: 'Stop', onClick: () => tmReset() });
+    }
+    // after a reload: a timer that reached 0 while the page was closed has rung (quietly)
+    if (tm.running && tm.end <= Date.now()) { tm.running = false; tm.left = 0; tm.done = true; swSave(); }
+    tmSchedule();
+
+    /* -- the window -- */
     const swWindow = () => minis.find((x) => x.kind === 'stopwatch');
-    // the button: opens the window, or brings it to the front
-    function openStopwatch() {
+    // the button: opens the window, or brings it to the front (mode: 'stopwatch' | 'timer' to switch to it)
+    function openStopwatch(mode) {
+        if (mode === 'timer' || mode === 'stopwatch') { sw.mode = mode; swSave(); }
         const m = swWindow();
         if (!m) { openMiniPlayer('stopwatch', 'stopwatch', { name: 'Stopwatch' }); return; }
         document.body.appendChild(m.box);
         showMiniCtx(m);
         saveOpenMinis();
+        swChanged();
     }
+    function swSetMode(mode) {
+        if (sw.mode === mode) return;
+        sw.mode = mode;
+        swSave();
+        swChanged();
+    }
+    const TM_PRESETS = [[1, '1 min'], [3, '3 min'], [5, '5 min'], [10, '10 min'], [15, '15 min'], [30, '30 min'], [60, '1 hour']];
     function swBuild() {
         const el = document.createElement('div');
         el.className = 'sw';
-        el.innerHTML = '<div class="sw-time"></div><div class="sw-lapnow"></div>' +
+        el.innerHTML = '<div class="sw-modes" role="group" aria-label="Stopwatch or timer">' +
+            '<button type="button" class="tab sw-mode" data-mode="stopwatch">⏱ Stopwatch</button><button type="button" class="tab sw-mode" data-mode="timer">⏲ Timer</button></div>' +
+            // stopwatch
+            '<div class="sw-pane sw-pane-stopwatch">' +
+            '<div class="sw-time"></div><div class="sw-lapnow"></div>' +
             '<div class="sw-btns"><button type="button" class="sw-btn sw-lap"></button><button type="button" class="sw-btn sw-go"></button></div>' +
             '<div class="sw-laps" hidden><table><tbody></tbody></table></div>' +
             '<div class="sw-foot"><button type="button" class="sw-small sw-copy" title="Copy the times (to paste in a note)">⧉ Copy times</button>' +
-            '<span class="sw-keys" title="Keys while this window is selected">Space start / stop · L lap · R reset</span></div>';
-        el.querySelector('.sw-go').addEventListener('click', swToggle);
+            '<span class="sw-keys" title="Keys while this window is selected">Space start / stop · L lap · R reset</span></div></div>' +
+            // timer
+            '<div class="sw-pane sw-pane-timer">' +
+            '<div class="tm-set" title="Hours : minutes : seconds">' +
+            '<input class="tm-in" data-u="h" type="number" min="0" max="99" inputmode="numeric" aria-label="Hours"><span>:</span>' +
+            '<input class="tm-in" data-u="m" type="number" min="0" max="59" inputmode="numeric" aria-label="Minutes"><span>:</span>' +
+            '<input class="tm-in" data-u="s" type="number" min="0" max="59" inputmode="numeric" aria-label="Seconds"></div>' +
+            '<div class="sw-time tm-time"></div>' +
+            '<div class="tm-bar"><div></div></div>' +
+            `<div class="tm-presets">${TM_PRESETS.map(([min, label]) => `<button type="button" class="sw-small tm-preset" data-min="${min}">${label}</button>`).join('')}</div>` +
+            '<div class="sw-btns"><button type="button" class="sw-btn tm-reset">Reset</button><button type="button" class="sw-btn sw-go tm-go"></button></div>' +
+            '<div class="sw-foot"><button type="button" class="sw-small tm-plus" title="One minute more">+1 min</button>' +
+            '<span class="sw-keys" title="Keys while this window is selected">Space start / pause · R reset · + 1 min</span></div></div>';
+        el.querySelector('.sw-modes').addEventListener('click', (e) => { const b = e.target.closest('.sw-mode'); if (b) swSetMode(b.dataset.mode); });
+        el.querySelector('.sw-pane-stopwatch .sw-go').addEventListener('click', swToggle);
         el.querySelector('.sw-lap').addEventListener('click', () => (sw.running ? swLap() : swReset()));
         el.querySelector('.sw-copy').addEventListener('click', swCopy);
+        el.querySelector('.tm-go').addEventListener('click', tmToggle);
+        el.querySelector('.tm-reset').addEventListener('click', tmReset);
+        el.querySelector('.tm-plus').addEventListener('click', () => tmAdd(60000));
+        el.querySelector('.tm-presets').addEventListener('click', (e) => { const b = e.target.closest('.tm-preset'); if (b) tmSetTime(Number(b.dataset.min) * 60000); });
+        // typed in: hours / minutes / seconds (59+ minutes / seconds carry over)
+        const typed = () => {
+            const v = (u) => Math.max(0, Math.floor(Number(el.querySelector(`.tm-in[data-u="${u}"]`).value) || 0));
+            tmSetTime((v('h') * 3600 + v('m') * 60 + v('s')) * 1000);
+        };
+        el.querySelectorAll('.tm-in').forEach((inp) => {
+            inp.addEventListener('change', typed);
+            inp.addEventListener('focus', () => inp.select());
+            inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); typed(); inp.blur(); tmToggle(); } });
+        });
         return el;
     }
-    // the numbers on screen (every frame while it runs)
+    // the numbers on screen (every frame while something runs)
     function swTick(m) {
         const el = m.box.querySelector('.sw');
         if (!el) return;
+        if (sw.mode === 'timer') {
+            const left = tmLeft();
+            el.querySelector('.tm-time').textContent = tmFmt(left);
+            el.querySelector('.tm-bar > div').style.width = `${tm.set ? Math.max(0, Math.min(100, (left / Math.max(tm.set, left)) * 100)) : 0}%`;
+            return;
+        }
         const total = swNow();
-        el.querySelector('.sw-time').innerHTML = swFmt(total, true);
+        el.querySelector('.sw-pane-stopwatch .sw-time').innerHTML = swFmt(total, true);
         const last = sw.laps.length ? sw.laps[sw.laps.length - 1] : 0;
-        const now = el.querySelector('.sw-lapnow');
-        now.textContent = sw.laps.length ? `Lap ${sw.laps.length + 1} · ${swFmt(total - last)}` : '';
+        el.querySelector('.sw-lapnow').textContent = sw.laps.length ? `Lap ${sw.laps.length + 1} · ${swFmt(total - last)}` : '';
         const cur = el.querySelector('tr.now td:nth-child(2)');
         if (cur) cur.textContent = swFmt(total - last);
         const tot = el.querySelector('tr.now td:nth-child(3)');
         if (tot) tot.textContent = swFmt(total);
     }
-    // the buttons and the list of laps (when something changes)
+    // the buttons, the list of laps, the timer fields (when something changes)
     function swRender(m) {
         const el = m.box.querySelector('.sw');
         if (!el) return;
-        const go = el.querySelector('.sw-go'), lap = el.querySelector('.sw-lap');
+        el.querySelectorAll('.sw-mode').forEach((b) => b.classList.toggle('active', b.dataset.mode === sw.mode));
+        el.querySelector('.sw-pane-stopwatch').hidden = sw.mode !== 'stopwatch';
+        el.querySelector('.sw-pane-timer').hidden = sw.mode !== 'timer';
+        const title = m.box.querySelector('.mini-title');
+        if (title) title.textContent = sw.mode === 'timer' ? '⏲ Timer' : '⏱ Stopwatch';
+        m.box.classList.toggle('tm-done', tm.done);
+        // stopwatch
+        const go = el.querySelector('.sw-pane-stopwatch .sw-go'), lap = el.querySelector('.sw-lap');
         const total = swNow();
         go.textContent = sw.running ? 'Stop' : total ? 'Resume' : 'Start';
         go.classList.toggle('stop', sw.running);
@@ -6134,22 +6271,76 @@ RemminStore.ready.then(() => {
         const rows = laps.map((d, i) => `<tr class="${d === best ? 'best' : d === worst ? 'worst' : ''}"><td>Lap ${i + 1}</td><td>${swFmt(d)}</td><td>${swFmt(sw.laps[i])}</td></tr>`).reverse();
         if (laps.length) rows.unshift(`<tr class="now"><td>Lap ${laps.length + 1}</td><td></td><td></td></tr>`);
         box.querySelector('tbody').innerHTML = rows.join('');
+        // timer: the fields to set it while it is at its start; otherwise the big countdown
+        const left = tmLeft();
+        const atStart = !tm.running && !tm.done && left === tm.set;
+        el.querySelector('.tm-set').hidden = !atStart;
+        el.querySelector('.tm-time').hidden = atStart;
+        el.querySelector('.tm-bar').hidden = atStart;
+        el.querySelector('.tm-presets').hidden = tm.running;
+        if (atStart) {
+            const t = Math.round(tm.set / 1000);
+            const vals = { h: Math.floor(t / 3600), m: Math.floor(t / 60) % 60, s: t % 60 };
+            el.querySelectorAll('.tm-in').forEach((inp) => { if (document.activeElement !== inp) inp.value = pad(vals[inp.dataset.u]); });
+        }
+        const tgo = el.querySelector('.tm-go');
+        tgo.textContent = tm.running ? 'Pause' : tm.done ? 'Again' : atStart ? 'Start' : 'Resume';
+        tgo.classList.toggle('stop', tm.running);
+        tgo.disabled = !tm.set && !tm.running;
+        el.querySelector('.tm-reset').textContent = tm.done ? 'Stop' : 'Reset';
+        el.querySelector('.tm-reset').disabled = atStart;
         swTick(m);
     }
     let swRaf = 0;
     function swChanged() {
         const m = swWindow();
         const btn = $('stopwatchBtn');
-        if (btn) { btn.classList.toggle('running', sw.running); btn.title = sw.running ? 'Stopwatch (running)' : 'Stopwatch (opens in a mini-view)'; }
+        if (btn) {
+            btn.classList.toggle('running', sw.running || tm.running);
+            btn.classList.toggle('ringing', tm.done);
+            btn.title = tm.done ? "Timer: time's up" : tm.running ? `Timer running (${tmFmt(tmLeft())} left)` : sw.running ? 'Stopwatch (running)' : 'Stopwatch and timer (opens in a mini-view)';
+        }
         if (!m) return;
         swRender(m);
         if (miniActive === m) showMiniCtx(m); // (Start ↔ Stop in its options)
         cancelAnimationFrame(swRaf);
-        const loop = () => { if (!sw.running || swWindow() !== m) return; swTick(m); swRaf = requestAnimationFrame(loop); };
-        if (sw.running) swRaf = requestAnimationFrame(loop);
+        const loop = () => { if (!(sw.running || tm.running) || swWindow() !== m) return; swTick(m); swRaf = requestAnimationFrame(loop); };
+        if (sw.running || tm.running) swRaf = requestAnimationFrame(loop);
     }
-    $('stopwatchBtn').addEventListener('click', openStopwatch);
-    swChanged(); // (the button shows when it is still running from before)
+    // the options above the window (the same as its buttons)
+    function swActions() {
+        if (sw.mode === 'timer') {
+            const left = tmLeft();
+            const atStart = !tm.running && !tm.done && left === tm.set;
+            return [
+                { label: tm.running ? 'Pause' : tm.done ? 'Again' : atStart ? 'Start' : 'Resume', icon: tm.running ? '⏸' : '▶', run: tmToggle },
+                { label: '+1 minute', icon: '➕', run: () => tmAdd(60000) },
+                ...(atStart ? [] : [{ label: tm.done ? 'Stop the alarm' : 'Reset', icon: tm.done ? '🔕' : '↺', run: tmReset }])
+            ];
+        }
+        const total = swNow();
+        return [
+            { label: sw.running ? 'Stop' : total ? 'Resume' : 'Start', icon: sw.running ? '⏸' : '▶', run: swToggle },
+            ...(sw.running ? [{ label: 'Lap', icon: '🏁', run: swLap }] : total ? [{ label: 'Reset', icon: '↺', run: swReset }] : []),
+            ...(total ? [{ label: 'Copy times', icon: '⧉', run: swCopy }] : [])
+        ];
+    }
+    const swCtxKey = () => `${sw.mode}:${sw.running}:${!!swNow()}:${tm.running}:${tm.done}:${tmLeft() === tm.set}`;
+    $('stopwatchBtn').addEventListener('click', () => openStopwatch());
+    // keys while its window is the selected one: Space start / stop, R reset; stopwatch: L lap, C copy; timer: + one minute
+    document.addEventListener('keydown', (e) => {
+        const m = swWindow();
+        if (!m || miniActive !== m || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('.modal.active')) return;
+        if (e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]')) return;
+        const k = e.key.toLowerCase();
+        const timer = sw.mode === 'timer';
+        if (k === ' ') { e.preventDefault(); if (timer) tmToggle(); else swToggle(); }
+        else if (k === 'r') { e.preventDefault(); if (timer) tmReset(); else swReset(); }
+        else if (k === 'l' && !timer) { e.preventDefault(); swLap(); }
+        else if (k === 'c' && !timer) { e.preventDefault(); swCopy(); }
+        else if ((k === '+' || k === '=') && timer) { e.preventDefault(); tmAdd(60000); }
+    });
+    swChanged(); // (the button shows when something still runs from before)
     // keys while its window is the selected one: Space start / stop, L lap, R reset, C copy
     document.addEventListener('keydown', (e) => {
         const m = swWindow();

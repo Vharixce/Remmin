@@ -12586,7 +12586,9 @@ RemminStore.ready.then(() => {
     }
     // a sound played backwards
     function medReverseBuffer(buf) {
-        const out = new AudioBuffer({ length: buf.length, numberOfChannels: buf.numberOfChannels, sampleRate: buf.sampleRate });
+        let out;
+        try { out = new AudioBuffer({ length: buf.length, numberOfChannels: buf.numberOfChannels, sampleRate: buf.sampleRate }); }
+        catch (_) { out = new OfflineAudioContext(buf.numberOfChannels, buf.length, buf.sampleRate).createBuffer(buf.numberOfChannels, buf.length, buf.sampleRate); } // (older browsers)
         for (let c = 0; c < buf.numberOfChannels; c++) { const d = buf.getChannelData(c).slice(); d.reverse(); out.copyToChannel(d, c); }
         return out;
     }
@@ -13038,7 +13040,11 @@ RemminStore.ready.then(() => {
             root.classList.add('busy');
             let out = null;
             try { out = e.kind === 'video' ? await medExportVideo(e) : await medExportAudio(e); }
-            catch (err) { toast(err && err.message === 'cancelled' ? 'Stopped' : `Could not make the ${e.kind}${err && err.message === 'unsupported' ? ' in this browser' : ''}`); }
+            catch (err) {
+                if (!(err && err.message === 'cancelled')) console.error('Media editor:', err);
+                // (the reason in the message, so it can be told / fixed)
+                toast(err && err.message === 'cancelled' ? 'Stopped' : `Could not make the ${e.kind}${err && err.message === 'unsupported' ? ' in this browser' : err && err.message ? `: ${err.message}` : ''}`);
+            }
             e.busy = false;
             root.classList.remove('busy');
             if (!out || !e.alive) return;
@@ -13273,11 +13279,21 @@ RemminStore.ready.then(() => {
     function medDecodeAudio(e) {
         if (!e.bufferReady) {
             e.bufferReady = (async () => {
-                try {
-                    const raw = await (await fetch(e.url)).arrayBuffer();
-                    const ac = new (window.AudioContext || window.webkitAudioContext)();
-                    try { e.buffer = await ac.decodeAudioData(raw); } finally { ac.close().catch(() => {}); }
-                } catch (_) { e.buffer = null; } // no sound (or a format the browser can't read)
+                e.buffer = null;
+                // the bytes: from the address of the editor, otherwise straight from the store
+                let raw = null;
+                try { raw = await (await fetch(e.url)).arrayBuffer(); } catch (_) { raw = null; }
+                if (!raw || !raw.byteLength) { try { raw = await dataUrlToBlob(mediaData(e.opts.src)).arrayBuffer(); } catch (_) { raw = null; } }
+                if (!raw) return null;
+                // read without a sound device first (an offline context), then with a normal one
+                // (a copy each time: reading can take the bytes away)
+                try { e.buffer = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(raw.slice(0)); } catch (_) { e.buffer = null; }
+                if (!e.buffer) {
+                    try {
+                        const ac = new (window.AudioContext || window.webkitAudioContext)();
+                        try { e.buffer = await ac.decodeAudioData(raw.slice(0)); } finally { ac.close().catch(() => {}); }
+                    } catch (_) { e.buffer = null; } // no sound (or a format the browser can't read)
+                }
                 return e.buffer;
             })();
         }
@@ -13357,15 +13373,20 @@ RemminStore.ready.then(() => {
     // then those pictures go into the recording in the other order, with the sound backwards
     // (the recording is paused while the next piece is caught)
     async function medExportVideoReverse(e) {
-        const mime = ['video/mp4;codecs=avc1.42E01F,mp4a.40.2', 'video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
-            .find((t) => window.MediaRecorder && MediaRecorder.isTypeSupported(t));
-        if (!mime || !HTMLCanvasElement.prototype.captureStream) throw new Error('unsupported');
+        if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) throw new Error('unsupported');
         // the clock and the sound (made first, while the click still counts)
         const ac = new (window.AudioContext || window.webkitAudioContext)();
         await Promise.race([ac.resume(), new Promise((res) => setTimeout(res, 500))]);
         const acOk = ac.state === 'running';
         const now = () => (acOk ? ac.currentTime : performance.now() / 1000);
         const buf = await medDecodeAudio(e);
+        // with sound: a type with a sound codec; without (a video without sound, or sound this browser can't read): only the picture
+        const withSound = !!(buf && acOk);
+        const mime = (withSound
+            ? ['video/mp4;codecs=avc1.42E01F,mp4a.40.2', 'video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
+            : ['video/mp4;codecs=avc1.42E01F', 'video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'])
+            .find((t) => MediaRecorder.isTypeSupported(t));
+        if (!mime) { ac.close().catch(() => {}); throw new Error('unsupported'); }
         const v = document.createElement('video');
         v.muted = true; v.playsInline = true; v.preload = 'auto';
         v.src = e.url;
@@ -13379,10 +13400,17 @@ RemminStore.ready.then(() => {
         const c = document.createElement('canvas');
         c.width = turned ? dh : dw; c.height = turned ? dw : dh;
         const g = c.getContext('2d');
-        const stream = c.captureStream(0);
-        const track = stream.getVideoTracks()[0];
+        // pictures are handed over one by one (requestFrame); a browser that can't: the canvas is filmed 30× a second
+        let stream = c.captureStream(0);
+        let track = stream.getVideoTracks()[0];
+        if (!track || typeof track.requestFrame !== 'function') {
+            stream.getTracks().forEach((t) => t.stop());
+            stream = c.captureStream(30);
+            track = stream.getVideoTracks()[0];
+        }
+        const frameDone = () => { if (track && typeof track.requestFrame === 'function') track.requestFrame(); };
         let revBuf = null, gain = null;
-        if (buf && acOk) {
+        if (withSound) {
             revBuf = medReverseBuffer(buf);
             gain = ac.createGain();
             const dest = ac.createMediaStreamDestination();
@@ -13484,7 +13512,7 @@ RemminStore.ready.then(() => {
                         g.drawImage(f.bmp, 0, 0);
                         const fade = medFade(e, outT0 + i / FPS, total);
                         if (fade < 1) { g.fillStyle = `rgba(0, 0, 0, ${1 - fade})`; g.fillRect(0, 0, c.width, c.height); }
-                        track.requestFrame();
+                        frameDone();
                         ui.set((outT0 + i / FPS) / total, medProgressText('Making the video backwards…', outT0 + i / FPS, total));
                     }
                     while (now() < t0 + n / FPS) await sleep(3);
@@ -13525,7 +13553,7 @@ RemminStore.ready.then(() => {
         const ui = compressProgress('Making the audio…', () => {});
         try {
             const buf = e.buffer || await medDecodeAudio(e);
-            if (!buf) throw new Error('cannot read');
+            if (!buf) throw new Error('this browser cannot read the sound of this file');
             ui.set(0.2);
             const total = medOutLen(e);
             const sr = buf.sampleRate;

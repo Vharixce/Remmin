@@ -11424,7 +11424,7 @@ RemminStore.ready.then(() => {
             let done = false;
             const finish = (v) => { if (!done) { done = true; resolve(v); } };
             openMediaEditor({
-                kind, file, name: file.name, saveLabel: '⬆ Upload', maxBytes: max,
+                kind, file, name: file.name, saveLabel: '⬆ Upload', maxBytes: max, audioOk: true,
                 onSave: (out) => {
                     const blob = dataUrlToBlob(out);
                     if (blob.size > max) {
@@ -11764,7 +11764,7 @@ RemminStore.ready.then(() => {
         const m = drvMime(f);
         const name = f.name.replace(/\.[a-z0-9]{2,5}$/i, '');
         const own = (a) => a && a.icon !== '⬇' && !a.drive && !a.danger;
-        const edit = (kind) => () => openMediaEditor({ kind, src: f.src, name: f.name, onSave: (out) => drvPutEdited(f.id, out), onCopy: (out) => drvPutEdited(f.id, out, true) });
+        const edit = (kind) => () => openMediaEditor({ kind, src: f.src, name: f.name, audioOk: true, onSave: (out) => drvPutEdited(f.id, out), onCopy: (out) => drvPutEdited(f.id, out, true) });
         if (m.startsWith('image/')) return pictureMenuActions(data, { name, place: (out) => drvPutEdited(f.id, out) }).filter(own);
         if (m.startsWith('video/')) return videoMenuActions(f.src, { name, edit: edit('video') }).filter(own);
         if (m.startsWith('audio/')) return audioMenuActions(null, { src: f.src, name, edit: edit('audio') }).filter(own);
@@ -12967,9 +12967,10 @@ RemminStore.ready.then(() => {
      * opts: { kind: 'video' | 'audio', src: 'media:…', name, onSave(dataUrl, { dur }), onCopy?(dataUrl, { dur }) }
      *   or file (a File not uploaded yet) instead of src; saveLabel: the text of Save; maxBytes: the result may be at most
      *   this big (the info line shows the expected size against it); onClose(): when the editor closes (saved or not).
-     *   onSave returning false keeps the editor open. */
+     *   onSave returning false keeps the editor open. audioOk: onSave / onCopy also take audio (then a video can be
+     *   made "🎵 Audio only": an MP3 of its sound; without audioOk that can only be downloaded). */
     const MED_TOOLS = {
-        video: [['trim', '✂', 'Trim'], ['crop', '⛶', 'Crop'], ['rotate', '⟳', 'Rotate'], ['flip', '⇋', 'Flip'], ['speed', '⏩', 'Speed'], ['volume', '🔊', 'Volume'], ['fade', '◢', 'Fade']],
+        video: [['trim', '✂', 'Trim'], ['crop', '⛶', 'Crop'], ['rotate', '⟳', 'Rotate'], ['flip', '⇋', 'Flip'], ['speed', '⏩', 'Speed'], ['volume', '🔊', 'Volume'], ['fade', '◢', 'Fade'], ['audio', '🎵', 'Audio only']],
         audio: [['trim', '✂', 'Trim'], ['speed', '⏩', 'Speed'], ['volume', '🔊', 'Volume'], ['fade', '◢', 'Fade']]
     };
     const MED_ASPECTS = [['free', 'Free'], ['1:1', '1:1'], ['16:9', '16:9'], ['9:16', '9:16'], ['4:3', '4:3'], ['3:4', '3:4']];
@@ -13004,10 +13005,12 @@ RemminStore.ready.then(() => {
         const base = Math.max(1000000, Math.min(6000000, medSrcBytes(e) * 8 / (e.dur || 1)));
         return Math.round(base * (outPx && srcPx ? Math.min(1, outPx / srcPx + 0.2) : 1));
     }
+    // a video made "🎵 Audio only": the result is an MP3 of its sound
+    const medAsAudio = (e) => e.kind === 'audio' || !!e.audioOnly;
     // about how big the result will be (bytes): a video gets its bitrate + 128 kbit/s sound, audio is an MP3 of 128 kbit/s
     function medEstimateBytes(e) {
         const len = medOutLen(e);
-        if (e.kind === 'audio') return len * 128000 / 8;
+        if (medAsAudio(e)) return len * 128000 / 8;
         const { dw, dh } = medOutDims(e);
         const rate = e.speed < 0 ? medVideoRate(e) : medVideoRate(e, dw * dh, e.vw * e.vh);
         return len * (rate + 128000) / 8 * 1.02;
@@ -13039,7 +13042,7 @@ RemminStore.ready.then(() => {
         return out;
     }
     const medChanged = (e) => e.sel[0] > 0.05 || e.sel[1] < e.dur - 0.05 || e.mode !== 'keep' || !!e.crop || e.rot || e.flipH || e.flipV ||
-        e.speed !== 1 || e.vol !== 1 || e.fadeIn || e.fadeOut;
+        e.speed !== 1 || e.vol !== 1 || e.fadeIn || e.fadeOut || e.audioOnly;
 
     async function openMediaEditor(opts) {
         if (!opts.file && !mediaData(opts.src)) { toast(`This ${opts.kind} is not on this device yet (sync to get it)`); return; }
@@ -13100,7 +13103,7 @@ RemminStore.ready.then(() => {
         if (kind === 'audio') q('.med-audio-name').textContent = opts.name || 'Audio';
         med = {
             opts, kind, root, q, el, url, dur: 0, vw: 0, vh: 0,
-            sel: [0, 0], mode: 'keep', crop: null, aspect: 'free', rot: 0, flipH: false, flipV: false, speed: 1, vol: 1, fadeIn: 0, fadeOut: 0,
+            sel: [0, 0], mode: 'keep', crop: null, aspect: 'free', rot: 0, flipH: false, flipV: false, speed: 1, vol: 1, fadeIn: 0, fadeOut: 0, audioOnly: false,
             tool: 'trim', peaks: null, strip: null, busy: false, alive: true
         };
         const e = med;
@@ -13195,7 +13198,7 @@ RemminStore.ready.then(() => {
             b.classList.toggle('on', b.dataset.tool === e.tool);
             const k = b.dataset.tool;
             const used = (k === 'crop' && e.crop) || (k === 'rotate' && e.rot) || (k === 'flip' && (e.flipH || e.flipV)) || (k === 'speed' && e.speed !== 1) ||
-                (k === 'volume' && e.vol !== 1) || (k === 'fade' && (e.fadeIn || e.fadeOut)) || (k === 'trim' && (e.mode === 'cut' || e.sel[0] > 0.05 || e.sel[1] < e.dur - 0.05));
+                (k === 'volume' && e.vol !== 1) || (k === 'fade' && (e.fadeIn || e.fadeOut)) || (k === 'audio' && e.audioOnly) || (k === 'trim' && (e.mode === 'cut' || e.sel[0] > 0.05 || e.sel[1] < e.dur - 0.05));
             b.classList.toggle('used', !!used);
         });
         const p = q('.med-panel');
@@ -13226,6 +13229,12 @@ RemminStore.ready.then(() => {
             p.innerHTML = `<div class="med-row"><span class="med-lbl">Fade in</span><input class="med-slider" data-k="fadeIn" type="range" min="0" max="${max}" step="0.5" value="${Math.min(max, e.fadeIn)}"><span class="med-val">${e.fadeIn ? `${e.fadeIn} s` : 'off'}</span></div>` +
                 `<div class="med-row"><span class="med-lbl">Fade out</span><input class="med-slider" data-k="fadeOut" type="range" min="0" max="${max}" step="0.5" value="${Math.min(max, e.fadeOut)}"><span class="med-val">${e.fadeOut ? `${e.fadeOut} s` : 'off'}</span></div>` +
                 `<div class="med-hint">${e.kind === 'video' ? 'The picture comes up from black / goes to black, and the sound gets louder / softer.' : 'The sound gets louder at the start / softer at the end.'} Press ▶ to hear${e.kind === 'video' ? ' and see' : ''} it.</div>`;
+        } else if (e.tool === 'audio') {
+            p.innerHTML = `<div class="med-row"><button type="button" class="med-chip${e.audioOnly ? '' : ' on'}" data-audio="0">🎬 Video</button>` +
+                `<button type="button" class="med-chip${e.audioOnly ? ' on' : ''}" data-audio="1">🎵 Audio only (MP3)</button></div>` +
+                `<div class="med-hint">${e.audioOnly
+                    ? `Only the sound is kept, as an MP3. Trim, speed, volume and fade still count; crop, rotate and flip don't.${e.opts.audioOk ? '' : ' Here it can only be downloaded (⬇ Download); in the File Drive it can also be saved.'}`
+                    : 'Make an MP3 of the sound of this video (for example music or a talk), without the picture.'}</div>`;
         }
         medInfo(e);
         medPlaceSel(e);
@@ -13236,7 +13245,8 @@ RemminStore.ready.then(() => {
         const { q } = e;
         const len = medOutLen(e);
         let dims = '';
-        if (e.kind === 'video' && e.vw) {
+        if (e.audioOnly) dims = ' · 🎵 MP3';
+        else if (e.kind === 'video' && e.vw) {
             const { dw, dh } = medOutDims(e);
             dims = e.rot % 180 ? ` · ${dh}×${dw}` : ` · ${dw}×${dh}`;
         }
@@ -13246,7 +13256,8 @@ RemminStore.ready.then(() => {
         q('.med-info').textContent = `Result: ${medFmt(len)}${dims}${size}${medChanged(e) ? '' : ' (nothing changed yet)'}`;
         q('.med-info').classList.toggle('over', !!max && est > max);
         q('.med-info').classList.toggle('fits', !!max && est <= max);
-        q('.med-save').disabled = !medChanged(e) || len < 0.1;
+        q('.med-save').disabled = !medChanged(e) || len < 0.1 || (e.audioOnly && !e.opts.audioOk);
+        q('.med-save').title = e.audioOnly && !e.opts.audioOk ? 'Audio only can not be placed here: use ⬇ Download (or edit it in the File Drive)' : '';
         if (q('.med-copy')) q('.med-copy').disabled = q('.med-save').disabled;
         q('.med-download').disabled = len < 0.1;
     }
@@ -13311,7 +13322,7 @@ RemminStore.ready.then(() => {
         q('.med-cancel').addEventListener('click', () => closeMediaEditor());
         q('.med-backdrop').addEventListener('click', () => closeMediaEditor());
         q('.med-reset').addEventListener('click', () => {
-            Object.assign(e, { sel: [0, e.dur], mode: 'keep', crop: null, aspect: 'free', rot: 0, flipH: false, flipV: false, speed: 1, vol: 1, fadeIn: 0, fadeOut: 0 });
+            Object.assign(e, { sel: [0, e.dur], mode: 'keep', crop: null, aspect: 'free', rot: 0, flipH: false, flipV: false, speed: 1, vol: 1, fadeIn: 0, fadeOut: 0, audioOnly: false });
             medRender(e);
         });
         root.querySelectorAll('.med-tool').forEach((b) => b.addEventListener('click', () => {
@@ -13337,6 +13348,7 @@ RemminStore.ready.then(() => {
                 if (e.speed < 0 && !wasRev) medRevToEnd(e);
             }
             else if (b.dataset.mute) e.vol = e.vol === 0 ? 1 : 0;
+            else if (b.dataset.audio) e.audioOnly = b.dataset.audio === '1';
             else return;
             medRender(e);
         });
@@ -13496,11 +13508,11 @@ RemminStore.ready.then(() => {
             medRevStop(e);
             root.classList.add('busy');
             let out = null;
-            try { out = e.kind === 'video' ? await medExportVideo(e) : await medExportAudio(e); }
+            try { out = medAsAudio(e) ? await medExportAudio(e) : await medExportVideo(e); }
             catch (err) {
                 if (!(err && err.message === 'cancelled')) console.error('Media editor:', err);
                 // (the reason in the message, so it can be told / fixed)
-                toast(err && err.message === 'cancelled' ? 'Stopped' : `Could not make the ${e.kind}${err && err.message === 'unsupported' ? ' in this browser' : err && err.message ? `: ${err.message}` : ''}`);
+                toast(err && err.message === 'cancelled' ? 'Stopped' : `Could not make the ${medAsAudio(e) ? 'audio' : e.kind}${err && err.message === 'unsupported' ? ' in this browser' : err && err.message ? `: ${err.message}` : ''}`);
             }
             e.busy = false;
             root.classList.remove('busy');
@@ -13511,7 +13523,7 @@ RemminStore.ready.then(() => {
         };
         q('.med-save').addEventListener('click', () => make((out) => {
             if (e.opts.onSave(out, { dur: medOutLen(e) }) === false) return false;
-            if (!e.opts.file) toast(`${e.kind === 'video' ? 'Video' : 'Audio'} saved (${mbOf(out).toFixed(2)} MB)`);
+            if (!e.opts.file) toast(`${medAsAudio(e) ? 'Audio' : 'Video'} saved (${mbOf(out).toFixed(2)} MB)`);
         }, true));
         if (q('.med-copy')) q('.med-copy').addEventListener('click', () => make((out) => { e.opts.onCopy(out, { dur: medOutLen(e) }); toast('Saved as a new file'); }, true));
         q('.med-download').addEventListener('click', () => make((out) => {
@@ -13520,7 +13532,7 @@ RemminStore.ready.then(() => {
             const blob = dataUrlToBlob(out);
             const a = document.createElement('a');
             a.href = URL.createObjectURL(blob);
-            a.download = `${(e.opts.name || e.kind).replace(/\.[a-z0-9]{2,4}$/i, '').replace(/[\\/:*?"<>|]+/g, '_')} (edited).${ext}`;
+            a.download = `${(e.opts.name || e.kind).replace(/\.[a-z0-9]{2,4}$/i, '').replace(/[\\/:*?"<>|]+/g, '_')}${e.audioOnly && !medChanged({ ...e, audioOnly: false }) ? '' : ' (edited)'}.${ext}`;
             document.body.appendChild(a); a.click(); a.remove();
             setTimeout(() => URL.revokeObjectURL(a.href), 60000);
         }));
@@ -14012,7 +14024,7 @@ RemminStore.ready.then(() => {
         const ui = compressProgress('Making the audio…', () => {});
         try {
             const buf = e.buffer || await medDecodeAudio(e);
-            if (!buf) throw new Error('this browser cannot read the sound of this file');
+            if (!buf) throw new Error(e.kind === 'video' ? 'this video has no sound (or this browser cannot read it)' : 'this browser cannot read the sound of this file');
             ui.set(0.2);
             const total = medOutLen(e);
             const sr = buf.sampleRate;
@@ -18374,6 +18386,7 @@ RemminStore.ready.then(() => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'Video editor: 🎵 Audio only makes an MP3 of the sound of a video (trim, speed, volume and fade still count); download it anywhere, or save it in the File Drive (also when uploading a too big video)',
         'GitHub sync: no more "Sorry, your input was too large to process" for files above about 40 MB: a big file is stored on GitHub in parts of 30 MB (update Remmin on every device)',
         'File Drive: a video or audio that is too big can also be cut in the editor (✂️ Edit / cut), which shows live about how many MB it becomes before you upload it; the editor shows the expected size everywhere',
         'File Drive: files up to 95 MB (was 50 MB); a video, audio or picture that is bigger can be compressed to fit, also with Upload, drag and drop or paste',

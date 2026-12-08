@@ -3122,6 +3122,8 @@ audio.med-video { display: none; }
 .med-hint { font-size: 12px; color: var(--text-dim); line-height: 1.5; }
 .med-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; border-top: 1px solid var(--border); padding-top: 10px; }
 .med-info { margin-right: auto; font-size: 13px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.med-info.over { color: #e5534b; font-weight: 600; }
+.med-info.fits { color: #3fb950; }
 .med-foot .btn:disabled { opacity: .45; cursor: default; }
 @media (max-width: 760px) {
     .med-window { inset: 0; border-radius: 0; padding: 10px; gap: 8px; }

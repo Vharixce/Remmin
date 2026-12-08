@@ -11376,18 +11376,23 @@ RemminStore.ready.then(() => {
         if (/^image\//.test(file.type) && !/svg/i.test(file.type)) return 'picture';
         return '';
     }
-    // compress a too big video / audio / picture to a size you choose, so it fits in the File Drive; null = not added
+    // a too big video / audio / picture: compress it to a size you choose, or (video / audio) cut it yourself in the
+    // editor, so it fits in the File Drive; null = not added
     async function drvFitMedia(file, kind) {
         const mb = file.size / 1048576;
         const Kind = kind[0].toUpperCase() + kind.slice(1);
         const suggest = Math.min(80, Math.floor(FILE_MAX_MB * 0.85));
+        const canEdit = kind === 'video' || kind === 'audio';
         const answer = await askDialog({
             title: `${Kind} too big`,
             message: `${file.name} is ${mb.toFixed(1)} MB (max ${FILE_MAX_MB} MB for one file). Compress it so it fits: how many MB may it be? (less than ${FILE_MAX_MB})`
-                + (kind === 'picture' ? (/gif$/i.test(file.type) ? ' A GIF stops moving when it is compressed.' : '') : ` This can take about as long as the ${kind} lasts; keep this tab open.`),
+                + (kind === 'picture' ? (/gif$/i.test(file.type) ? ' A GIF stops moving when it is compressed.' : '') : ` This can take about as long as the ${kind} lasts; keep this tab open.`)
+                + (canEdit ? ` Or press "Edit / cut" to cut it shorter yourself: you see how many MB it becomes before you upload it.` : ''),
             input: String(suggest),
-            okLabel: 'Compress'
+            okLabel: 'Compress',
+            altLabel: canEdit ? '✂️ Edit / cut' : null
         });
+        if (answer === 'alt') return drvEditToFit(file, kind);
         if (answer === null || answer === false) return null;
         const target = parseFloat(String(answer).replace(',', '.'));
         if (!Number.isFinite(target) || target <= 0 || target >= FILE_MAX_MB) { toast(`Enter a number of MB below ${FILE_MAX_MB}, for example ${suggest}`); return null; }
@@ -11410,6 +11415,30 @@ RemminStore.ready.then(() => {
                 : `Could not compress ${file.name}${err && err.message === 'unsupported' ? `: this browser cannot compress ${kind === 'video' ? 'videos' : kind}` : ''}`);
             return null;
         } finally { URL.revokeObjectURL(url); }
+    }
+    // a too big video / audio in the editor (not uploaded yet): trim / cut it while the info line shows about how many
+    // MB it becomes; "Upload" makes it, and it is uploaded when it fits. Closing the editor: not added.
+    function drvEditToFit(file, kind) {
+        const max = FILE_MAX_MB * 1048576;
+        const base = file.name.replace(/\.[^.]+$/, '') || (kind === 'video' ? 'Video' : 'Audio');
+        return new Promise((resolve) => {
+            let done = false;
+            const finish = (v) => { if (!done) { done = true; resolve(v); } };
+            openMediaEditor({
+                kind, file, name: file.name, saveLabel: '⬆ Upload', maxBytes: max,
+                onSave: (out) => {
+                    const blob = dataUrlToBlob(out);
+                    if (blob.size > max) {
+                        toast(`Still ${(blob.size / 1048576).toFixed(1)} MB (max ${FILE_MAX_MB} MB): cut a bit more and press Upload again`);
+                        return false; // the editor stays open
+                    }
+                    const ext = { 'video/mp4': 'mp4', 'video/webm': 'webm', 'audio/mpeg': 'mp3', 'audio/aac': 'aac', 'audio/ogg': 'ogg', 'audio/wav': 'wav', 'audio/mp4': 'm4a', 'audio/webm': 'weba' }[blob.type.split(';')[0]]
+                        || (kind === 'video' ? 'mp4' : 'mp3');
+                    finish(new File([blob], `${base}.${ext}`, { type: blob.type }));
+                },
+                onClose: () => { if (!done) toast(`${file.name} was not uploaded`); finish(null); }
+            }).then(() => { if (!med) finish(null); }); // (the editor could not open it)
+        });
     }
     let drvBusy = false;
     // opts.copied: the files were copied from the note (+ the message says so, with a button to the File Drive)
@@ -12936,7 +12965,10 @@ RemminStore.ready.then(() => {
      * Trim (keep the selected part, or cut it out), crop (free or a fixed shape), rotate, flip, speed, volume and
      * fade in / out. A video is made by playing the chosen part(s) into a recording (that takes about as long as the
      * result); audio is made at once.
-     * opts: { kind: 'video' | 'audio', src: 'media:…', name, onSave(dataUrl, { dur }), onCopy?(dataUrl, { dur }) } */
+     * opts: { kind: 'video' | 'audio', src: 'media:…', name, onSave(dataUrl, { dur }), onCopy?(dataUrl, { dur }) }
+     *   or file (a File not uploaded yet) instead of src; saveLabel: the text of Save; maxBytes: the result may be at most
+     *   this big (the info line shows the expected size against it); onClose(): when the editor closes (saved or not).
+     *   onSave returning false keeps the editor open. */
     const MED_TOOLS = {
         video: [['trim', '✂', 'Trim'], ['crop', '⛶', 'Crop'], ['rotate', '⟳', 'Rotate'], ['flip', '⇋', 'Flip'], ['speed', '⏩', 'Speed'], ['volume', '🔊', 'Volume'], ['fade', '◢', 'Fade']],
         audio: [['trim', '✂', 'Trim'], ['speed', '⏩', 'Speed'], ['volume', '🔊', 'Volume'], ['fade', '◢', 'Fade']]
@@ -12959,6 +12991,28 @@ RemminStore.ready.then(() => {
         return (e.mode === 'keep' ? [[a, b]] : [[0, a], [b, e.dur]]).filter(([x, y]) => y - x > 0.05);
     };
     const medOutLen = (e) => medSegments(e).reduce((t, [a, b]) => t + b - a, 0) / Math.abs(e.speed);
+    // the bytes of the original (a file that is not uploaded yet, or one in the media store)
+    const medSrcBytes = (e) => (e.opts.file ? e.opts.file.size : (mediaData(e.opts.src) || '').length * 0.75);
+    // the size of the made video (before turning it): the crop, at most 1920 on its long side
+    function medOutDims(e, vw = e.vw, vh = e.vh) {
+        const cr = e.crop || { x: 0, y: 0, w: 1, h: 1 };
+        const sw = Math.max(2, Math.round(cr.w * vw)), sh = Math.max(2, Math.round(cr.h * vh));
+        const k = Math.min(1, 1920 / Math.max(sw, sh));
+        return { sw, sh, dw: Math.max(2, Math.round(sw * k / 2) * 2), dh: Math.max(2, Math.round(sh * k / 2) * 2) };
+    }
+    // the bitrate of the made video: about that of the original (1 – 6 Mbit/s), less when only a part of the picture is kept
+    function medVideoRate(e, outPx, srcPx) {
+        const base = Math.max(1000000, Math.min(6000000, medSrcBytes(e) * 8 / (e.dur || 1)));
+        return Math.round(base * (outPx && srcPx ? Math.min(1, outPx / srcPx + 0.2) : 1));
+    }
+    // about how big the result will be (bytes): a video gets its bitrate + 128 kbit/s sound, audio is an MP3 of 128 kbit/s
+    function medEstimateBytes(e) {
+        const len = medOutLen(e);
+        if (e.kind === 'audio') return len * 128000 / 8;
+        const { dw, dh } = medOutDims(e);
+        const rate = e.speed < 0 ? medVideoRate(e) : medVideoRate(e, dw * dh, e.vw * e.vh);
+        return len * (rate + 128000) / 8 * 1.02;
+    }
     // where a moment of the original ends up in the result (in seconds of the result)
     function medOutTime(e, t) {
         const segs = e.speed < 0 ? medSegments(e).slice().reverse() : medSegments(e);
@@ -12989,10 +13043,10 @@ RemminStore.ready.then(() => {
         e.speed !== 1 || e.vol !== 1 || e.fadeIn || e.fadeOut;
 
     async function openMediaEditor(opts) {
-        const data = mediaData(opts.src);
-        if (!data) { toast(`This ${opts.kind} is not on this device yet (sync to get it)`); return; }
+        if (!opts.file && !mediaData(opts.src)) { toast(`This ${opts.kind} is not on this device yet (sync to get it)`); return; }
         if (med) closeMediaEditor(true);
-        const url = await mediaUrl(opts.src);
+        // opts.file: a file that is not uploaded yet (it was too big): it is read straight from the disk
+        const url = opts.file ? URL.createObjectURL(opts.file) : await mediaUrl(opts.src);
         const kind = opts.kind;
         const root = document.createElement('div');
         root.className = `med med-${kind}`;
@@ -13033,11 +13087,12 @@ RemminStore.ready.then(() => {
                     <button type="button" class="btn med-download" title="Make it and download it">⬇ Download</button>
                     ${opts.onCopy ? '<button type="button" class="btn med-copy" title="Keep the original and add the edited one as a new file">Save as copy</button>' : ''}
                     <button type="button" class="btn med-cancel">Cancel</button>
-                    <button type="button" class="btn btn-primary med-save">Save</button>
+                    <button type="button" class="btn btn-primary med-save"></button>
                 </div>
             </div>`;
         document.body.appendChild(root);
         const q = (s) => root.querySelector(s);
+        q('.med-save').textContent = opts.saveLabel || 'Save';
         const el = q('.med-video');
         el.src = url;
         el.preload = 'auto';
@@ -13123,10 +13178,12 @@ RemminStore.ready.then(() => {
         e.el.pause();
         e.el.removeAttribute('src');
         if (e.previewUrl) URL.revokeObjectURL(e.previewUrl);
+        if (e.opts.file) URL.revokeObjectURL(e.url);
         e.root.remove();
         document.removeEventListener('keydown', e.onKey, true);
         window.removeEventListener('resize', e.onResize);
         med = null;
+        if (e.opts.onClose) e.opts.onClose();
     }
 
     // the panel of the chosen tool, the selection, the info line
@@ -13171,21 +13228,28 @@ RemminStore.ready.then(() => {
                 `<div class="med-row"><span class="med-lbl">Fade out</span><input class="med-slider" data-k="fadeOut" type="range" min="0" max="${max}" step="0.5" value="${Math.min(max, e.fadeOut)}"><span class="med-val">${e.fadeOut ? `${e.fadeOut} s` : 'off'}</span></div>` +
                 `<div class="med-hint">${e.kind === 'video' ? 'The picture comes up from black / goes to black, and the sound gets louder / softer.' : 'The sound gets louder at the start / softer at the end.'} Press ▶ to hear${e.kind === 'video' ? ' and see' : ''} it.</div>`;
         }
-        // what comes out
+        medInfo(e);
+        medPlaceSel(e);
+        medPreviewLook(e);
+    }
+    // what comes out: its length, size and about how many MB (also live while dragging the selection)
+    function medInfo(e) {
+        const { q } = e;
         const len = medOutLen(e);
         let dims = '';
         if (e.kind === 'video' && e.vw) {
-            let w = Math.round((e.crop ? e.crop.w : 1) * e.vw), h = Math.round((e.crop ? e.crop.h : 1) * e.vh);
-            if (e.rot % 180) [w, h] = [h, w];
-            const k = Math.min(1, 1920 / Math.max(w, h));
-            dims = ` · ${Math.round(w * k / 2) * 2}×${Math.round(h * k / 2) * 2}`;
+            const { dw, dh } = medOutDims(e);
+            dims = e.rot % 180 ? ` · ${dh}×${dw}` : ` · ${dw}×${dh}`;
         }
-        q('.med-info').textContent = `Result: ${medFmt(len)}${dims}${medChanged(e) ? '' : ' (nothing changed yet)'}`;
+        // about how many MB it becomes (live, while trimming): against the most it may be, when there is one
+        const est = medEstimateBytes(e), max = e.opts.maxBytes || 0;
+        const size = ` · ≈ ${(est / 1048576).toFixed(1)} MB${max ? ` (max ${Math.round(max / 1048576)} MB${est > max ? ': cut more' : ''})` : ''}`;
+        q('.med-info').textContent = `Result: ${medFmt(len)}${dims}${size}${medChanged(e) ? '' : ' (nothing changed yet)'}`;
+        q('.med-info').classList.toggle('over', !!max && est > max);
+        q('.med-info').classList.toggle('fits', !!max && est <= max);
         q('.med-save').disabled = !medChanged(e) || len < 0.1;
         if (q('.med-copy')) q('.med-copy').disabled = q('.med-save').disabled;
         q('.med-download').disabled = len < 0.1;
-        medPlaceSel(e);
-        medPreviewLook(e);
     }
     // the selection on the timeline
     function medPlaceSel(e) {
@@ -13362,6 +13426,7 @@ RemminStore.ready.then(() => {
                 medPlaceSel(e);
                 q('.med-start').value = medFmt(e.sel[0]);
                 q('.med-end').value = medFmt(e.sel[1]);
+                medInfo(e);
             };
             const up = () => {
                 tl.removeEventListener('pointermove', move);
@@ -13441,10 +13506,14 @@ RemminStore.ready.then(() => {
             e.busy = false;
             root.classList.remove('busy');
             if (!out || !e.alive) return;
-            try { then(out); } catch (err) { console.error(err); toast(`The ${e.kind} was made, but could not be placed in the note`); }
-            if (close && med === e) closeMediaEditor(true);
+            let keep = false;
+            try { keep = then(out) === false; } catch (err) { console.error(err); toast(`The ${e.kind} was made, but could not be placed in the note`); }
+            if (close && !keep && med === e) closeMediaEditor(true);
         };
-        q('.med-save').addEventListener('click', () => make((out) => { e.opts.onSave(out, { dur: medOutLen(e) }); toast(`${e.kind === 'video' ? 'Video' : 'Audio'} saved (${mbOf(out).toFixed(2)} MB)`); }, true));
+        q('.med-save').addEventListener('click', () => make((out) => {
+            if (e.opts.onSave(out, { dur: medOutLen(e) }) === false) return false;
+            if (!e.opts.file) toast(`${e.kind === 'video' ? 'Video' : 'Audio'} saved (${mbOf(out).toFixed(2)} MB)`);
+        }, true));
         if (q('.med-copy')) q('.med-copy').addEventListener('click', () => make((out) => { e.opts.onCopy(out, { dur: medOutLen(e) }); toast('Saved as a new file'); }, true));
         q('.med-download').addEventListener('click', () => make((out) => {
             const mime = (/^data:([^;,]+)/.exec(out) || [])[1] || '';
@@ -13547,8 +13616,7 @@ RemminStore.ready.then(() => {
             await ac.resume();
         } catch (_) { v.muted = true; }
         // about the quality of the original
-        const bytes = (mediaData(e.opts.src) || '').length * 0.75;
-        const rate = Math.round(Math.max(1000000, Math.min(6000000, bytes * 8 / e.dur)) * Math.min(1, (dw * dh) / ((vw * vh) || 1) + 0.2));
+        const rate = medVideoRate(e, dw * dh, vw * vh);
         const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: rate, audioBitsPerSecond: 128000 });
         const chunks = [];
         rec.ondataavailable = (ev) => { if (ev.data && ev.data.size) chunks.push(ev.data); };
@@ -13676,7 +13744,7 @@ RemminStore.ready.then(() => {
                 // the bytes: from the address of the editor, otherwise straight from the store
                 let raw = null;
                 try { raw = await (await fetch(e.url)).arrayBuffer(); } catch (_) { raw = null; }
-                if (!raw || !raw.byteLength) { try { raw = await dataUrlToBlob(mediaData(e.opts.src)).arrayBuffer(); } catch (_) { raw = null; } }
+                if (!raw || !raw.byteLength) { try { raw = await (e.opts.file || dataUrlToBlob(mediaData(e.opts.src))).arrayBuffer(); } catch (_) { raw = null; } }
                 if (!raw) return null;
                 // read without a sound device first (an offline context), then with a normal one
                 // (a copy each time: reading can take the bytes away)
@@ -13810,8 +13878,7 @@ RemminStore.ready.then(() => {
             gain.connect(dest);
             dest.stream.getAudioTracks().forEach((t) => stream.addTrack(t));
         }
-        const bytes = (mediaData(e.opts.src) || '').length * 0.75;
-        const rate = Math.round(Math.max(1000000, Math.min(6000000, bytes * 8 / e.dur)));
+        const rate = medVideoRate(e);
         const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: rate, audioBitsPerSecond: 128000 });
         const chunks = [];
         rec.ondataavailable = (ev) => { if (ev.data && ev.data.size) chunks.push(ev.data); };
@@ -18308,6 +18375,7 @@ RemminStore.ready.then(() => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-11-23.1';
     const PATCH_HISTORY = [
+        'File Drive: a video or audio that is too big can also be cut in the editor (✂️ Edit / cut), which shows live about how many MB it becomes before you upload it; the editor shows the expected size everywhere',
         'File Drive: files up to 95 MB (was 50 MB); a video, audio or picture that is bigger can be compressed to fit, also with Upload, drag and drop or paste',
         'Links: click a link to open it in Collage (sticky notes, texts) and Project items too; drag a link to another browser window or tab',
         'Alarm sound in one place: the button next to Alarm shows the sound, click it to change / test it, ✕ for the standard sound',

@@ -11113,8 +11113,7 @@ RemminStore.ready.then(() => {
      *   parent: the folder it is in (null = the top). A file is stored once in the media store (like a video),
      *   so it is saved and synced with the note. Upload with the button, by dropping files or folders on the
      *   window, or with Ctrl+V; drag an item onto a folder (or a folder in the path above) to move it. */
-    // the most for one file: GitHub Sync stores every file on its own and takes at most 100 MB per file
-    // (a little room is kept for the base64 text it is sent as)
+    // the most for one file (GitHub Sync stores a big file in parts, see GH_PART_CHARS)
     const FILE_MAX_MB = 95;
     // sel: the selected items (click; Shift+click: everything from anchor up to there; Ctrl+click: one more / less)
     // last: the item the arrow keys move from
@@ -18373,8 +18372,9 @@ RemminStore.ready.then(() => {
     // a very short summary of the latest patch; "XXX" in the broadcast text is replaced with it
     // newest first: the first line is the latest patch (shown in the broadcast), the rest is shown in its popup
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
-    const APP_BUILD = '2026-11-23.1';
+    const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'GitHub sync: no more "Sorry, your input was too large to process" for files above about 40 MB: a big file is stored on GitHub in parts of 30 MB (update Remmin on every device)',
         'File Drive: a video or audio that is too big can also be cut in the editor (✂️ Edit / cut), which shows live about how many MB it becomes before you upload it; the editor shows the expected size everywhere',
         'File Drive: files up to 95 MB (was 50 MB); a video, audio or picture that is bigger can be compressed to fit, also with Upload, drag and drop or paste',
         'Links: click a link to open it in Collage (sticky notes, texts) and Project items too; drag a link to another browser window or tab',
@@ -19683,6 +19683,13 @@ RemminStore.ready.then(() => {
         const ref = await githubRequest('GET', null, ghRepoUrl(`/git/ref/heads/${branch.split('/').map(encodeURIComponent).join('/')}`));
         return ref && ref.object ? ref.object.sha : null;
     }
+    /* GitHub refuses one upload above about 42 MB ("Sorry, your input was too large to process"), so a bigger
+     * file is stored in parts: remmin-media/<id>.part1, .part2, … and in mediaIndex { sha: null, parts: [sha, …] }.
+     * A part is GH_PART_CHARS of base64 text (a multiple of 4, so every part decodes on its own) = 30 MB. */
+    const GH_PART_CHARS = 40 * 1000 * 1000;
+    // the file names in remmin-media/ of one media file
+    const ghMediaPaths = (id, info) => (info && Array.isArray(info.parts) ? info.parts.map((_, i) => `${id}.part${i + 1}`) : [id]);
+    const ghMediaShas = (info) => (info && Array.isArray(info.parts) ? info.parts : [info && info.sha]);
     const ghMediaDir = () => { const pth = githubConfig.path || 'remmin.json'; const i = pth.lastIndexOf('/'); return `${i >= 0 ? pth.slice(0, i + 1) : ''}remmin-media`; };
     // the videos / audio of the remote file: the ones this device has are reused, the others are downloaded
     /* Pictures (since 2026-11-23) also live in remmin-media/: in remmin.json a picture is "remmin-pic:p<id>".
@@ -19712,15 +19719,22 @@ RemminStore.ready.then(() => {
         const todo = [];
         if (Object.keys(data.mediaIndex).some((id) => id[0] === 'p' && !picCache.has(id))) seedPicCache();
         Object.entries(data.mediaIndex).forEach(([id, info]) => {
-            if (!info || typeof info.sha !== 'string') return;
+            if (!info || !ghMediaShas(info).every((s) => typeof s === 'string')) return;
             const have = state.media[id] || (state.mediaGone && state.mediaGone[id]) || picCache.get(id);
             if (have && have.length === info.len) media[id] = have; else todo.push([id, info]);
         });
         for (const [k, [id, info]] of todo.entries()) {
             updateGithubStatus(`GitHub: downloading media ${k + 1}/${todo.length}…`);
-            const blob = await githubRequest('GET', null, ghRepoUrl(`/git/blobs/${info.sha}`));
-            if (blob && typeof blob.content === 'string') {
-                media[id] = `data:${info.mime || 'video/mp4'};base64,${blob.content.replace(/\s/g, '')}`;
+            const shas = ghMediaShas(info);
+            let content = '';
+            for (const [j, sha] of shas.entries()) {
+                if (shas.length > 1) updateGithubStatus(`GitHub: downloading media ${k + 1}/${todo.length} (part ${j + 1}/${shas.length})…`);
+                const blob = await githubRequest('GET', null, ghRepoUrl(`/git/blobs/${sha}`));
+                if (!blob || typeof blob.content !== 'string') { content = null; break; }
+                content += blob.content.replace(/\s/g, '');
+            }
+            if (content !== null) {
+                media[id] = `data:${info.mime || 'video/mp4'};base64,${content}`;
                 if (id[0] === 'p') picCache.set(id, media[id]);
             }
         }
@@ -19802,8 +19816,22 @@ RemminStore.ready.then(() => {
             updateGithubStatus(`GitHub: uploading media ${k + 1}/${fresh.length}…`);
             const data = all[id];
             const cut = data.indexOf(';base64,');
-            const r = await githubRequest('POST', { content: data.slice(cut + 8), encoding: 'base64' }, ghRepoUrl('/git/blobs'));
-            index[id] = { sha: r.sha, mime: data.slice(5, cut), len: data.length };
+            const b64 = data.slice(cut + 8);
+            const mime = data.slice(5, cut);
+            if (b64.length <= GH_PART_CHARS) {
+                const r = await githubRequest('POST', { content: b64, encoding: 'base64' }, ghRepoUrl('/git/blobs'));
+                index[id] = { sha: r.sha, mime, len: data.length };
+                continue;
+            }
+            // too big for one upload: in parts
+            const count = Math.ceil(b64.length / GH_PART_CHARS);
+            const parts = [];
+            for (let at = 0; at < b64.length; at += GH_PART_CHARS) {
+                updateGithubStatus(`GitHub: uploading media ${k + 1}/${fresh.length} (part ${parts.length + 1}/${count})…`);
+                const r = await githubRequest('POST', { content: b64.slice(at, at + GH_PART_CHARS), encoding: 'base64' }, ghRepoUrl('/git/blobs'));
+                parts.push(r.sha);
+            }
+            index[id] = { sha: null, parts, mime, len: data.length };
         }
         ids.forEach((id) => { if (!index[id]) index[id] = prevIndex[id]; });
         // a picture that is still "remmin-pic:" in the notes (never lose its file)
@@ -19812,8 +19840,8 @@ RemminStore.ready.then(() => {
         const payload = { updatedAt: snap.updatedAt || new Date().toISOString() };
         const fileText = `${bodyText.slice(0, -1)},"mediaIndex":${JSON.stringify(index)},"appBuild":${JSON.stringify(APP_BUILD)}}`;
         const fileBytes = new TextEncoder().encode(fileText).length;
-        if (fileBytes > 95 * 1048576) {
-            const err = new Error(`remmin.json would be ${(fileBytes / 1048576).toFixed(0)} MB (GitHub allows 100 MB per file): that is a lot of text, remove some notes or empty the Trash`);
+        if (fileBytes > 40 * 1000 * 1000) { // one upload: GitHub stops at about 42 MB (see GH_PART_CHARS)
+            const err = new Error(`remmin.json would be ${(fileBytes / 1048576).toFixed(0)} MB (GitHub takes about 40 MB in one go): that is a lot of text, remove some notes or empty the Trash`);
             err.tooBig = true;
             throw err;
         }
@@ -19823,12 +19851,19 @@ RemminStore.ready.then(() => {
         // 3) one commit with the new file, the new media files, and without the media nobody uses any more
         const dir = ghMediaDir();
         const tree = [{ path: githubConfig.path, mode: '100644', type: 'blob', sha: jsonBlob.sha }];
-        fresh.forEach((id) => tree.push({ path: `${dir}/${id}`, mode: '100644', type: 'blob', sha: index[id].sha }));
+        fresh.forEach((id) => {
+            const shas = ghMediaShas(index[id]);
+            ghMediaPaths(id, index[id]).forEach((name, i) => tree.push({ path: `${dir}/${name}`, mode: '100644', type: 'blob', sha: shas[i] }));
+        });
         const baseCommit = await githubRequest('GET', null, ghRepoUrl(`/git/commits/${parent}`));
         // remove only media files that really are there (removing a missing file makes GitHub refuse the whole sync)
         const existing = await ghMediaFiles(baseCommit.tree.sha);
         const stillUsed = new Set([...bodyText.matchAll(PIC_TOKEN_RE)].map((m) => m[1]));
-        existing.forEach((sha, name) => { if (!index[name] && !fresh.includes(name) && !stillUsed.has(name)) tree.push({ path: `${dir}/${name}`, mode: '100644', type: 'blob', sha: null }); });
+        const wanted = new Set();
+        Object.entries(index).forEach(([id, info]) => { if (info) ghMediaPaths(id, info).forEach((name) => wanted.add(name)); });
+        existing.forEach((sha, name) => {
+            if (!wanted.has(name) && !stillUsed.has(name.replace(/\.part\d+$/, ''))) tree.push({ path: `${dir}/${name}`, mode: '100644', type: 'blob', sha: null });
+        });
         const newTree = await githubRequest('POST', { base_tree: baseCommit.tree.sha, tree }, ghRepoUrl('/git/trees'));
         const commit = await githubRequest('POST', { message: `Remmin sync ${new Date().toISOString()}`, tree: newTree.sha, parents: [parent] }, ghRepoUrl('/git/commits'));
         try {

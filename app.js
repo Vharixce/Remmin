@@ -11113,7 +11113,9 @@ RemminStore.ready.then(() => {
      *   parent: the folder it is in (null = the top). A file is stored once in the media store (like a video),
      *   so it is saved and synced with the note. Upload with the button, by dropping files or folders on the
      *   window, or with Ctrl+V; drag an item onto a folder (or a folder in the path above) to move it. */
-    const FILE_MAX_MB = 50;
+    // the most for one file: GitHub Sync stores every file on its own and takes at most 100 MB per file
+    // (a little room is kept for the base64 text it is sent as)
+    const FILE_MAX_MB = 95;
     // sel: the selected items (click; Shift+click: everything from anchor up to there; Ctrl+click: one more / less)
     // last: the item the arrow keys move from
     const drv = { noteId: null, cwd: null, drag: null, sel: new Set(), anchor: null, last: null };
@@ -11367,6 +11369,48 @@ RemminStore.ready.then(() => {
     }
 
     // files: [{ file, dirs: ['folder', 'sub folder'] }] (file null: only make the folders)
+    // a file above the File Drive limit that can be made smaller: 'video' / 'audio' / 'picture' ('' = it cannot)
+    function drvMediaKind(file) {
+        if (isVideoFile(file)) return 'video';
+        if (/^audio\//.test(file.type) || /\.(mp3|m4a|aac|wav|ogg|oga|opus|flac|weba)$/i.test(file.name || '')) return 'audio';
+        if (/^image\//.test(file.type) && !/svg/i.test(file.type)) return 'picture';
+        return '';
+    }
+    // compress a too big video / audio / picture to a size you choose, so it fits in the File Drive; null = not added
+    async function drvFitMedia(file, kind) {
+        const mb = file.size / 1048576;
+        const Kind = kind[0].toUpperCase() + kind.slice(1);
+        const suggest = Math.min(80, Math.floor(FILE_MAX_MB * 0.85));
+        const answer = await askDialog({
+            title: `${Kind} too big`,
+            message: `${file.name} is ${mb.toFixed(1)} MB (max ${FILE_MAX_MB} MB for one file). Compress it so it fits: how many MB may it be? (less than ${FILE_MAX_MB})`
+                + (kind === 'picture' ? (/gif$/i.test(file.type) ? ' A GIF stops moving when it is compressed.' : '') : ` This can take about as long as the ${kind} lasts; keep this tab open.`),
+            input: String(suggest),
+            okLabel: 'Compress'
+        });
+        if (answer === null || answer === false) return null;
+        const target = parseFloat(String(answer).replace(',', '.'));
+        if (!Number.isFinite(target) || target <= 0 || target >= FILE_MAX_MB) { toast(`Enter a number of MB below ${FILE_MAX_MB}, for example ${suggest}`); return null; }
+        const bytes = target * 1048576;
+        const base = file.name.replace(/\.[^.]+$/, '') || Kind;
+        const url = URL.createObjectURL(file);
+        try {
+            let data;
+            if (kind === 'video') data = await compressVideoToBytes(url, bytes, file.name);
+            else if (kind === 'audio') data = await compressAudioUrl(url, { targetBytes: bytes, label: file.name });
+            else data = await compressPictureData(await blobToDataUrl(file), { targetBytes: bytes });
+            if (!data) throw new Error('failed');
+            const blob = dataUrlToBlob(data);
+            if (blob.size > FILE_MAX_MB * 1048576) { toast(`${file.name} is still too big after compressing (${(blob.size / 1048576).toFixed(1)} MB)`); return null; }
+            const ext = (blob.type.split('/')[1] || 'bin').replace(/^jpeg$/, 'jpg').replace(/^mpeg$/, 'mp3').replace(/^quicktime$/, 'mov').replace(/[^a-z0-9].*$/i, '');
+            toast(`${file.name}: ${mb.toFixed(1)} MB → ${(blob.size / 1048576).toFixed(1)} MB`);
+            return new File([blob], `${base}.${ext}`, { type: blob.type });
+        } catch (err) {
+            toast(err && err.message === 'cancelled' ? 'Compressing stopped'
+                : `Could not compress ${file.name}${err && err.message === 'unsupported' ? `: this browser cannot compress ${kind === 'video' ? 'videos' : kind}` : ''}`);
+            return null;
+        } finally { URL.revokeObjectURL(url); }
+    }
     let drvBusy = false;
     // opts.copied: the files were copied from the note (+ the message says so, with a button to the File Drive)
     async function driveUpload(items, parent = drv.cwd, opts = {}) {
@@ -11390,10 +11434,17 @@ RemminStore.ready.then(() => {
         const big = [];
         let added = 0;
         try {
-            for (const [i, { file, dirs }] of items.entries()) {
-                const folder = ensure(dirs || []);
+            for (const [i, item] of items.entries()) {
+                let { file } = item;
+                const folder = ensure(item.dirs || []);
                 if (!file) continue;
-                if (file.size > FILE_MAX_MB * 1048576) { big.push(file.name); continue; }
+                if (file.size > FILE_MAX_MB * 1048576) {
+                    const kind = drvMediaKind(file);
+                    if (!kind) { big.push(file.name); continue; }
+                    const fit = await drvFitMedia(file, kind);
+                    if (!fit) continue; // not compressed (cancelled / failed: the message was shown)
+                    file = fit;
+                }
                 if (real.length > 1) toast(`Uploading ${Math.min(real.length, added + big.length + 1)} of ${real.length}: ${file.name}`);
                 let data;
                 try { data = String(await blobToDataUrl(file)); } catch (_) { toast(`Could not read ${file.name}`); continue; }
@@ -11410,7 +11461,7 @@ RemminStore.ready.then(() => {
         } finally { drvBusy = false; }
         touch(note);
         renderDrive();
-        if (big.length) toast(`Too big (more than ${FILE_MAX_MB} MB): ${big.join(', ')}`);
+        if (big.length) toast(`Too big (more than ${FILE_MAX_MB} MB; only videos, audio and pictures can be compressed): ${big.join(', ')}`);
         else if (added && opts.copied) {
             toast(`📁 ${added === 1 ? `"${real[0].file.name}" copied` : `${added} files copied`} to the File Drive`,
                 state.prefs.mode === 'files' ? undefined : { label: 'Open', onClick: () => setMode('files') });
@@ -11758,35 +11809,8 @@ RemminStore.ready.then(() => {
     $('driveDownloadAll').addEventListener('click', driveDownloadAll);
 
     /* ---- "+ Add" in the File Drive: the same menu as in Text, Collage and Draw (see addMenu) ---- */
-    // a video above the File Drive limit: compress it so it fits (phones film big videos)
-    async function drvFitVideo(file) {
-        if (file.size <= FILE_MAX_MB * 1048576 || !isVideoFile(file)) return file;
-        const answer = await askDialog({
-            title: 'Video too big',
-            message: `${file.name} is ${(file.size / 1048576).toFixed(1)} MB (max ${FILE_MAX_MB} MB for one file). Compress it so it fits: how many MB may it be? (less than ${FILE_MAX_MB}) This takes about as long as the video lasts; keep this tab open.`,
-            input: '40',
-            okLabel: 'Compress'
-        });
-        if (answer === null || answer === false) return null;
-        const target = parseFloat(String(answer).replace(',', '.'));
-        if (!Number.isFinite(target) || target <= 0 || target >= FILE_MAX_MB) { toast(`Enter a number of MB below ${FILE_MAX_MB}, for example 40`); return null; }
-        const url = URL.createObjectURL(file);
-        try {
-            const blob = dataUrlToBlob(await compressVideoToBytes(url, target * 1048576, file.name));
-            if (blob.size > FILE_MAX_MB * 1048576) { toast(`${file.name} is still too big after compressing`); return null; }
-            return new File([blob], `${file.name.replace(/\.[^.]+$/, '') || 'Video'}.${/mp4/i.test(blob.type) ? 'mp4' : 'webm'}`, { type: blob.type });
-        } catch (err) {
-            toast(err && err.message === 'cancelled' ? 'Compressing stopped' : `Could not compress ${file.name}${err && err.message === 'unsupported' ? ': this browser cannot compress videos' : ''}`);
-            return null;
-        } finally { URL.revokeObjectURL(url); }
-    }
     async function driveAddFiles(files) {
-        const out = [];
-        for (const f of files) {
-            const file = await drvFitVideo(f);
-            if (file) out.push({ file, dirs: [] });
-        }
-        if (out.length) driveUpload(out);
+        if (files.length) driveUpload(files.map((file) => ({ file, dirs: [] })));
     }
     function driveAddGif() {
         openGifPicker(async (url) => {
@@ -18284,6 +18308,7 @@ RemminStore.ready.then(() => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-11-23.1';
     const PATCH_HISTORY = [
+        'File Drive: files up to 95 MB (was 50 MB); a video, audio or picture that is bigger can be compressed to fit, also with Upload, drag and drop or paste',
         'Links: click a link to open it in Collage (sticky notes, texts) and Project items too; drag a link to another browser window or tab',
         'Alarm sound in one place: the button next to Alarm shows the sound, click it to change / test it, ✕ for the standard sound',
         'Video: ⏰ "Use its sound as alarm sound of this note"',

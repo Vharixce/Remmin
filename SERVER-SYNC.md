@@ -17,6 +17,7 @@ Set these environment variables on the host:
 | `SYNC_TOKEN` | a long secret (at least 16 characters). Running the script without it prints a random one you can use. |
 | `DATA_DIR` | the folder on the persistent disk, e.g. `/data` |
 | `ALLOW_ORIGIN` | optional: `https://vharixce.github.io` so only your Remmin site may sync |
+| `MAX_MB` | optional: the largest sync file the server accepts, in MB (default 400). Videos and files are inside it, so a big File Drive needs room. |
 
 Start command: `node scripts/remmin-sync-server.js`
 

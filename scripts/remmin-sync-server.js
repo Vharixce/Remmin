@@ -29,7 +29,8 @@ const PORT = Number(process.env.PORT) || 8787;
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data'));
 const ALLOW_ORIGIN = process.env.ALLOW_ORIGIN || '*';
 const FILE = path.join(DATA_DIR, 'remmin.json');
-const MAX_BYTES = 50 * 1024 * 1024; // drawings and voice notes can make the file big
+// the whole remmin.json, with all videos / audio / files in it (MAX_MB to change it; Node reads up to ~500 MB of text)
+const MAX_BYTES = (Number(process.env.MAX_MB) || 400) * 1024 * 1024;
 
 if (TOKEN.length < 16) {
     console.error('Set SYNC_TOKEN to a secret of at least 16 characters, e.g.:');

@@ -2183,13 +2183,30 @@ RemminStore.ready.then(() => {
         const cut = data.indexOf(';base64,');
         const mime = data.slice(5, cut).split(';')[0] || 'application/octet-stream';
         const b64 = data.slice(cut + 8);
+        if (typeof Uint8Array.fromBase64 === 'function') { // (built into newer browsers: much faster)
+            try { return new Blob([Uint8Array.fromBase64(b64)], { type: mime }); } catch (_) { /* below */ }
+        }
         const parts = [];
         const step = 4 * 1024 * 1024; // a multiple of 4
-        for (let i = 0; i < b64.length; i += step) {
-            const bin = atob(b64.slice(i, i + step));
-            const u = new Uint8Array(bin.length);
-            for (let j = 0; j < bin.length; j++) u[j] = bin.charCodeAt(j);
-            parts.push(u);
+        for (let i = 0; i < b64.length; i += step) parts.push(b64ChunkBytes(b64.slice(i, i + step)));
+        return new Blob(parts, { type: mime });
+    }
+    function b64ChunkBytes(chunk) {
+        const bin = atob(chunk);
+        const u = new Uint8Array(bin.length);
+        for (let j = 0; j < bin.length; j++) u[j] = bin.charCodeAt(j);
+        return u;
+    }
+    // the same, for big files (a video of tens of MB): in pieces, so the page keeps responding in between
+    async function dataUrlToBlobAsync(data) {
+        const cut = data.indexOf(';base64,');
+        if (data.length < 4 * 1048576 || typeof Uint8Array.fromBase64 === 'function') return dataUrlToBlob(data);
+        const mime = data.slice(5, cut).split(';')[0] || 'application/octet-stream';
+        const parts = [];
+        const step = 1024 * 1024; // a multiple of 4
+        for (let i = cut + 8; i < data.length; i += step) {
+            parts.push(b64ChunkBytes(data.slice(i, i + step)));
+            await new Promise((r) => setTimeout(r, 0));
         }
         return new Blob(parts, { type: mime });
     }
@@ -2201,7 +2218,7 @@ RemminStore.ready.then(() => {
         const id = ref.slice(6);
         const c = mediaUrls.get(id);
         if (c && c.len === data.length) return c.url;
-        const blob = dataUrlToBlob(data);
+        const blob = await dataUrlToBlobAsync(data);
         const again = mediaUrls.get(id);
         if (again && again.len === data.length) return again.url;
         if (again) URL.revokeObjectURL(again.url);
@@ -5935,7 +5952,12 @@ RemminStore.ready.then(() => {
         const i = minis.indexOf(m);
         if (i < 0) return;
         if (m.replacing) { const o = m.replacing; m.replacing = null; closeMiniPlayer(o); }
-        if (m.media) { m.media.pause(); m.media.removeAttribute('src'); }
+        m.closed = true;
+        if (m.media) {
+            m.media.pause();
+            m.media.removeAttribute('src');
+            try { m.media.load(); } catch (_) { /* ignore */ } // (really stops it: without this a video that was still loading could start anyway)
+        }
         miniSave(m);
         m.box.remove();
         minis.splice(i, 1);
@@ -6482,6 +6504,7 @@ RemminStore.ready.then(() => {
             body.appendChild(media);
             if (r && r.muted) media.muted = true;
             const start = () => {
+                if (m.closed || m.stepping) return; // (closed, or already going to the next one, before it had loaded)
                 const at = r ? Number(r.t) || 0 : from;
                 if (at) { try { media.currentTime = at; } catch (_) { /* ignore */ } }
                 if (!r) media.play().catch(() => { /* the ▶ in the window still works */ });
@@ -6510,6 +6533,7 @@ RemminStore.ready.then(() => {
             if (view && Number(r.font) > 0) view.style.fontSize = `${Math.max(9, Math.min(24, r.font))}px`;
         }
         if (old) {
+            old.next = m;
             box.style.width = `${old.box.offsetWidth}px`;
             box.style.left = old.box.style.left;
             box.style.top = old.box.style.top;
@@ -6518,7 +6542,14 @@ RemminStore.ready.then(() => {
         minis.push(m);
         miniFit(m);
         // the window it takes the place of goes as soon as this one shows
-        const replaced = () => { if (m.replacing) { const o = m.replacing; m.replacing = null; closeMiniPlayer(o); } };
+        const replaced = () => {
+            if (!m.replacing) return;
+            const o = m.replacing;
+            m.replacing = null;
+            const wasActive = miniActive === o;
+            closeMiniPlayer(o);
+            if (wasActive && minis.includes(m)) showMiniCtx(m); // (its options, and ← →, stay with this window)
+        };
         if (r) { const view = body.querySelector('.mini-textview'); if (view && r.scroll) view.scrollTop = r.scroll; }
         if ((kind === 'text' || kind === 'stopwatch') && !r) miniOnScreen(box);
         // a picture / video: only shown once its size is known, so it opens in its own shape right away
@@ -6641,6 +6672,7 @@ RemminStore.ready.then(() => {
     const drvMiniNav = (f) => (drv.noteId ? { from: 'drive', note: drv.noteId, folder: f.parent || null } : null);
     // dir: 1 the next one, -1 the previous one (after the last comes the first again)
     async function miniStep(m, dir) {
+        while (m && m.next && minis.includes(m.next)) m = m.next; // (the old window was clicked while the new one was still loading)
         if (!m || !m.nav || m.stepping || !minis.includes(m) || !dir) return;
         const list = miniNavList(m.nav);
         const n = list.length;
@@ -6652,12 +6684,18 @@ RemminStore.ready.then(() => {
         if (j === i) return;
         const next = list[j];
         m.stepping = true;
+        // this one stops right away (a YouTube / Vimeo video too), not only when the next one shows
         const was = m.media && !m.media.paused;
         if (m.media) m.media.pause();
+        const frame = m.box.querySelector('.mini-body iframe');
+        const frameSrc = frame && frame.getAttribute('src');
+        if (frame) frame.setAttribute('src', 'about:blank');
         const nm = await openMiniPlayer(next.kind, next.src, { name: next.name, loop: next.loop, volume: next.volume, nav: m.nav, navAt: j, replace: m });
         if (!nm) { // (could not open it: this one stays)
             m.stepping = false;
-            if (was && minis.includes(m)) m.media.play().catch(() => {});
+            if (!minis.includes(m)) return;
+            if (frame) frame.setAttribute('src', frameSrc);
+            if (was) m.media.play().catch(() => {});
         }
     }
     // a phone: swipe left = the next one, right = the previous one (not over the controls at the bottom of a video, nor audio: those seek)

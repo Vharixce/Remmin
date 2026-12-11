@@ -2639,7 +2639,15 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
     position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; cursor: nwse-resize; touch-action: none; z-index: 1;
     background: linear-gradient(135deg, transparent 50%, var(--text-dim) 50%, var(--text-dim) 60%, transparent 60%, transparent 70%, var(--text-dim) 70%, var(--text-dim) 80%, transparent 80%);
 }
-@media (hover: none) { .mini-resize { width: 26px; height: 26px; } .mini-close, .mini-maxbtn { width: 32px; height: 32px; } }
+/* ‹ 3/12 › : the previous / next media from where the window was opened (also ← → and swiping) */
+.mini-nav {
+    flex-shrink: 0; width: 22px; height: 24px; border: none; border-radius: 5px; background: transparent;
+    color: var(--text); font-size: 18px; line-height: 1; cursor: pointer; padding: 0;
+}
+.mini-nav:hover { background: var(--hover); }
+.mini-count { flex-shrink: 0; font-size: 11px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.mini-navs .mini-body img, .mini-navs .mini-body video { touch-action: pan-y pinch-zoom; } /* a sideways swipe is for the next one */
+@media (hover: none) { .mini-resize { width: 26px; height: 26px; } .mini-close, .mini-maxbtn { width: 32px; height: 32px; } .mini-nav { width: 30px; height: 32px; } }
 
 /* the options of a mini-player, right above it; the window whose options show gets a ring */
 .mini-ctx-host .ctx-bar { z-index: 96; }

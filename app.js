@@ -3202,10 +3202,10 @@ RemminStore.ready.then(() => {
         });
         if (links) toast(`${links} video${links === 1 ? ' is a link' : 's are links'} (YouTube / Vimeo): ${links === 1 ? 'it' : 'they'} can't be downloaded`);
     }
-    function pictureMenuActions(src, { place, remove, x, y, title, name }) {
+    function pictureMenuActions(src, { place, remove, x, y, title, name, nav }) {
         const items = [
             ...(title ? [mediaTitleAction(title, 'picture')] : []),
-            { label: 'Keep in mini-player', icon: '🪟', run: () => openMiniPlayer('picture', src, { name: (title && title.value) || name || '' }) },
+            { label: 'Keep in mini-player', icon: '🪟', run: () => openMiniPlayer('picture', src, { name: (title && title.value) || name || '', nav }) },
             { label: 'Copy picture', icon: '⧉', run: () => copyPictureSrc(src) },
             driveCopyAction('picture', src, (title && title.value) || name || '')
         ].filter(Boolean);
@@ -3441,12 +3441,12 @@ RemminStore.ready.then(() => {
         });
     }
     // the same video options in Text, Collage and Draw
-    function videoMenuActions(src, { remove, sizes, sizeNow, sound, playing, loop, title, edit, name } = {}) {
+    function videoMenuActions(src, { remove, sizes, sizeNow, sound, playing, loop, title, edit, name, nav } = {}) {
         const items = [
             ...(title ? [mediaTitleAction(title, 'video')] : []),
             ...(edit && isMediaRef(src) ? [{ label: 'Edit video… (trim, crop, rotate, speed)', icon: '✂️', run: edit }] : []),
             { label: 'Keep playing in mini-player', icon: '🪟', run: () => {
-                openMiniPlayer('video', src, { loop: !!(loop && loop.on), name: (title && title.value) || name || '' }); // first: it takes over the moment the video is at
+                openMiniPlayer('video', src, { loop: !!(loop && loop.on), name: (title && title.value) || name || '', nav }); // first: it takes over the moment the video is at
                 if (playing && playing.on) playing.toggle(); // a video in the drawing stops there
             } },
             { label: 'Copy video', icon: '⧉', run: () => copyVideo(src) },
@@ -4436,6 +4436,7 @@ RemminStore.ready.then(() => {
                     x: null, y: null,
                     title: textPicTitle(one),
                     name: one.getAttribute('data-name') || '',
+                    nav: textMiniNav(),
                     place: (nsrc) => { if (!editorEl.contains(one)) return; recordText(); one.src = nsrc; markTextChanged(); updateTextCtx(); },
                     remove: () => { recordText(); selectImage(null); one.remove(); markTextChanged(); }
                 }) : multiMediaActions(textSelectedItems()))
@@ -4541,6 +4542,7 @@ RemminStore.ready.then(() => {
             },
             remove: () => { recordText(); video.remove(); markTextChanged(); },
             name: video.getAttribute('data-name') || '',
+            nav: textMiniNav(),
             edit: () => openMediaEditor({
                 kind: 'video', src, name: video.getAttribute('data-title') || 'Video',
                 onSave: (out) => {
@@ -4569,6 +4571,7 @@ RemminStore.ready.then(() => {
                 x: e.clientX, y: e.clientY,
                 title: textPicTitle(img),
                 name: img.getAttribute('data-name') || '',
+                nav: textMiniNav(),
                 place: (src) => { if (!editorEl.contains(img)) return; recordText(); img.src = src; markTextChanged(); },
                 remove: () => { recordText(); selectImage(null); img.remove(); markTextChanged(); }
             }));
@@ -5819,7 +5822,7 @@ RemminStore.ready.then(() => {
             : { src: o.src, name: o.name || 'Audio', duration: Number(o.duration) || 0, loop: !!o.loop, vol: Number.isFinite(o.vol) ? o.vol : DEF_VOL };
         return [
             ...(chip || o.playing ? [{ label: playing ? 'Pause' : 'Play', icon: playing ? '⏸' : '▶', run: () => (chip ? toggleVoicePlayback(chip) : o.playing.toggle()) }] : []),
-            { label: 'Keep playing in mini-player', icon: '🪟', run: () => openMiniPlayer('audio', a.src, { name: a.name, loop: !!o.loop, volume: a.vol / 100 }) },
+            { label: 'Keep playing in mini-player', icon: '🪟', run: () => openMiniPlayer('audio', a.src, { name: a.name, loop: !!o.loop, volume: a.vol / 100, nav: o.nav }) },
             ...(o.edit && isMediaRef(a.src) ? [{ label: 'Edit audio… (trim, speed, volume, fade)', icon: '✂️', run: o.edit }] : []),
             ...(o.setLoop ? [{ label: o.loop ? 'Loop off' : 'Loop on (play again and again)', icon: '🔁', run: o.setLoop }] : []),
             { label: 'Copy audio', icon: '⧉', run: () => copyAudio(a) },
@@ -5861,7 +5864,7 @@ RemminStore.ready.then(() => {
         if (!src || src.startsWith('blob:') || src.length > MINI_KEEP_MAX) return null;
         const b = m.box, body = b.querySelector('.mini-body'), view = b.querySelector('.mini-textview'), md = m.media;
         return {
-            kind: m.kind, src, name: m.name || '', ...(m.html ? { html: true } : {}),
+            kind: m.kind, src, name: m.name || '', ...(m.html ? { html: true } : {}), ...(m.nav ? { nav: m.nav, navAt: m.navAt } : {}),
             x: Math.round(parseFloat(b.style.left) || 0), y: Math.round(parseFloat(b.style.top) || 0), w: Math.round(b.offsetWidth),
             ...(m.kind === 'text' ? { h: Math.round(body.offsetHeight), font: parseFloat(view && view.style.fontSize) || 0, scroll: view ? Math.round(view.scrollTop) : 0 } : {}),
             ...(md ? { t: Math.round((md.currentTime || 0) * 10) / 10, loop: !!md.loop, vol: md.volume, muted: !!md.muted } : {})
@@ -5896,7 +5899,7 @@ RemminStore.ready.then(() => {
                         : e.kind === 'audio' ? isVoiceSrc(e.src)
                             : e.kind === 'picture' ? isMediaRef(e.src) || /^data:image\/[\w.+-]+;base64,/i.test(e.src) || /^https:\/\//i.test(e.src) : false;
                 if (!ok) continue;
-                try { await openMiniPlayer(e.kind, e.src, { name: typeof e.name === 'string' ? e.name.slice(0, 200) : '', html: !!e.html, loop: !!e.loop, volume: e.vol, restore: e }); } catch (_) { /* skip it */ }
+                try { await openMiniPlayer(e.kind, e.src, { name: typeof e.name === 'string' ? e.name.slice(0, 200) : '', html: !!e.html, loop: !!e.loop, volume: e.vol, nav: e.nav, navAt: e.navAt, restore: e }); } catch (_) { /* skip it */ }
             }
         } finally { minisRestoring = false; }
         saveOpenMinis(); // (without the ones that could not come back, e.g. a file deleted on another device)
@@ -5916,6 +5919,7 @@ RemminStore.ready.then(() => {
         box.style.top = `${Math.max(0, Math.min(parseFloat(box.style.top) || 0, window.innerHeight - box.offsetHeight - 8))}px`;
     }
     function miniFit(m) {
+        if (m.max) { miniPlaceMax(m); return; }
         const box = m.box;
         const { min, max } = miniBounds(m);
         let w = Math.round(Math.min(max, Math.max(min, parseFloat(box.style.width) || box.offsetWidth)));
@@ -5930,6 +5934,7 @@ RemminStore.ready.then(() => {
     function closeMiniPlayer(m) {
         const i = minis.indexOf(m);
         if (i < 0) return;
+        if (m.replacing) { const o = m.replacing; m.replacing = null; closeMiniPlayer(o); }
         if (m.media) { m.media.pause(); m.media.removeAttribute('src'); }
         miniSave(m);
         m.box.remove();
@@ -5940,7 +5945,7 @@ RemminStore.ready.then(() => {
     // drag a part of a window: move(dx, dy, start, box) is called while the finger / mouse moves
     function miniDrag(m, handle, move) {
         handle.addEventListener('pointerdown', (e) => {
-            if (e.button > 0 || e.target.closest('.mini-close, .mini-maxbtn')) return;
+            if (e.button > 0 || e.target.closest('.mini-close, .mini-maxbtn, .mini-nav')) return;
             e.preventDefault();
             const box = m.box;
             const s = { px: e.clientX, py: e.clientY, x: parseFloat(box.style.left) || 0, y: parseFloat(box.style.top) || 0, w: box.offsetWidth,
@@ -6370,10 +6375,16 @@ RemminStore.ready.then(() => {
     });
 
     // kind: 'picture' | 'audio' | 'video' | 'text' | 'stopwatch'; src: as the note keeps it (a picture may also be a media reference);
-    // opts: { name, loop, volume, html, file, restore } (restore: a saved window, after a reload: same place, paused)
+    // opts: { name, loop, volume, html, file, restore, nav, navAt, replace } (restore: a saved window, after a reload: same place, paused;
+    // nav: where it was opened from, for ← → / swiping to the other media there; replace: the window it takes the place of)
+    // gives the new window (nothing when it could not open)
     async function openMiniPlayer(kind, src, opts = {}) {
-        if (!src) return;
+        if (!src) return null;
         const r = opts.restore && typeof opts.restore === 'object' ? opts.restore : null;
+        let old = opts.replace && minis.includes(opts.replace) ? opts.replace : null;
+        const nav = kind === 'text' || kind === 'stopwatch' ? null : miniNavOk(opts.nav);
+        const navList = nav ? miniNavList(nav) : [];
+        const navAt = navList[opts.navAt] && navList[opts.navAt].src === src ? opts.navAt : navList.findIndex((x) => x.src === src);
         const fail = (msg) => { if (!r) toast(msg); }; // (no messages for windows that can't come back after a reload)
         // a picture from the media store (File Drive): shown from a temporary address, remembered by its reference
         let ref = '';
@@ -6401,8 +6412,12 @@ RemminStore.ready.then(() => {
         }
         const names = { picture: ['🖼', 'Picture'], audio: ['🎵', 'Audio'], video: ['🎬', 'Video'], text: ['📝', 'Text'], stopwatch: ['⏱', 'Stopwatch'] }[kind];
         const box = document.createElement('div');
-        box.className = `mini-player mini-${kind}`;
+        box.className = `mini-player mini-${kind}${nav ? ' mini-navs' : ''}`;
+        const stepper = navList.length > 1 && navAt >= 0; // ‹ 3/12 › in the bar
         box.innerHTML = '<div class="mini-bar" title="Drag to move · double-click: as big as the screen"><span class="mini-title"></span>' +
+            (stepper ? '<button type="button" class="mini-nav" data-dir="-1" title="Previous (←, or swipe right)" aria-label="Previous">‹</button>' +
+                `<span class="mini-count">${navAt + 1}/${navList.length}</span>` +
+                '<button type="button" class="mini-nav" data-dir="1" title="Next (→, or swipe left)" aria-label="Next">›</button>' : '') +
             '<button type="button" class="mini-maxbtn" title="As big as the screen" aria-label="Maximize">⤢</button>' +
             '<button type="button" class="mini-close" title="Close" aria-label="Close mini-player">✕</button></div>' +
             '<div class="mini-body"></div><span class="mini-resize" title="Drag to resize"></span>';
@@ -6446,8 +6461,19 @@ RemminStore.ready.then(() => {
             const f = body.querySelector('iframe');
             if (f) { f.removeAttribute('loading'); f.setAttribute('allow', `${f.getAttribute('allow')}; autoplay`); }
         }
-        const m = { box, media, kind, src, ref, name: opts.name || '', html: !!opts.html,
+        const m = { box, media, kind, src, ref, name: opts.name || '', html: !!opts.html, nav, navAt: Math.max(0, navAt),
             file: opts.file || (kind === 'text' ? { src, name: opts.name || 'Text' } : null) };
+        if (old && !minis.includes(old)) old = null; // (closed in the meantime)
+        if (old) { // the next / previous one: in the same place, the same size (as big as the screen too, if that one was)
+            m.replacing = old;
+            if (old.max) {
+                m.max = { ...old.max };
+                box.classList.add('mini-max');
+                const b = box.querySelector('.mini-maxbtn');
+                b.textContent = '⤡';
+                b.title = 'Back to the size it was';
+            }
+        }
         if (media) {
             media.controls = true;
             media.loop = !!opts.loop;
@@ -6483,9 +6509,16 @@ RemminStore.ready.then(() => {
             const view = body.querySelector('.mini-textview');
             if (view && Number(r.font) > 0) view.style.fontSize = `${Math.max(9, Math.min(24, r.font))}px`;
         }
-        document.body.appendChild(box);
+        if (old) {
+            box.style.width = `${old.box.offsetWidth}px`;
+            box.style.left = old.box.style.left;
+            box.style.top = old.box.style.top;
+            old.box.after(box); // (in front of it, until it is gone)
+        } else document.body.appendChild(box);
         minis.push(m);
         miniFit(m);
+        // the window it takes the place of goes as soon as this one shows
+        const replaced = () => { if (m.replacing) { const o = m.replacing; m.replacing = null; closeMiniPlayer(o); } };
         if (r) { const view = body.querySelector('.mini-textview'); if (view && r.scroll) view.scrollTop = r.scroll; }
         if ((kind === 'text' || kind === 'stopwatch') && !r) miniOnScreen(box);
         // a picture / video: only shown once its size is known, so it opens in its own shape right away
@@ -6499,12 +6532,16 @@ RemminStore.ready.then(() => {
                 box.style.visibility = '';
                 miniFit(m);
                 if (!r) miniOnScreen(box);
+                replaced();
                 if (miniActive === m) showMiniCtx(m);
             };
             t = setTimeout(show, 2500); // (never longer than this: then just as it is)
             shaped.addEventListener(shaped.tagName === 'IMG' ? 'load' : 'loadedmetadata', show, { once: true });
             shaped.addEventListener('error', show, { once: true });
-        } else if (shaped && !r) miniOnScreen(box);
+        } else {
+            if (shaped && !r) miniOnScreen(box);
+            replaced();
+        }
         if (kind === 'stopwatch') swChanged(); // (its time, and it goes on counting when it runs)
         box.querySelector('.mini-close').addEventListener('click', () => closeMiniPlayer(m));
         // ⤢ or a double click on the bar: as big as the screen; again: back to how it was
@@ -6530,9 +6567,129 @@ RemminStore.ready.then(() => {
             if (box.nextElementSibling) { document.body.appendChild(box); saveOpenMinis(); }
             showMiniCtx(m);
         });
+        // ‹ › in the bar, and on a phone: swipe over the picture / video
+        box.querySelectorAll('.mini-nav').forEach((b) => b.addEventListener('click', () => miniStep(m, Number(b.dataset.dir))));
+        if (nav) miniSwipe(m, body);
         if (!r) showMiniCtx(m); // (after a reload the windows just come back, without their options open)
         saveOpenMinis();
+        return m;
     }
+
+    /* ---- ← → / swipe: the previous / next picture, video or audio from where the window was opened ----
+     * nav: { from: 'drive', note, folder } (the files in that File Drive folder, in the order they are listed),
+     *      { from: 'text', note } (the media in the text, top to bottom) or { from: 'collage', note } (on the board, row by row) */
+    function miniNavOk(nav) {
+        if (!nav || typeof nav !== 'object' || !['drive', 'text', 'collage'].includes(nav.from)) return null;
+        if (typeof nav.note !== 'string' && typeof nav.note !== 'number') return null;
+        return nav.from === 'drive' ? { from: 'drive', note: nav.note, folder: typeof nav.folder === 'string' ? nav.folder : null } : { from: nav.from, note: nav.note };
+    }
+    // [{ kind, src, name, loop?, volume? }] in order
+    function miniNavList(nav) {
+        const note = nav && noteById(nav.note);
+        if (!note || isPrivateLocked(note)) return [];
+        const out = [];
+        if (nav.from === 'drive') {
+            const d = driveRead(note);
+            drvSorted(d.files.filter((f) => (f.parent || null) === nav.folder), d, 'file').forEach((f) => {
+                if (!mediaData(f.src)) return; // (not on this device yet)
+                const link = drvLinkOf(f);
+                if (link) {
+                    const embed = videoEmbedUrl(link);
+                    if (embed) out.push({ kind: 'video', src: embed, name: f.name.replace(/\.url$/i, '') });
+                    return;
+                }
+                const mime = drvMime(f);
+                const kind = mime.startsWith('image/') ? 'picture' : mime.startsWith('video/') ? 'video' : mime.startsWith('audio/') ? 'audio' : '';
+                if (kind) out.push({ kind, src: f.src, name: f.name });
+            });
+        } else if (nav.from === 'text') {
+            // the open note: what is in the editor now; another note: what it has saved
+            const root = note.id === state.currentNoteId ? editorEl : new DOMParser().parseFromString(note.html || '', 'text/html').body;
+            root.querySelectorAll('img, .video-embed[data-video], [data-voice]').forEach((el) => {
+                if (el.hasAttribute('data-voice')) {
+                    const vol = Number(el.getAttribute('data-vol'));
+                    out.push({ kind: 'audio', src: el.getAttribute('data-voice'), name: el.getAttribute('data-name') || '', loop: el.getAttribute('data-loop') === '1',
+                        volume: (el.hasAttribute('data-vol') && Number.isFinite(vol) ? vol : DEF_VOL) / 100 });
+                } else if (el.classList.contains('video-embed')) {
+                    out.push({ kind: 'video', src: el.getAttribute('data-video'), name: el.getAttribute('data-title') || el.getAttribute('data-name') || '', loop: el.getAttribute('data-loop') === '1' });
+                } else if (!el.closest('.video-embed, [data-voice]')) {
+                    out.push({ kind: 'picture', src: el.getAttribute('src'), name: el.getAttribute('data-title') || el.getAttribute('data-name') || '' });
+                }
+            });
+        } else {
+            const items = (note.id === cb.noteId ? cb.items : (note.collage && note.collage.items) || [])
+                .filter((it) => it && it.src && (it.type === 'image' || it.type === 'video' || it.type === 'audio'))
+                .map((it) => ({ it, x: Number(it.x) || 0, y: Number(it.y) || 0, h: Number(it.h) || 0 }))
+                .sort((a, b) => a.y - b.y);
+            // row by row (things about as high on the board are one row), each row left to right
+            const rows = [];
+            items.forEach((p) => {
+                const row = rows[rows.length - 1];
+                if (row && p.y < row.top + Math.max(40, row.h / 2)) row.list.push(p); else rows.push({ top: p.y, h: p.h, list: [p] });
+            });
+            rows.forEach((row) => row.list.sort((a, b) => a.x - b.x).forEach(({ it }) => {
+                const name = it.title || it.name || '';
+                if (it.type === 'image') out.push({ kind: 'picture', src: it.src, name });
+                else if (it.type === 'video') out.push({ kind: 'video', src: it.src, name, loop: !!it.loop });
+                else out.push({ kind: 'audio', src: it.src, name: it.name || '', loop: !!it.loop, volume: (Number.isFinite(it.volume) ? it.volume : DEF_VOL) / 100 });
+            }));
+        }
+        return out.filter((x) => typeof x.src === 'string' && x.src);
+    }
+    const textMiniNav = () => (state.currentNoteId ? { from: 'text', note: state.currentNoteId } : null);
+    const cbMiniNav = () => (cb.noteId ? { from: 'collage', note: cb.noteId } : null);
+    const drvMiniNav = (f) => (drv.noteId ? { from: 'drive', note: drv.noteId, folder: f.parent || null } : null);
+    // dir: 1 the next one, -1 the previous one (after the last comes the first again)
+    async function miniStep(m, dir) {
+        if (!m || !m.nav || m.stepping || !minis.includes(m) || !dir) return;
+        const list = miniNavList(m.nav);
+        const n = list.length;
+        if (!n) return;
+        const key = m.ref || m.src;
+        const i = list[m.navAt] && list[m.navAt].src === key ? m.navAt : list.findIndex((x) => x.src === key);
+        // (it is no longer there: from where it was)
+        const j = (((i >= 0 ? i + dir : dir > 0 ? m.navAt : m.navAt - 1) % n) + n) % n;
+        if (j === i) return;
+        const next = list[j];
+        m.stepping = true;
+        const was = m.media && !m.media.paused;
+        if (m.media) m.media.pause();
+        const nm = await openMiniPlayer(next.kind, next.src, { name: next.name, loop: next.loop, volume: next.volume, nav: m.nav, navAt: j, replace: m });
+        if (!nm) { // (could not open it: this one stays)
+            m.stepping = false;
+            if (was && minis.includes(m)) m.media.play().catch(() => {});
+        }
+    }
+    // a phone: swipe left = the next one, right = the previous one (not over the controls at the bottom of a video, nor audio: those seek)
+    function miniSwipe(m, body) {
+        let sx = 0, sy = 0, st = 0, on = false;
+        body.addEventListener('touchstart', (e) => {
+            on = e.touches.length === 1 && m.kind !== 'audio';
+            if (!on) return;
+            const t = e.touches[0];
+            sx = t.clientX; sy = t.clientY; st = Date.now();
+            if (m.media && t.clientY > body.getBoundingClientRect().bottom - 48) on = false;
+        }, { passive: true });
+        body.addEventListener('touchmove', (e) => { if (e.touches.length > 1) on = false; }, { passive: true });
+        body.addEventListener('touchcancel', () => { on = false; }, { passive: true });
+        body.addEventListener('touchend', (e) => {
+            if (!on) return;
+            on = false;
+            const t = e.changedTouches[0];
+            const dx = t.clientX - sx, dy = t.clientY - sy;
+            if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5 && Date.now() - st < 900) miniStep(m, dx < 0 ? 1 : -1);
+        }, { passive: true });
+    }
+    // ← → while a window with others to go to is the selected one (its options show: the last thing clicked)
+    document.addEventListener('keydown', (e) => {
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+        const m = miniActive;
+        if (!m || !m.nav || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || document.querySelector('.modal.active')) return;
+        if (e.target && e.target.closest && e.target.closest('input, textarea, select')) return;
+        e.preventDefault();
+        e.stopPropagation(); // (not also the caret in the text, or seeking in the video)
+        miniStep(m, e.key === 'ArrowRight' ? 1 : -1);
+    }, true);
     window.addEventListener('resize', () => { minis.forEach((m) => (m.max ? miniPlaceMax(m) : miniFit(m))); if (minis.length) saveOpenMinis(); });
     /* ---- a window as big as the screen: as wide as fits (a picture / video keeps its shape), in the middle ----
      * m.max: { x, y, w, h } how it was before, for going back */
@@ -6643,6 +6800,7 @@ RemminStore.ready.then(() => {
         const audioSrc = chip.getAttribute('data-voice');
         return audioMenuActions(chip, {
             x, y,
+            nav: textMiniNav(),
             edit: () => openMediaEditor({
                 kind: 'audio', src: chip.getAttribute('data-voice'), name: chip.getAttribute('data-name') || 'Audio',
                 onSave: (out, info) => {
@@ -11623,14 +11781,14 @@ RemminStore.ready.then(() => {
         const link = drvLinkOf(f);
         if (link) {
             const embed = videoEmbedUrl(link);
-            if (embed) openMiniPlayer('video', embed, { name: f.name.replace(/\.url$/i, '') });
+            if (embed) openMiniPlayer('video', embed, { name: f.name.replace(/\.url$/i, ''), nav: drvMiniNav(f) });
             else window.open(link, '_blank', 'noopener');
             return;
         }
         const mime = drvMime(f);
-        if (mime.startsWith('image/')) { openMiniPlayer('picture', f.src, { name: f.name }); return; }
-        if (mime.startsWith('video/')) { openMiniPlayer('video', f.src, { name: f.name }); return; }
-        if (mime.startsWith('audio/')) { openMiniPlayer('audio', f.src, { name: f.name }); return; }
+        if (mime.startsWith('image/')) { openMiniPlayer('picture', f.src, { name: f.name, nav: drvMiniNav(f) }); return; }
+        if (mime.startsWith('video/')) { openMiniPlayer('video', f.src, { name: f.name, nav: drvMiniNav(f) }); return; }
+        if (mime.startsWith('audio/')) { openMiniPlayer('audio', f.src, { name: f.name, nav: drvMiniNav(f) }); return; }
         // text files (also code, and the .html pages with colours from + Add → Paste text file): in a mini-view
         if (drvIsText(f, mime) && drvSize(f) <= DRV_TEXT_MAX) { openMiniPlayer('text', f.src, { name: f.name, file: f, html: drvIsHtml(f, mime) }); return; }
         if (mime === 'application/pdf') {
@@ -15825,6 +15983,7 @@ RemminStore.ready.then(() => {
             x, y,
             title: cbTitle(it),
             name: it.name || '',
+            nav: cbMiniNav(),
             place: (src) => { if (!cb.items.includes(it)) return; cbRecord(); it.src = src; cbRender(); cbSave(); },
             remove: () => { cb.sel = new Set([it.id]); cbDelete(); }
         });
@@ -15833,6 +15992,7 @@ RemminStore.ready.then(() => {
         return videoMenuActions(it.src, {
             title: cbTitle(it),
             name: it.name || '',
+            nav: cbMiniNav(),
             edit: () => openMediaEditor({
                 kind: 'video', src: it.src, name: it.title || 'Video',
                 onSave: (out) => {
@@ -15880,7 +16040,7 @@ RemminStore.ready.then(() => {
     }
     function cbAudioActions(it, chip, x, y) {
         return audioMenuActions(chip, {
-            x, y, src: it.src, name: it.name || 'Audio', duration: it.duration,
+            x, y, src: it.src, name: it.name || 'Audio', duration: it.duration, nav: cbMiniNav(),
             edit: () => openMediaEditor({
                 kind: 'audio', src: it.src, name: it.name || 'Audio',
                 onSave: (out, info) => {

@@ -2554,6 +2554,9 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
 .pj-option-del { background: none; border: 0; color: var(--text-dim); cursor: pointer; font-size: 10px; opacity: 0; }
 .pj-option:hover .pj-option-del { opacity: 1; }
 .pj-option-del:hover { color: #ef4444; }
+.pj-option .pj-eye { padding: 1px 2px; }
+.pj-option .pj-eye svg { width: 13px; height: 13px; }
+.pj-option:has(.pj-eye.on) .pj-option-name { font-weight: 600; }
 @media (hover: none) { .pj-option-del { opacity: .55; } }
 .pj-options .pj-side-form input { font-size: 12px; padding: 4px 6px; }
 .pj-card-fields { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }

@@ -14293,7 +14293,7 @@ RemminStore.ready.then(() => {
         pj.boxes = Array.isArray(saved.boxes) ? saved.boxes
             : pjDefaultBoxes(Array.isArray(saved.departments) ? saved.departments : [], Array.isArray(saved.people) ? saved.people : []);
         // the open eyes: only the items with these departments / people are shown (none open: everything)
-        pj.filter = saved.filter && typeof saved.filter === 'object' ? { depts: saved.filter.depts || [], people: saved.filter.people || [] } : { depts: [], people: [] };
+        pj.filter = saved.filter && typeof saved.filter === 'object' ? { depts: saved.filter.depts || [], people: saved.filter.people || [], options: saved.filter.options || [] } : { depts: [], people: [], options: [] };
         pj.undo = []; pj.redo = []; pj.editing = null; pj.sel = new Set();
         renderProject();
     }
@@ -14307,7 +14307,7 @@ RemminStore.ready.then(() => {
     function pjRestore(text) {
         const v = JSON.parse(text);
         pj.columns = v.columns; pj.boxes = v.boxes || pjDefaultBoxes();
-        pj.filter = v.filter || { depts: [], people: [] };
+        pj.filter = v.filter || { depts: [], people: [], options: [] };
     }
     function pjRecord() {
         pj.undo.push(pjState());
@@ -14377,8 +14377,10 @@ RemminStore.ready.then(() => {
     // an open eye = a filter: only the items with that department / person (several open: items with any of them)
     const pjFilterDept = (id) => (pj.filter.depts || []).includes(id);
     const pjFilterPerson = (id) => (pj.filter.people || []).includes(id);
-    const pjFiltering = () => !!((pj.filter.depts || []).length || (pj.filter.people || []).length);
-    const pjShown = (card) => !pjFiltering() || (card.depts || []).some(pjFilterDept) || (card.people || []).some(pjFilterPerson);
+    const pjFilterOption = (id) => (pj.filter.options || []).includes(id);
+    const pjFiltering = () => !!((pj.filter.depts || []).length || (pj.filter.people || []).length || (pj.filter.options || []).length);
+    const pjShown = (card) => !pjFiltering() || (card.depts || []).some(pjFilterDept) || (card.people || []).some(pjFilterPerson)
+        || Object.values(card.fields || {}).some(pjFilterOption);
     const eyeBtn = (open, name) => `<button type="button" class="pj-eye${open ? ' on' : ''}" title="${open ? 'Stop showing only' : 'Show only'} the items of ${escapeHtml(name)}" aria-pressed="${open}">${open ? EYE : EYE_OFF}</button>`;
 
     // the boxes on the right: departments (with a colour), people and dropdowns; add your own, rename them
@@ -14408,7 +14410,7 @@ RemminStore.ready.then(() => {
                 <button type="button" class="pj-side-del" title="Remove">✕</button>
             </div>${open ? `
             <div class="pj-options" data-options-of="${x.id}">
-                ${(x.options || []).map((o) => `<div class="pj-option" data-option="${o.id}"><span class="pj-option-name" title="Double-click to rename">${escapeHtml(o.name)}</span><button type="button" class="pj-option-del" title="Remove">✕</button></div>`).join('')}
+                ${(x.options || []).map((o) => `<div class="pj-option" data-option="${o.id}"><span class="pj-option-name" title="Double-click to rename">${escapeHtml(o.name)}</span>${eyeBtn(pjFilterOption(o.id), `${x.name}: ${o.name}`)}<button type="button" class="pj-option-del" title="Remove">✕</button></div>`).join('')}
                 <form class="pj-side-form pj-option-form" data-field="${x.id}"><input type="text" maxlength="50" placeholder="+ Add option" autocomplete="off"></form>
             </div>` : ''}`;
     }
@@ -14549,7 +14551,10 @@ RemminStore.ready.then(() => {
             ['depts', 'people'].forEach((k) => { if (card[k]) card[k] = card[k].filter((x) => !gone.has(x)); });
             if (card.fields) { gone.forEach((id) => delete card.fields[id]); if (!Object.keys(card.fields).length) delete card.fields; }
         }));
-        pj.filter = { depts: (pj.filter.depts || []).filter((x) => !gone.has(x)), people: (pj.filter.people || []).filter((x) => !gone.has(x)) };
+        // (options of a removed dropdown go too)
+        const options = new Set(pjAllOf('select').flatMap((f) => (f.options || []).map((o) => o.id)));
+        pj.filter = { depts: (pj.filter.depts || []).filter((x) => !gone.has(x)), people: (pj.filter.people || []).filter((x) => !gone.has(x)),
+            options: (pj.filter.options || []).filter((x) => !gone.has(x) && options.has(x)) };
     }
     function pjRemoveSide(kind, id) {
         const box = pjBoxOfItem(id);
@@ -14566,6 +14571,7 @@ RemminStore.ready.then(() => {
         if (!f) return;
         pjRecord();
         f.options = (f.options || []).filter((o) => o.id !== optionId);
+        pj.filter = { ...pj.filter, options: (pj.filter.options || []).filter((x) => x !== optionId) };
         pj.columns.forEach((c) => c.cards.forEach((card) => { if (card.fields && card.fields[fieldId] === optionId) card.fields[fieldId] = ''; }));
         renderProject();
         pjSave();
@@ -14605,6 +14611,16 @@ RemminStore.ready.then(() => {
         } });
         showMenu(btn, box.name, actions);
     }
+    // open / close an eye (key: depts, people or options)
+    function pjToggleEye(key, id) {
+        if (pj.editing && pj.editFinish) pj.editFinish(true);
+        const list = new Set(pj.filter[key] || []);
+        if (list.has(id)) list.delete(id); else list.add(id);
+        pj.filter = { ...pj.filter, [key]: [...list] };
+        pj.sel = new Set();
+        renderProject();
+        pjSave();
+    }
     $('pjSide').addEventListener('submit', (e) => {
         e.preventDefault();
         if (!pjActive()) return;
@@ -14621,6 +14637,7 @@ RemminStore.ready.then(() => {
         if (boxMenu) { pjBoxMenu(boxMenu, boxMenu.closest('.pj-box').dataset.box); return; }
         const opt = e.target.closest('.pj-option');
         if (opt && e.target.closest('.pj-option-del')) { pjRemoveOption(opt.closest('.pj-options').dataset.optionsOf, opt.dataset.option); return; }
+        if (opt && e.target.closest('.pj-eye')) { pjToggleEye('options', opt.dataset.option); return; }
         const row = e.target.closest('.pj-side-item');
         if (!row) return;
         const kind = row.dataset.dept ? 'dept' : row.dataset.person ? 'person' : 'select';
@@ -14634,17 +14651,7 @@ RemminStore.ready.then(() => {
             return;
         }
         if (e.target.closest('.pj-side-del')) { pjRemoveSide(kind, id); return; }
-        if (e.target.closest('.pj-eye')) {
-            if (pj.editing && pj.editFinish) pj.editFinish(true);
-            const key = kind === 'dept' ? 'depts' : 'people';
-            const list = new Set(pj.filter[key] || []);
-            if (list.has(id)) list.delete(id); else list.add(id);
-            pj.filter = { ...pj.filter, [key]: [...list] };
-            pj.sel = new Set();
-            renderProject();
-            pjSave();
-            return;
-        }
+        if (e.target.closest('.pj-eye')) { pjToggleEye(kind === 'dept' ? 'depts' : 'people', id); return; }
         if (e.target.closest('.pj-dot')) {
             const dept = pjDept(id);
             pickColor(e.target.closest('.pj-dot'), 'Colour', PAL_DRAW, 'pal-draw', dept ? dept.color : '', (c) => {
@@ -18584,6 +18591,7 @@ RemminStore.ready.then(() => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'Project: the options of a dropdown get an eye too: show only the items with that option (several eyes open: items with any of them)',
         'Video editor: 🎵 Audio only makes an MP3 of the sound of a video (trim, speed, volume and fade still count); download it anywhere, or save it in the File Drive (also when uploading a too big video)',
         'GitHub sync: no more "Sorry, your input was too large to process" for files above about 40 MB: a big file is stored on GitHub in parts of 30 MB (update Remmin on every device)',
         'File Drive: a video or audio that is too big can also be cut in the editor (✂️ Edit / cut), which shows live about how many MB it becomes before you upload it; the editor shows the expected size everywhere',

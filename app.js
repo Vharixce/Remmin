@@ -2366,19 +2366,26 @@ RemminStore.ready.then(async () => {
     function showPrivateLock(note) {
         const locked = needsPass(note);
         const lock = $('privateLock');
+        // already asking for this note (a sync refreshes the screen too): keep what is being typed
+        const asking = locked && !lock.hidden && lock.dataset.note === note.id;
         lock.hidden = !locked;
+        lock.removeAttribute('inert'); // (the loading screen turns everything off, this screen too)
         [...$('viewNote').children].forEach((el) => {
             if (el === lock) return;
             if (locked) el.setAttribute('inert', ''); else el.removeAttribute('inert');
         });
+        if (!asking) {
+            $('privateLockInput').value = '';
+            $('privateLockError').textContent = '';
+        }
         if (!locked) return false;
+        lock.dataset.note = note.id;
         clearEditor(); // keep nothing of the note in the editor while it is locked
         $('privateLockTitle').textContent = note.title.trim() || 'Untitled';
-        $('privateLockInput').value = '';
-        $('privateLockError').textContent = '';
+        const hadForm = !$('privateLockForm').hidden;
         $('privateLockForm').hidden = !privatePass;
         $('privateLockNoPass').hidden = !!privatePass;
-        if (privatePass && !isMobile()) setTimeout(() => $('privateLockInput').focus(), 30);
+        if (privatePass && !(asking && hadForm) && !isMobile()) setTimeout(() => $('privateLockInput').focus(), 30);
         return true;
     }
 
@@ -19323,6 +19330,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'Private notes: the pass can always be typed and "Open" always works again (it got stuck after opening a note with pictures), and a sync no longer empties the pass while you type it',
         'Links: their text can be selected again, and right-click a link (phone: hold it) → "Show as other text…" to show for example "Shoes" instead of the web address (Text, Collage and Project). Ctrl + drag takes a link to another browser window',
         'Much faster on a phone: Remmin only keeps the last 3 notes you opened (at most 100 MB of pictures) in memory, videos and files stay on the disk, and saving only writes the note you changed',
         'Pushing files from a phone: they are sent in small pieces, and are stored on the phone before the push starts',

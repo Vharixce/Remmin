@@ -1816,6 +1816,15 @@ body.touch-dragging, body.touch-dragging * { -webkit-user-select: none !importan
     display: flex; align-items: flex-start; justify-content: center; padding: 12vh 16px 16px;
 }
 .private-lock[hidden] { display: none; }
+/* the pictures of the opened note are being read (the text only shows when that takes a moment) */
+.note-loading { color: var(--text-dim); font-size: 14px; }
+.note-loading span { animation: noteLoadingIn .2s .2s both; }
+@keyframes noteLoadingIn { from { opacity: 0; } to { opacity: 1; } }
+/* over the whole app: the notes are being moved to the new storage, or could not be opened */
+.start-busy { position: fixed; inset: 0; z-index: 9500; display: flex; align-items: center; justify-content: center; padding: 20px; background: var(--bg); }
+.start-busy-box { display: flex; flex-direction: column; align-items: center; gap: 12px; max-width: 360px; text-align: center; font-size: 14px; line-height: 1.5; }
+.start-busy-box b { font-size: 17px; }
+.start-busy-step { min-height: 20px; color: var(--text-dim); font-size: 13px; }
 .private-lock-box {
     width: 340px; max-width: 100%; display: flex; flex-direction: column; align-items: center; gap: 10px;
     background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 26px 22px; text-align: center;

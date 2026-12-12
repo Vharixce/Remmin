@@ -4181,20 +4181,94 @@ RemminStore.ready.then(async () => {
         });
     }
 
-    // plain text → safe HTML with clickable web addresses (Project items)
+    const fullUrl = (url) => (/^www\./i.test(url) ? `https://${url}` : url);
+    /* the links in a plain text (Project items): a web address, or [other text](web address)
+     * → [{ start, end, href, label }] */
+    function textLinks(text) {
+        const out = [];
+        const re = new RegExp(`\\[([^\\[\\]\\n]+)\\]\\(((?:https?:\\/\\/|www\\.)(?:[^\\s<>"'()]|\\([^\\s<>"'()]*\\))+)\\)|${URL_RE.source}`, 'gi');
+        let m;
+        while ((m = re.exec(text))) {
+            const url = m[1] ? m[2] : trimUrl(m[0]);
+            if (!url) continue;
+            const end = m.index + (m[1] ? m[0].length : url.length);
+            out.push({ start: m.index, end, href: fullUrl(url), label: m[1] || url });
+            re.lastIndex = end;
+        }
+        return out;
+    }
+    // plain text → safe HTML with clickable links
     function linkifyText(text) {
         const src = String(text || '');
-        let out = '', last = 0, m;
-        const re = new RegExp(URL_RE.source, 'gi');
-        while ((m = re.exec(src))) {
-            const url = trimUrl(m[0]);
-            if (!url) continue;
-            const href = /^www\./i.test(url) ? `https://${url}` : url;
-            out += `${escapeHtml(src.slice(last, m.index))}<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(href)}">${escapeHtml(url)}</a>`;
-            last = m.index + url.length;
-            re.lastIndex = last;
-        }
+        let out = '', last = 0;
+        textLinks(src).forEach((l) => {
+            out += `${escapeHtml(src.slice(last, l.start))}<a href="${escapeHtml(l.href)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(l.href)}">${escapeHtml(l.label)}</a>`;
+            last = l.end;
+        });
         return out + escapeHtml(src.slice(last));
+    }
+
+    /* ---- links: open, select, show as other text (Text, Collage and Project) ---- */
+    function openLink(href) { if (SAFE_LINK_RE.test(href)) window.open(href, '_blank', 'noopener'); }
+    let linkOpenTimer = null;
+    // a click on a link in a text you can type in: it opens, except when you are selecting (a double click selects a word)
+    function linkClicked(e, link) {
+        clearTimeout(linkOpenTimer);
+        e.preventDefault();
+        if (e.detail > 1 || window.getSelection().toString()) return;
+        const href = link.getAttribute('href');
+        if (e.pointerType === 'touch' || e.pointerType === 'pen') openLink(href); else linkOpenTimer = setTimeout(() => openLink(href), 280);
+    }
+    function copyLink(href) {
+        const no = () => toast('Could not copy the link');
+        if (!navigator.clipboard || !navigator.clipboard.writeText) { no(); return; }
+        navigator.clipboard.writeText(href.replace(/^mailto:/i, '')).then(() => toast('Link copied'), no);
+    }
+    // the menu of a link; o: { href, label, setLabel(text), select() }
+    function linkActions(o) {
+        const picked = window.getSelection().toString();
+        return [
+            { label: 'Open link', icon: '↗', run: () => openLink(o.href) },
+            { label: 'Show as other text…', icon: '✏️', run: async () => {
+                const text = await askDialog({
+                    title: 'Show link as',
+                    message: `Type what you want to see instead of the address, for example "Shoes". Clicking it still opens ${o.href.length > 90 ? `${o.href.slice(0, 90)}…` : o.href}. Leave it empty to see the address.`,
+                    input: o.label === o.href || fullUrl(o.label) === o.href ? '' : o.label,
+                    okLabel: 'Save'
+                });
+                if (text !== null) o.setLabel(text.replace(/\s+/g, ' ').trim().slice(0, 300) || o.href);
+            } },
+            { label: 'Copy link', icon: '🔗', run: () => copyLink(o.href) },
+            ...(picked.trim() && o.select ? [{ label: 'Copy selected text', icon: '⧉', run: () => {
+                if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(picked).then(() => toast('Text copied'), () => toast('Could not copy'));
+            } }] : []),
+            ...(o.select ? [{ label: 'Select link text', icon: '🖱', run: o.select }] : [])
+        ];
+    }
+    // other text in a link; its colour / bold stay
+    function setLinkText(link, text) {
+        const walker = document.createTreeWalker(link, NodeFilter.SHOW_TEXT);
+        const nodes = [];
+        while (walker.nextNode()) nodes.push(walker.currentNode);
+        if (nodes.length) nodes.forEach((t, i) => { t.data = i ? '' : text; }); else link.append(text);
+    }
+    // the address you typed in is another one now: the link goes there too (not for a link with its own text)
+    const typedLinks = new WeakSet();
+    function noteTypedLink() {
+        const at = window.getSelection().anchorNode;
+        const link = at && (at.nodeType === 1 ? at : at.parentElement)?.closest('a[href]');
+        if (link) typedLinks.add(link);
+    }
+    function followTypedLinks(root) {
+        let changed = false;
+        root.querySelectorAll('a[href]').forEach((a) => {
+            if (!typedLinks.has(a)) return;
+            const text = a.textContent.trim();
+            if (!/^(?:https?:\/\/|www\.)[^\s<>"']+$/i.test(text) || fullUrl(text) === a.getAttribute('href')) return;
+            a.setAttribute('href', fullUrl(text));
+            changed = true;
+        });
+        return changed;
     }
 
     function textToHtml(text) {
@@ -4369,9 +4443,11 @@ RemminStore.ready.then(async () => {
     });
     editorEl.addEventListener('blur', () => {
         const before = editorEl.innerHTML;
+        followTypedLinks(editorEl);
         linkifyNode(editorEl);
         if (editorEl.innerHTML !== before) markTextChanged();
     });
+    editorEl.addEventListener('input', noteTypedLink);
 
     /* ---- text colours ---- */
     $('textColors').innerHTML = swatchGridHtml(PAL_TEXT, 'data-text-color', { cls: 'pal-text' });
@@ -4896,7 +4972,8 @@ RemminStore.ready.then(async () => {
         movingNoteImg = img && editorEl.contains(img) ? img : null;
     });
     editorEl.addEventListener('dragend', () => {
-        if (movingNoteLink) { movingNoteLink.removeAttribute('draggable'); movingNoteLink.removeAttribute('contenteditable'); movingNoteLink = null; }
+        movingNoteLink = null;
+        dragLinkReady(null);
         if (movingNoteVideo) { movingNoteVideo.draggable = false; videoMovedAt = Date.now(); }
         movingNoteImg = null; movingNoteVideo = null; hideDropOutline();
     });
@@ -5128,6 +5205,31 @@ RemminStore.ready.then(async () => {
             sizes: (w) => { recordText(); video.setAttribute('data-w', String(w)); video.style.width = `${w}%`; markTextChanged(); }
         });
     }
+    function textLinkActions(link) {
+        const noteId = state.currentNoteId, href = link.getAttribute('href'), label = link.textContent;
+        // (a sync can draw the text again while the menu is open: then the same link in the new text)
+        const now = () => {
+            if (state.currentNoteId !== noteId) return null;
+            return editorEl.contains(link) ? link : [...editorEl.querySelectorAll('a[href]')].find((a) => a.getAttribute('href') === href && a.textContent === label) || null;
+        };
+        return linkActions({
+            href, label,
+            setLabel: (text) => {
+                const a = now();
+                if (!a) { toast('This link is not in the text any more'); return; }
+                recordText();
+                setLinkText(a, text);
+                typedLinks.delete(a);
+                markTextChanged();
+            },
+            select: () => {
+                const a = now();
+                if (!a) return;
+                editorEl.focus({ preventScroll: true });
+                window.getSelection().selectAllChildren(a);
+            }
+        });
+    }
     editorEl.addEventListener('contextmenu', (e) => {
         const img = e.target.closest && e.target.closest('img');
         if (img && editorEl.contains(img) && !img.closest('.video-embed')) {
@@ -5143,6 +5245,12 @@ RemminStore.ready.then(async () => {
             return;
         }
         const video = e.target.closest && e.target.closest('.video-embed');
+        const link = !video && e.target.closest && e.target.closest('a[href]');
+        if (link && editorEl.contains(link)) {
+            e.preventDefault();
+            menuAt(e.clientX, e.clientY, 'Link', textLinkActions(link));
+            return;
+        }
         if (!video || !editorEl.contains(video)) return;
         e.preventDefault();
         menuAt(e.clientX, e.clientY, 'Video', textVideoActions(video));
@@ -5198,11 +5306,7 @@ RemminStore.ready.then(async () => {
         if (chipHit) { handleVoiceChipClick(e); return; }
 
         const link = e.target.closest('a[href]');
-        if (link && editorEl.contains(link) && !window.getSelection().toString()) {
-            e.preventDefault();
-            if (SAFE_LINK_RE.test(link.getAttribute('href'))) window.open(link.getAttribute('href'), '_blank', 'noopener');
-            return;
-        }
+        if (link && editorEl.contains(link) && !e.target.closest('img')) { linkClicked(e, link); return; }
         // click the bar of a video: select it (Shift: one more); right-click: its options
         const video = e.target.closest('.video-embed');
         if (video && editorEl.contains(video) && e.target.tagName !== 'VIDEO' && !e.target.closest('.ve-handle')) {
@@ -6031,15 +6135,26 @@ RemminStore.ready.then(async () => {
     editorEl.addEventListener('mousedown', (e) => {
         if (e.target.closest('.voice-chip') && !e.target.closest('.voice-vol, .voice-seek')) e.preventDefault();
     });
-    // a link can be dragged to another browser window / tab (in a text you type in, that only works when it is draggable)
+    /* a link can be dragged to another browser window / tab while Ctrl is held. (In a text you type in that only works when
+     * the link is draggable, and then its text can't be selected: so never without Ctrl.) */
+    let dragReadyLink = null;
+    const dragLinkReady = (link) => {
+        if (link === dragReadyLink) return;
+        if (dragReadyLink) { dragReadyLink.removeAttribute('draggable'); dragReadyLink.removeAttribute('contenteditable'); }
+        dragReadyLink = link;
+        if (link) { link.setAttribute('draggable', 'true'); link.contentEditable = 'false'; }
+    };
+    editorEl.addEventListener('pointermove', (e) => {
+        if (e.pointerType !== 'mouse' || e.buttons || movingNoteLink) return;
+        const link = e.target.closest && e.target.closest('a[href]');
+        dragLinkReady(e.ctrlKey && link && editorEl.contains(link) && SAFE_LINK_RE.test(link.getAttribute('href')) ? link : null);
+    });
+    document.addEventListener('keyup', (e) => { if (e.key === 'Control' && !movingNoteLink) dragLinkReady(null); });
+    editorEl.addEventListener('pointerleave', () => { if (!movingNoteLink) dragLinkReady(null); });
+    // the address of a link that shows other text
     editorEl.addEventListener('pointerover', (e) => {
-        const link = e.pointerType === 'mouse' && e.target.closest && e.target.closest('a[href]');
-        if (link && editorEl.contains(link) && !link.hasAttribute('draggable') && SAFE_LINK_RE.test(link.getAttribute('href'))) {
-            link.setAttribute('draggable', 'true');
-            link.contentEditable = 'false';
-            const off = () => { link.removeAttribute('draggable'); link.removeAttribute('contenteditable'); };
-            link.addEventListener('pointerleave', () => { if (movingNoteLink !== link) off(); else link.addEventListener('dragend', off, { once: true }); }, { once: true });
-        }
+        const link = e.target.closest && e.target.closest('a[href]');
+        if (link && editorEl.contains(link)) link.title = link.getAttribute('href');
     });
     let movingNoteLink = null;
     // the volume slider of an audio chip (Text and Collage)
@@ -15693,10 +15808,35 @@ RemminStore.ready.then(async () => {
     document.addEventListener('pointercancel', pjUp);
     // while dragging on a phone, the page must not scroll
     document.addEventListener('touchmove', (e) => { if (pjDrag) e.preventDefault(); }, { passive: false });
+    // a link in an item; other text for it is stored as [text](web address)
+    function pjLinkActions(cardId, nth) {
+        const find = () => { const f = pjFindCard(cardId); return f ? { card: f.card, l: textLinks(f.card.text || '')[nth] } : {}; };
+        const { l } = find();
+        if (!l) return [];
+        return linkActions({
+            href: l.href, label: l.label,
+            setLabel: (text) => {
+                const now = find();
+                if (!now.l || now.l.href !== l.href) { toast('This link is not in the item any more'); return; }
+                pjRecord();
+                const label = text.replace(/\[/g, '(').replace(/\]/g, ')');
+                const link = text === l.href ? l.href : `[${label}](${l.href.replace(/\(/g, '%28').replace(/\)/g, '%29')})`;
+                now.card.text = now.card.text.slice(0, now.l.start) + link + now.card.text.slice(now.l.end);
+                renderProject();
+                pjSave();
+            }
+        });
+    }
     pjBoard.addEventListener('contextmenu', (e) => {
         const card = e.target.closest('.pj-card');
         if (!card) return;
-        if (e.pointerType && e.pointerType !== 'mouse') { e.preventDefault(); return; }
+        const link = !card.classList.contains('editing') && e.target.closest('.pj-card-text a[href]');
+        const ofLink = link && pjActive() ? pjLinkActions(card.dataset.card, [...card.querySelectorAll('.pj-card-text a[href]')].indexOf(link)) : [];
+        if (e.pointerType && e.pointerType !== 'mouse') {
+            e.preventDefault();
+            if (ofLink.length) menuAt(e.clientX, e.clientY, 'Link', ofLink);
+            return;
+        }
         if (!pjActive() || card.classList.contains('editing') || e.target.closest('select')) return;
         // right-click: copy / cut / paste / delete (the selected items, or just this one)
         e.preventDefault();
@@ -15704,6 +15844,7 @@ RemminStore.ready.then(async () => {
         const ids = pj.sel.has(id) ? [...pj.sel] : [id];
         const n = ids.length > 1 ? `${ids.length} items` : 'item';
         const actions = [
+            ...ofLink,
             { label: `Copy ${n}`, icon: '⧉', run: () => pjCopyCards(ids, false, true) },
             { label: `Cut ${n}`, icon: '✂', run: () => pjCopyCards(ids, true, true) }
         ];
@@ -16760,6 +16901,7 @@ RemminStore.ready.then(async () => {
         if (it.type === 'frame') it.title = t.textContent.trim() || 'Frame';
         else {
             cbStripPlainColor(t, el);
+            followTypedLinks(t);
             it.html = sanitizeHtml(t.innerHTML);
             el._html = null;
             cbFitSticky(it, el);
@@ -16778,12 +16920,40 @@ RemminStore.ready.then(async () => {
         const link = e.target.closest && e.target.closest('.cb-item a[href]');
         if (!link) return;
         if (link.closest('.cb-editing')) {
-            // typing in it: a click opens the link too (select text to edit it)
-            if (window.getSelection().toString()) return;
-            e.preventDefault();
-            if (SAFE_LINK_RE.test(link.getAttribute('href'))) window.open(link.getAttribute('href'), '_blank', 'noopener');
+            linkClicked(e, link); // typing in it: a click opens the link too (select text to edit it)
         } else if (!SAFE_LINK_RE.test(link.getAttribute('href'))) e.preventDefault();
     });
+    // the menu of a link in a sticky note / text
+    function cbLinkMenu(link, x, y) {
+        const el = link.closest('.cb-item'), t = link.closest('.cb-text');
+        if (!el || !t) return;
+        const id = el.dataset.id;
+        if (cb.editing === id) linkifyNode(t); // (that also happens when the typing ends: so the links keep their number)
+        const nth = [...t.querySelectorAll('a[href]')].indexOf(link);
+        const href = link.getAttribute('href');
+        menuAt(x, y, 'Link', linkActions({
+            href, label: link.textContent,
+            setLabel: (text) => {
+                if (cb.editing) cbEndEdit(true);
+                const it = cbById(id);
+                const box = new DOMParser().parseFromString(`<div>${it ? sanitizeHtml(it.html) : ''}</div>`, 'text/html').body.firstElementChild;
+                const a = box.querySelectorAll('a[href]')[nth];
+                if (!a || a.getAttribute('href') !== href) { toast('This link is not on the board any more'); return; }
+                cbRecord();
+                setLinkText(a, text);
+                it.html = sanitizeHtml(box.innerHTML);
+                cbRender();
+                cbFitSticky(it, cbEls.get(id));
+                cbSave();
+            },
+            select: () => {
+                if (cb.editing !== id) cbStartEdit(id);
+                const now = cbEls.get(id), a = now && now.querySelectorAll('.cb-text a[href]')[nth];
+                if (a) window.getSelection().selectAllChildren(a);
+            }
+        }));
+    }
+    cbBoard.addEventListener('input', noteTypedLink);
     // focus left the text (and not to the toolbar): stop editing
     cbBoard.addEventListener('focusout', (e) => {
         if (!cb.editing) return;
@@ -17108,6 +17278,7 @@ RemminStore.ready.then(async () => {
         // a link in a sticky note / text: a click opens it, dragging it takes it to another browser window
         const linkHit = e.button === 0 && !e.shiftKey && e.target.closest && e.target.closest('.cb-item a[href]');
         if (linkHit && cb.tool === 'select' && !cbSpace && !(cb.editing && linkHit.closest('.cb-editing'))) return;
+        if (e.button === 2 && e.target.closest && e.target.closest('.cb-text a[href]')) return; // its menu: see contextmenu
         // the volume slider of an audio item: just the slider (no moving of the item)
         if (e.target.closest && e.target.closest('.cb-chip .voice-vol, .cb-chip .voice-seek')) { e.stopPropagation(); return; }
         // the play / loop buttons of an audio item
@@ -17467,7 +17638,12 @@ RemminStore.ready.then(async () => {
         // plain scrolling is left alone: it moves the page up and down
     }, { passive: false });
     cbBoard.addEventListener('auxclick', (e) => { if (e.button === 1) e.preventDefault(); });
-    cbBoard.addEventListener('contextmenu', (e) => { if (cbActive() && !cb.editing) e.preventDefault(); });
+    cbBoard.addEventListener('contextmenu', (e) => {
+        if (!cbActive()) return;
+        const link = e.target.closest && e.target.closest('.cb-text a[href]');
+        if (link) { e.preventDefault(); cbLinkMenu(link, e.clientX, e.clientY); return; }
+        if (!cb.editing) e.preventDefault();
+    });
 
     // drop pictures on the board
     cbBoard.addEventListener('dragover', (e) => {
@@ -19147,6 +19323,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'Links: their text can be selected again, and right-click a link (phone: hold it) → "Show as other text…" to show for example "Shoes" instead of the web address (Text, Collage and Project). Ctrl + drag takes a link to another browser window',
         'Much faster on a phone: Remmin only keeps the last 3 notes you opened (at most 100 MB of pictures) in memory, videos and files stay on the disk, and saving only writes the note you changed',
         'Pushing files from a phone: they are sent in small pieces, and are stored on the phone before the push starts',
         'The moving background no longer slows Remmin down more every time you switch to another app and back',

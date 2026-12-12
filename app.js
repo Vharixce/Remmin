@@ -4,11 +4,17 @@
  * or account is required. GitHub / a server can keep a synced copy.
  */
 
-/* ---------------- storage: IndexedDB with a copy in memory ----------------
- * The app reads and writes through this small layer (synchronously, from memory);
- * every change is written to IndexedDB right after. Data that was still in local
- * storage (older versions) is moved over once. If IndexedDB can't be used (some
- * private windows), local storage is used as before. */
+/* ---------------- storage: IndexedDB ----------------
+ * Small things (settings, folders, alarms…) are kept in memory and are read and written through this layer
+ * (synchronously, from memory); every change is written to IndexedDB right after.
+ * Big things are records of their own, so a change only writes what changed, and they are only read when needed:
+ *   n/<id>  a note (text)             t/<id>  a note in the trash (text)
+ *   m/<id>  about a video / audio / file { mime, length, at }     M/<id>  the file itself
+ *   p/<id>  about a picture in a note                             P/<id>  the picture itself
+ *   o/<id>, O/<id>  the original of a compressed video / audio    i/<id>, I/<id>  … of a compressed picture
+ * The files are stored as Blobs: the browser keeps those on the disk, so they take no memory.
+ * Data that was still in local storage (older versions) is moved over once. If IndexedDB can't be used at all
+ * (some private windows), local storage is used. */
 const RemminStore = (() => {
     const DB_NAME = 'remmin';
     const STORE = 'kv';
@@ -16,12 +22,23 @@ const RemminStore = (() => {
     // the app used to be called Remindate: its data is moved over once (the old copy is kept)
     const OLD_DB_NAME = 'remindate';
     const OLD_PREFIX = 'remindate.';
+    const LOCAL_RECORD = 'remmin.rec/'; // records in local storage (only when IndexedDB can't be used)
+    const USED_IDB = 'remminUsesIndexedDB'; // local storage: the notes of this device are in IndexedDB
+    // the way older versions stored the big things: one huge text each (never loaded at the start; see splitOldStorage)
+    const OLD_BIG = ['remmin.notes.v1', 'remmin.trash.v1', 'remmin.media.v1', 'remmin.mediaOrig.v1', 'remmin.imgOrig.v1'];
     const renameKey = (k) => (k.startsWith(OLD_PREFIX) ? `remmin.${k.slice(OLD_PREFIX.length)}` : k);
-    const cache = new Map();
-    const pending = new Map(); // key -> string (write) or null (delete)
+    const isRecord = (k) => /^[a-zA-Z]\//.test(k);
+    const isFile = (k) => /^[A-Z]\//.test(k);
+    const cache = new Map();   // the small things
+    const loaded = new Map();  // the records that are read at the start (not the files); emptied by the app
+    let oldBig = [];           // which of OLD_BIG are still there
+    let pending = new Map();   // key -> value (write) or null (delete): not being written yet
+    let writing = new Map();   // the same, being written now
+    let failed = new Map();    // … and what could not be written just now
     let db = null;
     let useLocal = false;
-    let flushQueued = false;
+    let blobsFail = false;     // this browser can't keep Blobs in IndexedDB: text instead
+    let flushQueued = false, running = null, retryTimer = null, fails = 0;
     let onError = () => {};
     let onChange = () => {};
 
@@ -35,16 +52,24 @@ const RemminStore = (() => {
         } catch (_) { /* no local storage */ }
         return keys;
     };
+    const keepSmall = (k, v) => {
+        if (OLD_BIG.includes(k)) { if (!oldBig.includes(k)) oldBig.push(k); } else cache.set(k, v);
+    };
     const loadFromLocal = () => {
         useLocal = true;
         const keys = localKeys();
         // new names first, then old (Remindate) names that have no new copy yet
-        keys.filter((k) => !k.startsWith(OLD_PREFIX)).forEach((k) => cache.set(k, localStorage.getItem(k)));
+        keys.filter((k) => !k.startsWith(OLD_PREFIX)).forEach((k) => {
+            if (k.startsWith(LOCAL_RECORD)) {
+                const rk = k.slice(LOCAL_RECORD.length);
+                if (!isFile(rk)) loaded.set(rk, localStorage.getItem(k));
+            } else keepSmall(k, localStorage.getItem(k));
+        });
         keys.filter((k) => k.startsWith(OLD_PREFIX)).forEach((k) => {
             const nk = renameKey(k);
-            if (cache.has(nk)) return;
+            if (cache.has(nk) || oldBig.includes(nk)) return;
             const v = localStorage.getItem(k);
-            cache.set(nk, v);
+            keepSmall(nk, v);
             try { localStorage.setItem(nk, v); localStorage.removeItem(k); } catch (_) { /* keep the old one */ }
         });
     };
@@ -77,23 +102,69 @@ const RemminStore = (() => {
         tx.onabort = () => reject(tx.error || new Error('aborted'));
     });
 
+    // open the database (again: a phone closes it when Remmin is in the background for a while)
+    let opening = null;
+    function connect(ms = 8000) {
+        if (db) return Promise.resolve(db);
+        if (opening) return opening;
+        opening = new Promise((resolve, reject) => {
+            const req = indexedDB.open(DB_NAME, 1);
+            let late = false;
+            const timer = setTimeout(() => { late = true; reject(new Error('timeout')); }, ms);
+            req.onupgradeneeded = () => { req.result.createObjectStore(STORE); };
+            req.onsuccess = () => {
+                clearTimeout(timer);
+                if (late) { req.result.close(); return; }
+                resolve(req.result);
+            };
+            req.onerror = () => { clearTimeout(timer); reject(req.error); };
+        }).then((d) => {
+            db = d;
+            const gone = () => { if (db === d) db = null; };
+            d.onversionchange = () => { d.close(); gone(); };
+            d.onclose = gone;
+            return d;
+        }).finally(() => { opening = null; });
+        return opening;
+    }
+    // run fn(store) in a transaction; a closed connection is opened again
+    async function withStore(mode, fn) {
+        for (let attempt = 0; ; attempt++) {
+            const d = await connect();
+            let tx;
+            try { tx = d.transaction(STORE, mode); } catch (err) {
+                if (db === d) db = null;
+                if (attempt) throw err;
+                continue;
+            }
+            const done = txDone(tx);
+            done.catch(() => {});
+            try {
+                const out = await fn(tx.objectStore(STORE));
+                if (mode === 'readwrite') { if (tx.commit) { try { tx.commit(); } catch (_) { /* already done */ } } await done; }
+                return out;
+            } catch (err) {
+                try { tx.abort(); } catch (_) { /* it already stopped */ }
+                // "Connection to Indexed Database server lost" (Safari): only a new connection helps
+                if (db === d && /InvalidState|Unknown/i.test((err && err.name) || '')) { try { d.close(); } catch (_) { /* gone */ } db = null; }
+                throw err;
+            }
+        }
+    }
+
     async function open() {
         if (!('indexedDB' in window)) throw new Error('no IndexedDB');
-        const opened = new Promise((resolve, reject) => {
-            const req = indexedDB.open(DB_NAME, 1);
-            req.onupgradeneeded = () => { req.result.createObjectStore(STORE); };
-            req.onsuccess = () => resolve(req.result);
-            req.onerror = () => reject(req.error);
-            req.onblocked = () => reject(new Error('blocked'));
+        // (a phone that just woke up can need a second try)
+        for (let i = 0; ; i++) {
+            try { await connect(i ? 10000 : 6000); break; } catch (err) { if (i >= 2) throw err; }
+        }
+        await withStore('readonly', async (store) => {
+            const keys = (await reqDone(store.getAllKeys())).map(String);
+            oldBig = OLD_BIG.filter((k) => keys.includes(k));
+            const want = keys.filter((k) => !isFile(k) && !OLD_BIG.includes(k));
+            const values = await Promise.all(want.map((k) => reqDone(store.get(k))));
+            want.forEach((k, i) => (isRecord(k) ? loaded : cache).set(k, values[i]));
         });
-        const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 4000));
-        db = await Promise.race([opened, timeout]);
-        db.onversionchange = () => { db.close(); db = null; };
-
-        const tx = db.transaction(STORE, 'readonly');
-        const store = tx.objectStore(STORE);
-        const [keys, values] = await Promise.all([reqDone(store.getAllKeys()), reqDone(store.getAll())]);
-        keys.forEach((k, i) => cache.set(String(k), values[i]));
 
         if (!cache.has(MIGRATED)) {
             // move what older versions kept (the Remindate database, or local storage) in here (once)
@@ -102,80 +173,153 @@ const RemminStore = (() => {
             const moved = new Map();
             oldDb.forEach((v, k) => { if (k !== MIGRATED) moved.set(renameKey(k), v); });
             keysToMove.forEach((k) => {
-                const nk = renameKey(k);
+                const nk = k.startsWith(LOCAL_RECORD) ? k.slice(LOCAL_RECORD.length) : renameKey(k);
                 const v = localStorage.getItem(k);
                 if (v !== null && !moved.has(nk)) moved.set(nk, v);
             });
-            const wtx = db.transaction(STORE, 'readwrite');
-            const ws = wtx.objectStore(STORE);
-            moved.forEach((v, k) => {
-                if (cache.has(k)) return;
-                cache.set(k, v);
-                ws.put(v, k);
+            await withStore('readwrite', (store) => {
+                moved.forEach((v, k) => {
+                    if (!cache.has(k) && !oldBig.includes(k) && !loaded.has(k)) store.put(v, k);
+                });
+                store.put('1', MIGRATED);
             });
-            ws.put('1', MIGRATED);
+            moved.forEach((v, k) => {
+                if (isRecord(k)) { if (!isFile(k) && !loaded.has(k)) loaded.set(k, v); } else if (!cache.has(k)) keepSmall(k, v);
+            });
             cache.set(MIGRATED, '1');
-            await txDone(wtx);
             // it is safely in IndexedDB now: free the small local storage
             keysToMove.forEach((k) => { try { localStorage.removeItem(k); } catch (_) { /* ignore */ } });
         }
+        try { localStorage.setItem(USED_IDB, '1'); } catch (_) { /* ignore */ }
         // ask the browser not to clear this data when the disk gets full
         try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (_) { /* ignore */ }
     }
 
-    function flush() {
-        flushQueued = false;
-        if (!pending.size) return;
-        const batch = new Map(pending);
-        pending.clear();
-        if (useLocal || !db) {
-            batch.forEach((v, k) => {
-                try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (err) { onError(err); }
-            });
+    const blobText = (blob) => new Promise((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result || ''));
+        r.onerror = () => reject(r.error);
+        r.readAsDataURL(blob);
+    });
+    /* One piece of work, all or nothing: [[key, value | null], …]. A file goes together with what is known about it
+     * ({ file, meta } under M/<id> writes M/<id> and m/<id>), so a file that is listed is really there. */
+    async function commit(batch) {
+        let entries = batch.flatMap(([k, v]) => {
+            if (!isFile(k)) return [[k, v]];
+            const about = k[0].toLowerCase() + k.slice(1);
+            return v === null ? [[k, null], [about, null]] : [[k, v.file], [about, v.meta]];
+        });
+        if (useLocal) {
+            for (const [k, value] of entries) {
+                const v = value instanceof Blob ? await blobText(value) : value;
+                const lk = isRecord(k) ? LOCAL_RECORD + k : k;
+                if (v === null) localStorage.removeItem(lk); else localStorage.setItem(lk, v);
+            }
             return;
         }
+        if (blobsFail) entries = await Promise.all(entries.map(async ([k, v]) => [k, v instanceof Blob ? await blobText(v) : v]));
         try {
-            const tx = db.transaction(STORE, 'readwrite');
-            const store = tx.objectStore(STORE);
-            batch.forEach((v, k) => { if (v === null) store.delete(k); else store.put(v, k); });
-            txDone(tx).catch((err) => {
-                // put the failed changes back so a later save tries again
-                batch.forEach((v, k) => { if (!pending.has(k)) pending.set(k, v); });
-                onError(err);
-            });
+            await withStore('readwrite', (store) => { entries.forEach(([k, v]) => { if (v === null) store.delete(k); else store.put(v, k); }); });
         } catch (err) {
-            batch.forEach((v, k) => { if (!pending.has(k)) pending.set(k, v); });
-            onError(err);
+            if (!blobsFail && entries.some(([, v]) => v instanceof Blob) && /DataClone|NotSupported/i.test((err && err.name) || '')) {
+                blobsFail = true;
+                await commit(batch);
+                return;
+            }
+            throw err;
         }
+    }
+    async function work() {
+        let error = null;
+        while (pending.size) {
+            /* The notes and settings go together and first: they are small, so they are safe within a moment, also when
+             * a phone closes the page. Then the files, one at a time: one that does not fit never holds up the rest. */
+            const all = [...pending];
+            const small = all.filter(([k]) => !isFile(k));
+            writing = new Map(small.length ? small : all.slice(0, 1));
+            writing.forEach((v, k) => pending.delete(k));
+            try { await commit([...writing]); } catch (err) {
+                error = err;
+                writing.forEach((v, k) => { if (!pending.has(k)) failed.set(k, v); });
+            }
+            writing = new Map();
+        }
+        if (!error) { fails = 0; return true; }
+        // what could not be written goes back (unless there is a newer one): tried again in a moment
+        failed.forEach((v, k) => { if (!pending.has(k)) pending.set(k, v); });
+        failed = new Map();
+        fails++;
+        onError(error);
+        clearTimeout(retryTimer);
+        retryTimer = setTimeout(flush, Math.min(60000, 1500 * 2 ** Math.min(6, fails)));
+        return false;
+    }
+    // write everything now; true when it all is on the disk
+    function flush() {
+        flushQueued = false;
+        if (!running) running = work().finally(() => { running = null; });
+        return running;
     }
     const queue = () => {
         if (flushQueued) return;
         flushQueued = true;
         queueMicrotask(flush);
     };
+    function put(key, value) { failed.delete(key); pending.delete(key); pending.set(key, value); queue(); }
 
     const ready = open().catch((err) => {
-        console.warn('IndexedDB not available, using local storage:', err);
         db = null;
+        let used = false;
+        try { used = localStorage.getItem(USED_IDB) === '1'; } catch (_) { /* ignore */ }
+        /* The notes of this device are in IndexedDB but it does not open now: never start with an empty app (what you
+         * would type there would be lost at the next visit). */
+        if (used) throw err;
+        console.warn('IndexedDB not available, using local storage:', err);
         cache.clear();
+        loaded.clear();
+        oldBig = [];
         loadFromLocal();
     });
 
     return {
         ready,
         get: (key) => (cache.has(key) ? cache.get(key) : null),
-        set(key, value) { cache.set(key, value); pending.set(key, value); queue(); onChange(); },
-        remove(key) { cache.delete(key); pending.set(key, null); queue(); onChange(); },
-        // roughly how many bytes Remmin keeps on this device
+        set(key, value) { cache.set(key, value); put(key, value); onChange(); },
+        remove(key) { cache.delete(key); put(key, null); onChange(); },
+        // the records: not kept in memory here
+        put(key, value) { put(key, value); onChange(); },
+        // a file (a Blob, or data:…;base64 text) and what is known about it
+        putFile(letter, id, file, meta) { put(`${letter}/${id}`, { file, meta: JSON.stringify(meta) }); onChange(); },
+        // (a file: what is known about it goes too)
+        del(key) { put(key, null); onChange(); },
+        async read(key) {
+            for (const m of [pending, writing, failed]) if (m.has(key)) { const v = m.get(key); return isFile(key) && v ? v.file : v; }
+            if (useLocal) return localStorage.getItem(isRecord(key) ? LOCAL_RECORD + key : key);
+            const v = await withStore('readonly', (store) => reqDone(store.get(key)));
+            return v === undefined ? null : v;
+        },
+        // the records with this letter that were read at the start: [[id, value], …] (once: they are let go)
+        takeLoaded(letter) {
+            const out = [];
+            loaded.forEach((v, k) => { if (k.startsWith(`${letter}/`)) { out.push([k.slice(2), v]); loaded.delete(k); } });
+            return out;
+        },
+        get oldBig() { return oldBig.slice(); },
+        dropOldBig(key) { oldBig = oldBig.filter((k) => k !== key); put(key, null); },
+        // notes that landed in local storage because IndexedDB did not open for a moment (older versions did that)
+        strayLocal(key) { try { return useLocal ? null : localStorage.getItem(key); } catch (_) { return null; } },
+        dropStrayLocal(key) { try { if (!useLocal) localStorage.removeItem(key); } catch (_) { /* ignore */ } },
+        // roughly how many bytes the small things take on this device
         bytes() { let n = 0; cache.forEach((v, k) => { n += k.length + (v ? v.length : 0); }); return n; },
         onChange(fn) { onChange = fn; },
         flush,
+        get unsaved() { return pending.size + writing.size + failed.size; },
         onError(fn) { onError = fn; },
-        get usingIndexedDB() { return !!db && !useLocal; }
+        get usingIndexedDB() { return !useLocal; }
     };
 })();
 
-RemminStore.ready.then(() => {
+RemminStore.ready.then(async () => {
     'use strict';
 
     const STORAGE = {
@@ -257,8 +401,12 @@ RemminStore.ready.then(() => {
         updatedAt: null,
         // Recently deleted notes on this device: [{ note, deletedAt }]
         trash: [],
-        // video files: id → data:video text (stored once, used by "media:<id>" in the notes)
+        // video / audio / other files: id → { mime, length, at } (used by "media:<id>" in the notes); the files stay on the disk
         media: {},
+        mediaGone: {}, // not used by any note any more (undo can bring them back; removed at a later start)
+        mediaOrig: {}, // the originals of compressed videos / audio (kept 7 days)
+        // the pictures in the notes: id → { mime, length, at } (used by "remmin-pic:<id>")
+        pics: {},
         currentNoteId: null,
         currentFolderId: null,
         calendarCursor: new Date(),
@@ -313,89 +461,318 @@ RemminStore.ready.then(() => {
     }
     RemminStore.onError(reportSaveError);
 
-    function load() {
-        state.media = validMedia(readJSON(STORAGE.media, {}));
-        // originals of compressed videos (only on this device, for "Undo compression"; kept 7 days)
-        state.mediaOrig = {};
-        const origs = readJSON(STORAGE.mediaOrig, {});
-        if (origs && typeof origs === 'object') Object.entries(origs).forEach(([k, o]) => {
-            if (state.media[k] && o && typeof o.data === 'string' && Date.now() - (o.at || 0) < 7 * 86400000) state.mediaOrig[k] = o;
-        });
-        state.notes = readJSON(STORAGE.notes, []);
+    /* ---------------- notes, pictures and files on this device ----------------
+     * A phone gives a page only little memory, so only what you look at is in it:
+     * - every note is its own record (a change only writes that note, not all of them);
+     * - videos, audio and other files stay on the disk; state.media only knows their type and size;
+     * - the pictures in a note are only in memory for the last few notes you opened (WARM_NOTES, at most WARM_BYTES).
+     *   In the other notes a picture is "remmin-pic:<id>", the same as in remmin.json on GitHub. */
+    const WARM_NOTES = 3;
+    const WARM_BYTES = 100 * 1048576;
+
+    async function load() {
+        let broken = 0;
+        const parse = (v) => { try { return JSON.parse(v); } catch (err) { broken++; console.warn('Could not read data:', err); return null; } };
+        const about = (letter) => Object.fromEntries(RemminStore.takeLoaded(letter).map(([id, v]) => [id, parse(v)]).filter(([, v]) => v && v.length));
+        state.media = about('m');
+        state.pics = about('p');
+        state.mediaOrig = about('o');
+        imgOrig = about('i');
         state.folders = readJSON(STORAGE.folders, []);
         state.prefs = Object.assign(state.prefs, readJSON(STORAGE.prefs, {}));
         state.alarms = readJSON(STORAGE.alarms, {});
 
-        if (!Array.isArray(state.notes)) state.notes = [];
         if (!Array.isArray(state.folders)) state.folders = [];
         if (!Array.isArray(state.prefs.expandedFolders)) state.prefs.expandedFolders = [];
         if (!state.alarms || typeof state.alarms !== 'object') state.alarms = {};
         state.deleted = normalizeDeleted(readJSON(STORAGE.deleted, null));
         state.updatedAt = readJSON(STORAGE.updatedAt, null);
-        state.trash = readJSON(STORAGE.trash, []);
-        if (!Array.isArray(state.trash)) state.trash = [];
         state.trashGone = readJSON(STORAGE.trashGone, {});
         if (!state.trashGone || typeof state.trashGone !== 'object') state.trashGone = {};
 
+        RemminStore.takeLoaded('n').forEach(([id, text]) => {
+            const note = parse(text);
+            if (!note || typeof note !== 'object') return;
+            state.notes.push(note);
+            noteSaved.set(id, { note, key: '', text });
+        });
+        RemminStore.takeLoaded('t').forEach(([id, text]) => {
+            const t = parse(text);
+            if (!t || !t.note || !t.note.id) return;
+            state.trash.push(t);
+            trashSaved.set(id, t.deletedAt);
+        });
+        state.trash.sort((a, b) => (Date.parse(b.deletedAt) || 0) - (Date.parse(a.deletedAt) || 0));
         state.notes.forEach(migrateNote);
         state.folders.forEach(migrateFolder);
-        state.trash.forEach((t) => { if (t && t.note) migrateNoteMedia(t.note); });
-        // forget video files that no note (or the trash) uses any more
-        const kept = pickMedia(state.media, state.notes, state.trash);
-        if (Object.keys(kept).length !== Object.keys(state.media).length) { state.media = kept; scheduleSaveMedia(); }
+        state.trash.forEach((t) => migrateNoteMedia(t.note));
+        noteSaved.forEach((s) => { s.key = noteKey(s.note); });
+
+        if (!(await takeOldStorage())) broken++;
+        if (!broken) removeUnused();
+    }
+
+    /* ---- the notes ---- */
+    const noteSaved = new Map();  // note id → { note, key, text }: what is on the disk
+    const trashSaved = new Map(); // note id → deletedAt
+    const noteKey = (n) => [n.modifiedAt, n.order, n.folderId || '', n.title].join('|');
+    const noteText = (n) => JSON.stringify(picsOut(n));
+    // write the notes that changed; all: look inside every note (otherwise: the open note, and notes with a new date / place / title)
+    function storeNotes(all = false) {
+        const ids = new Set();
+        state.notes.forEach((n) => {
+            ids.add(n.id);
+            const s = noteSaved.get(n.id), key = noteKey(n);
+            if (!all && s && s.note === n && s.key === key && n.id !== state.currentNoteId) return;
+            const text = noteText(n);
+            if (!s || s.text !== text) RemminStore.put(`n/${n.id}`, text);
+            noteSaved.set(n.id, { note: n, key, text });
+        });
+        noteSaved.forEach((s, id) => { if (!ids.has(id)) { noteSaved.delete(id); RemminStore.del(`n/${id}`); } });
+    }
+    function storeTrash(all = false) {
+        const ids = new Set();
+        state.trash.forEach((t) => {
+            ids.add(t.note.id);
+            if (!all && trashSaved.get(t.note.id) === t.deletedAt) return;
+            RemminStore.put(`t/${t.note.id}`, JSON.stringify(picsOut(t)));
+            trashSaved.set(t.note.id, t.deletedAt);
+        });
+        trashSaved.forEach((at, id) => { if (!ids.has(id)) { trashSaved.delete(id); RemminStore.del(`t/${id}`); } });
+    }
+    // how many bytes Remmin keeps on this device
+    const diskBytes = (o) => Object.values(o).reduce((t, m) => t + Math.round(m.length * 0.75), 0);
+    function localBytes() {
+        let n = RemminStore.bytes();
+        noteSaved.forEach((s) => { n += s.text.length; });
+        return n + [state.media, state.mediaGone, state.mediaOrig, state.pics, imgOrig].reduce((t, o) => t + diskBytes(o), 0);
+    }
+
+    /* ---- what older versions stored as one huge text each (all notes, all videos…): split up, once ----
+     * Also notes that landed in local storage because the database did not open for a moment: they were not shown
+     * any more afterwards. Gives false when something could not be read (it stays where it is, for the next start). */
+    const SPLIT_KEY = 'remmin.split.v1';
+    async function takeOldStorage() {
+        const old = RemminStore.oldBig;
+        const stray = RemminStore.strayLocal(STORAGE.notes);
+        if (!old.length && !stray) return true;
+        const box = document.createElement('div');
+        box.className = 'start-busy';
+        box.innerHTML = '<div class="start-busy-box"><div><b>Making Remmin faster…</b></div><div>Your notes, pictures and videos are stored in a new way. This happens once; keep this page open.</div><div class="start-busy-step"></div></div>';
+        document.body.appendChild(box);
+        const step = async (t) => { box.querySelector('.start-busy-step').textContent = t; await new Promise((r) => setTimeout(r, 30)); };
+        const readOld = async (key) => { const text = await RemminStore.read(key); return text ? JSON.parse(text) : null; };
+        let ok = true;
+        // fn gets what was stored; when that is safely stored the new way, the old text goes (unless keep)
+        const take = async (key, label, fn, keep = false) => {
+            if (!old.includes(key)) return;
+            await step(label);
+            try {
+                await fn(await readOld(key));
+                if (!(await RemminStore.flush())) throw new Error('not stored');
+                if (!keep) RemminStore.dropOldBig(key);
+            } catch (err) { ok = false; console.error('Could not move', key, err); }
+        };
+        // the first time the old notes stay until the next start (they are then compared once more, and removed)
+        const first = !RemminStore.get(SPLIT_KEY);
+        await take(STORAGE.notes, 'Notes…', (list) => { addOldNotes(list); storeNotes(true); }, first);
+        await take(STORAGE.trash, 'Trash…', (list) => {
+            const live = new Set(state.notes.map((n) => n.id));
+            const mine = (Array.isArray(list) ? list : []).filter((t) => t && t.note && t.note.id).map((t) => { migrateNoteMedia(t.note); return picsOut(t); });
+            state.trash = mergeTrash(state.trash, mine, state.trashGone, live);
+            storeTrash();
+        });
+        // one file at a time
+        const each = async (map, fn) => {
+            const ids = map && typeof map === 'object' ? Object.keys(map) : [];
+            for (const [i, id] of ids.entries()) {
+                await step(`File ${i + 1} of ${ids.length}…`);
+                const v = map[id];
+                delete map[id];
+                fn(id, v);
+                await RemminStore.flush();
+            }
+        };
+        await take(STORAGE.media, 'Files…', (m) => each(validMedia(m), (id, data) => {
+            if (!state.media[id]) putMedia(id, storable(data), dataMeta(data));
+        }));
+        const originals = (letter, known) => (m) => each(m, (id, o) => {
+            if (!o || typeof o.data !== 'string' || Date.now() - (o.at || 0) > ORIG_MS || known[id]) return;
+            known[id] = { ...dataMeta(o.data), at: o.at };
+            RemminStore.putFile(letter, id, storable(o.data), known[id]);
+        });
+        await take(STORAGE.mediaOrig, 'Files…', originals('O', state.mediaOrig));
+        await take(IMG_ORIG_KEY, 'Pictures…', originals('I', imgOrig));
+        if (stray) {
+            try {
+                addOldNotes(JSON.parse(stray));
+                storeNotes(true);
+                if (await RemminStore.flush()) RemminStore.dropStrayLocal(STORAGE.notes);
+            } catch (err) { console.error('Could not read the notes in local storage', err); }
+        }
+        if (first && ok) RemminStore.set(SPLIT_KEY, '1');
+        box.remove();
+        if (!ok) toast('Some of your notes or files could not be moved to the new storage. Nothing is lost: Remmin tries again the next time you open it.');
+        return ok;
+    }
+    // notes from an older copy: only what is not here yet, or is newer there (not what you deleted since)
+    function addOldNotes(list) {
+        (Array.isArray(list) ? list : []).forEach((n) => {
+            if (!n || typeof n !== 'object') return;
+            migrateNote(n);
+            // (also for a note that is here already: its pictures are not, when the page was closed halfway the last time)
+            const note = picsOut(n);
+            const i = state.notes.findIndex((x) => x.id === n.id);
+            const at = Date.parse(n.modifiedAt) || 0;
+            if (i >= 0 ? at <= (Date.parse(state.notes[i].modifiedAt) || 0) : (Date.parse(state.deleted.notes[n.id]) || 0) >= at) return;
+            if (i >= 0) state.notes[i] = note; else state.notes.push(note);
+        });
+    }
+
+    // at the start: files and pictures that no note (or the trash) uses any more go, after a day (a sync may still need them)
+    const ORIG_MS = 7 * 86400000;
+    function removeUnused() {
+        const old = (m) => Date.now() - (m.at || 0) > 86400000;
+        const usedMedia = pickMedia(state.media, state.notes, state.trash);
+        Object.entries(state.media).forEach(([id, m]) => {
+            if (usedMedia[id]) return;
+            delete state.media[id];
+            if (old(m)) RemminStore.del(`M/${id}`); else state.mediaGone[id] = m;
+        });
+        const usedPics = picIdsIn([state.notes, state.trash, RemminStore.get(MINI_OPEN_KEY) || '']);
+        Object.entries(state.pics).forEach(([id, m]) => {
+            if (usedPics.has(id) || !old(m)) return;
+            delete state.pics[id];
+            RemminStore.del(`P/${id}`);
+        });
+        [['O', state.mediaOrig], ['I', imgOrig]].forEach(([letter, known]) => Object.entries(known).forEach(([id, m]) => {
+            if (Date.now() - (m.at || 0) < ORIG_MS && (letter === 'I' || state.media[id])) return;
+            delete known[id];
+            RemminStore.del(`${letter}/${id}`);
+        }));
+    }
+
+    /* ---- files: M (video, audio, File Drive), P (pictures in notes), O and I (originals of compressed ones) ----
+     * What is known about a file: { mime, length, at }. length is that of the file as data:…;base64 text (the size the
+     * sync compares), so mbOf() and sizeOfData() work with it like with the text itself. */
+    function dataMeta(data) {
+        const cut = data.slice(0, 400).indexOf(';base64,');
+        return {
+            mime: cut > 5 ? data.slice(5, cut) : 'application/octet-stream', length: data.length, at: Date.now(),
+            ...(data.length <= 4096 ? { text: data } : {}) // (tiny ones, like a .url shortcut: kept here)
+        };
+    }
+    // data text → Blob, when that gives exactly the same text back (otherwise the text itself is stored)
+    function storable(data) {
+        const b64 = data.length - data.indexOf(';base64,') - 8;
+        try {
+            const blob = dataUrlToBlob(data);
+            return b64 % 4 === 0 && 4 * Math.ceil(blob.size / 3) === b64 ? blob : data;
+        } catch (_) { return data; }
+    }
+    async function blobToBase64(blob) {
+        const text = String(await blobToDataUrl(blob));
+        return text.slice(text.indexOf(',') + 1);
+    }
+    /* A Blob as base64, as a list of small Blobs: put together a few MB at a time. A whole video as one text needs
+     * several times its size in memory, which made phones close Remmin while pushing. */
+    const B64_STEP = 3 * 1048576; // (a multiple of 3: every piece is base64 on its own)
+    async function base64Parts(blob) {
+        const parts = [];
+        for (let i = 0; i < blob.size; i += B64_STEP) parts.push(new Blob([await blobToBase64(blob.slice(i, i + B64_STEP))]));
+        return parts;
+    }
+    // a stored file as data:…;base64 text in pieces, to put in a bigger Blob ([] when it is not here)
+    async function fileParts(letter, id, meta) {
+        const rec = meta ? await RemminStore.read(`${letter}/${id}`) : null;
+        if (!rec) return [];
+        const head = `data:${meta.mime};base64,`;
+        return typeof rec === 'string' ? [head, rec.slice(rec.indexOf(',') + 1)] : [head, ...await base64Parts(rec)];
+    }
+    // a file as data:…;base64 text ('' when it is not here). Use it only for a moment: it is the whole file in memory
+    async function fileText(letter, id, meta) {
+        const rec = meta ? await RemminStore.read(`${letter}/${id}`) : null;
+        if (!rec) return '';
+        return `data:${meta.mime};base64,${typeof rec === 'string' ? rec.slice(rec.indexOf(',') + 1) : await blobToBase64(rec)}`;
+    }
+    // a file as a Blob: that stays on the disk (null when it is not here)
+    async function fileBlob(letter, id, meta) {
+        const rec = meta ? await RemminStore.read(`${letter}/${id}`) : null;
+        return !rec ? null : typeof rec === 'string' ? dataUrlToBlobAsync(rec) : rec;
     }
 
     /* ---------------- video files (media) ----------------
-     * A video file from your disk is stored once in state.media (id → data:video text) and synced in remmin.json.
-     * Text, Collage and Draw only keep "media:<id>", so the same video in several places takes no extra space.
-     * (Function declarations only: these are used while the notes are loaded.) */
-    function mediaHash(str) {
-        let h1 = 0x811c9dc5, h2 = 5381;
-        for (let i = 0; i < str.length; i++) {
-            const c = str.charCodeAt(i);
-            h1 = Math.imul(h1 ^ c, 16777619);
-            h2 = (Math.imul(h2, 33) + c) | 0;
-        }
-        return (h1 >>> 0).toString(36) + (h2 >>> 0).toString(36) + str.length.toString(36);
+     * A video file from your disk is stored once (see state.media) and synced. Text, Collage and Draw only keep
+     * "media:<id>", so the same video in several places takes no extra space. */
+    function mediaHasher() {
+        let h1 = 0x811c9dc5, h2 = 5381, n = 0;
+        return {
+            add(str) {
+                for (let i = 0; i < str.length; i++) {
+                    const c = str.charCodeAt(i);
+                    h1 = Math.imul(h1 ^ c, 16777619);
+                    h2 = (Math.imul(h2, 33) + c) | 0;
+                }
+                n += str.length;
+            },
+            get id() { return (h1 >>> 0).toString(36) + (h2 >>> 0).toString(36) + n.toString(36); },
+            get length() { return n; }
+        };
+    }
+    function mediaHash(str) { const h = mediaHasher(); h.add(str); return h.id; }
+    function putMedia(id, file, meta) {
+        RemminStore.putFile('M', id, file, meta);
+        state.media[id] = meta;
+        delete state.mediaGone[id];
     }
     function mediaIdFor(dataUrl) {
-        const id = `v${mediaHash(dataUrl)}`;
-        if (!state.media[id]) { state.media[id] = dataUrl; scheduleSaveMedia(); }
-        return `media:${id}`;
+        const ref = `media:v${mediaHash(dataUrl)}`;
+        if (!mediaMeta(ref)) putMedia(ref.slice(6), storable(dataUrl), dataMeta(dataUrl));
+        return ref;
+    }
+    // the same for a file from the disk: read in pieces, so a big one never is in memory as a whole
+    async function mediaIdForFile(file, mime) {
+        const h = mediaHasher();
+        h.add(`data:${mime};base64,`);
+        const step = 3 * 1048576; // (a multiple of 3: every piece is base64 on its own)
+        for (let i = 0; i < file.size; i += step) h.add(await blobToBase64(file.slice(i, i + step)));
+        const ref = `media:v${h.id}`;
+        if (mediaMeta(ref)) return ref;
+        if (h.length <= 4096) return mediaIdFor(`data:${mime};base64,${file.size ? await blobToBase64(file) : ''}`);
+        putMedia(ref.slice(6), new Blob([file], { type: mime.split(';')[0] }), { mime, length: h.length, at: Date.now() });
+        return ref;
     }
     function isMediaRef(v) { return typeof v === 'string' && /^media:[a-z0-9]{4,40}$/.test(v); }
-    function mediaData(ref) {
-        if (!isMediaRef(ref)) return '';
+    // what is known about a media file: { mime, length }, or null when it is not on this device
+    function mediaMeta(ref) {
+        if (!isMediaRef(ref)) return null;
         const id = ref.slice(6);
-        if (!state.media[id] && state.mediaGone && state.mediaGone[id]) { // used again (undo): keep it after all
+        if (!state.media[id] && state.mediaGone[id]) { // used again (undo): keep it after all
             state.media[id] = state.mediaGone[id];
             delete state.mediaGone[id];
-            scheduleSaveMedia();
         }
-        return state.media[id] || '';
+        return state.media[id] || null;
     }
-    // a little after every save: videos no note uses any more are removed from the storage
-    // (kept in memory for this visit, so undo can still bring them back)
+    function mediaMime(ref) { return ((mediaMeta(ref) || {}).mime || '').split(';')[0]; }
+    function mediaText(ref) { return fileText('M', ref.slice(6), mediaMeta(ref)); }
+    async function mediaBlob(ref) {
+        const blob = await fileBlob('M', ref.slice(6), mediaMeta(ref));
+        if (!blob) throw new Error('missing');
+        return blob;
+    }
+    // a little after every save: look at every note (did all changes get written?) and at which files are still used
     function scheduleMediaGc() {
         clearTimeout(state.mediaGcTimer);
         state.mediaGcTimer = setTimeout(() => {
-            state.mediaGone = state.mediaGone || {};
+            storeNotes(true);
             const all = { ...state.mediaGone, ...state.media };
             const kept = pickMedia(all, state.notes, state.trash);
-            const before = Object.keys(state.media).join();
             Object.keys(all).forEach((k) => {
                 if (kept[k]) { state.media[k] = all[k]; delete state.mediaGone[k]; } else { state.mediaGone[k] = all[k]; delete state.media[k]; }
             });
-            if (Object.keys(state.media).join() !== before) {
-                scheduleSaveMedia();
-                if (typeof updateStorageMeters === 'function') setTimeout(updateStorageMeters, 800);
-            }
         }, 2500);
     }
-    function scheduleSaveMedia() {
-        clearTimeout(state.mediaTimer);
-        state.mediaTimer = setTimeout(() => writeJSON(STORAGE.media, state.media), 400);
-    }
+    // only the valid ones of { id: data:…;base64 text } (from a server, a .json file or an older version)
     function validMedia(m) {
         const out = {};
         if (!m || typeof m !== 'object' || Array.isArray(m)) return out;
@@ -405,6 +782,16 @@ RemminStore.ready.then(() => {
         });
         return out;
     }
+    /* A media file from another device. The same id with another size = compressed: the smallest wins.
+     * It is stored right away (so it is kept when the sync stops halfway); it counts once a note uses it. */
+    function takeMedia(id, file, meta) {
+        const have = state.media[id] || state.mediaGone[id];
+        if (have && have.length <= meta.length) return;
+        const used = !!state.media[id];
+        putMedia(id, file, meta);
+        if (used) refreshMediaPlayers(id);
+        else { delete state.media[id]; state.mediaGone[id] = meta; }
+    }
     // video data written straight into a note (the first version did that): move it to the media store
     function migrateNoteMedia(value) {
         if (Array.isArray(value)) { value.forEach((v, i) => { if (typeof v === 'string') value[i] = migrateMediaString(v); else if (v && typeof v === 'object') migrateNoteMedia(v); }); return; }
@@ -412,7 +799,7 @@ RemminStore.ready.then(() => {
         Object.keys(value).forEach((k) => {
             const v = value[k];
             if (typeof v === 'string') value[k] = migrateMediaString(v);
-            else if (v && typeof v === 'object') migrateNoteMedia(v);
+            else if (v && typeof v === 'object' && k !== 'points') migrateNoteMedia(v);
         });
     }
     function migrateMediaString(v) {
@@ -421,18 +808,151 @@ RemminStore.ready.then(() => {
         if (v.length > 200 && v.includes('data-voice="data:audio/')) v = v.replace(/data-voice="(data:audio\/[^"]+)"/g, (m, d) => `data-voice="${mediaIdFor(d)}"`);
         return v;
     }
+    // every text in a note (or a list of notes…), except the points of drawn lines
+    function eachText(v, fn) {
+        if (typeof v === 'string') fn(v);
+        else if (Array.isArray(v)) v.forEach((x) => eachText(x, fn));
+        else if (v && typeof v === 'object') Object.keys(v).forEach((k) => { if (k !== 'points') eachText(v[k], fn); });
+    }
     // the media used by these notes and trash; only those are kept and synced
     function pickMedia(media, notes, trash, sounds) {
-        if (!media || !Object.keys(media).length) return {}; // nothing to look for
-        const used = new Set();
-        const re = /media:([a-z0-9]{4,40})/g;
-        // also the sounds saved in Alarm Sound Settings
-        const text = JSON.stringify([notes || [], (trash || []).map((t) => t && t.note), sounds || (state.prefs && state.prefs.alarmSounds) || []]);
-        let m;
-        while ((m = re.exec(text))) used.add(m[1]);
         const out = {};
-        used.forEach((id) => { if (media && media[id]) out[id] = media[id]; });
+        if (!media || !Object.keys(media).length) return out; // nothing to look for
+        // also the sounds saved in Alarm Sound Settings
+        eachText([notes || [], (trash || []).map((t) => t && t.note), sounds || (state.prefs && state.prefs.alarmSounds) || []], (text) => {
+            if (text.includes('media:')) for (const m of text.matchAll(/media:([a-z0-9]{4,40})/g)) if (media[m[1]]) out[m[1]] = media[m[1]];
+        });
         return out;
+    }
+
+    /* ---------------- pictures in the notes ----------------
+     * Stored, and in remmin.json: "remmin-pic:p<id>", with the picture itself in a file of its own. In the notes that
+     * are in memory ("warm": the last few you opened): the data:image text, as the editor, Collage and Draw use it. */
+    const PIC_RE = /data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]{2000,}/gi;
+    const PIC_TOKEN_RE = /remmin-pic:(p[0-9a-z]{4,40})/g;
+    const isPicToken = (v) => typeof v === 'string' && /^remmin-pic:p[0-9a-z]{4,40}$/.test(v);
+    const picIdOf = new Map(); // data:image text → { id, turn }: so a picture is only counted through once
+    let picTurn = 0; // +1 when another note is opened
+    function picToken(data) {
+        let known = picIdOf.get(data);
+        if (!known) { known = { id: `p${mediaHash(data)}`, turn: 0 }; picIdOf.set(data, known); }
+        known.turn = picTurn;
+        if (!state.pics[known.id]) {
+            const meta = dataMeta(data);
+            state.pics[known.id] = meta;
+            RemminStore.putFile('P', known.id, storable(data), meta);
+        }
+        return `remmin-pic:${known.id}`;
+    }
+    // v with fn(text) for every text in it; gives v itself when nothing changed, otherwise a copy (v stays as it is)
+    function mapTexts(v, fn) {
+        if (typeof v === 'string') return fn(v);
+        if (!v || typeof v !== 'object') return v;
+        let out = null;
+        for (const k of Object.keys(v)) {
+            if (k === 'points') continue;
+            const n = mapTexts(v[k], fn);
+            if (n === v[k]) continue;
+            if (!out) out = Array.isArray(v) ? v.slice() : { ...v };
+            out[k] = n;
+        }
+        return out || v;
+    }
+    const picsOut = (v) => mapTexts(v, (t) => (t.length > 2000 && t.includes('data:image/') ? t.replace(PIC_RE, (m) => picToken(m)) : t));
+    function picIdsIn(v) {
+        const ids = new Set();
+        eachText(v, (t) => { if (t.includes('remmin-pic:')) for (const m of t.matchAll(PIC_TOKEN_RE)) ids.add(m[1]); });
+        return ids;
+    }
+    // change the texts in the note itself
+    function changeTexts(note, fn) { Object.keys(note).forEach((k) => { const n = mapTexts(note[k], fn); if (n !== note[k]) note[k] = n; }); }
+
+    const warm = new Map(); // note id → { note, bytes }, the last opened one at the end
+    let loadingPics = null; // { id }: the open note, while its pictures are being read
+    function picsInMemory(note) {
+        const w = warm.get(note.id);
+        if ((!w || w.note !== note) && picIdsIn(note).size) return false;
+        setWarm(note);
+        return true;
+    }
+    function setWarm(note) {
+        if ([...warm.keys()].pop() !== note.id) picTurn++;
+        let bytes = 0;
+        eachText(note, (t) => { if (t.length > 2000 && t.includes('data:image/')) bytes += t.length; });
+        warm.delete(note.id);
+        warm.set(note.id, { note, bytes });
+        // too many notes, or too much: the pictures of the ones you opened longest ago leave the memory
+        let count = 0, total = 0, left = false;
+        [...warm.keys()].reverse().forEach((id) => {
+            const w = warm.get(id);
+            count++;
+            total += w.bytes;
+            if (id === note.id || id === state.currentNoteId || (count <= WARM_NOTES && total <= WARM_BYTES)) return;
+            warm.delete(id);
+            left = true;
+            if (noteById(id) === w.note) changeTexts(w.note, picsOut);
+        });
+        if (left) picIdOf.forEach((k, data) => { if (k.turn !== picTurn) picIdOf.delete(data); });
+    }
+    async function loadPics(note) {
+        const run = { id: note.id };
+        loadingPics = run;
+        const texts = new Map();
+        let missing = 0;
+        const get = async (id) => {
+            let text = '';
+            try { text = await fileText('P', id, state.pics[id]); } catch (err) { console.warn('Could not read a picture', err); }
+            // not on this device (any more): GitHub may have it
+            if (!text) { try { text = await ghPicture(id); } catch (_) { /* offline */ } }
+            if (!text) missing++;
+            texts.set(id, text);
+        };
+        for (;;) {
+            note = noteById(run.id); // (a sync can put another version in its place meanwhile)
+            const want = note ? [...picIdsIn(note)].filter((id) => !texts.has(id)) : [];
+            if (!want.length) break;
+            for (let i = 0; i < want.length && loadingPics === run; i += 6) await Promise.all(want.slice(i, i + 6).map(get));
+            if (loadingPics !== run) return; // another note was opened
+        }
+        loadingPics = null;
+        if (note) {
+            picTurn++;
+            texts.forEach((text, id) => { if (text) picIdOf.set(text, { id, turn: picTurn }); });
+            changeTexts(note, (t) => (t.includes('remmin-pic:') ? t.replace(PIC_TOKEN_RE, (m, id) => texts.get(id) || m) : t));
+            setWarm(note);
+            if (missing) toast(`${missing} picture${missing === 1 ? ' is' : 's are'} not on this device yet (sync to get ${missing === 1 ? 'it' : 'them'})`);
+        }
+        renderEditor();
+    }
+    // a showable address of a picture in a note
+    async function picUrl(token) {
+        const id = token.slice(11);
+        const blob = await fileBlob('P', id, state.pics[id]);
+        if (!blob) throw new Error('missing');
+        return URL.createObjectURL(blob);
+    }
+    /* obj as one JSON file with the pictures put back in its texts and the files in "media"
+     * ({ id: what is known about it }), put together piece by piece: it never is in memory as a whole */
+    async function fullJsonBlob(obj, media, indent) {
+        const text = JSON.stringify(obj, null, indent);
+        const parts = [];
+        const add = (t) => parts.push(new Blob([t]));
+        let last = 0;
+        for (const m of text.matchAll(PIC_TOKEN_RE)) {
+            const data = await fileText('P', m[1], state.pics[m[1]]);
+            if (!data) continue;
+            add(text.slice(last, m.index));
+            add(data);
+            last = m.index + m[0].length;
+        }
+        add(`${text.slice(last, text.lastIndexOf('}'))},"media":{`);
+        let n = 0;
+        for (const id of Object.keys(media || {})) {
+            const data = await fileParts('M', id, media[id]);
+            if (data.length) parts.push(new Blob([`${n++ ? ',' : ''}"${id}":"`, ...data, '"']));
+        }
+        add('}}');
+        return new Blob(parts, { type: 'application/json' });
     }
 
     function normalizeDeleted(d) {
@@ -633,7 +1153,7 @@ RemminStore.ready.then(() => {
         if (syncReady && !githubBusy) updateGithubStatus();
     }
     const saveNotes = () => {
-        writeJSON(STORAGE.notes, state.notes);
+        storeNotes();
         scheduleMediaGc();
         markChanged();
         scheduleGithubSave();
@@ -1546,7 +2066,7 @@ RemminStore.ready.then(() => {
     function saveTrash(changed = false) {
         const cutoff = Date.now() - TRASH_DAYS * 86400000;
         state.trash = state.trash.filter((t) => (Date.parse(t.deletedAt) || 0) > cutoff).slice(0, 100);
-        writeJSON(STORAGE.trash, state.trash);
+        storeTrash();
         writeJSON(STORAGE.trashGone, state.trashGone);
         scheduleMediaGc();
         updateTrashButton();
@@ -1582,7 +2102,7 @@ RemminStore.ready.then(() => {
 
     function addToTrash(note) {
         state.trash = state.trash.filter((t) => t.note.id !== note.id);
-        state.trash.unshift({ note: JSON.parse(JSON.stringify(note)), deletedAt: new Date().toISOString() });
+        state.trash.unshift({ note: JSON.parse(noteText(note)), deletedAt: new Date().toISOString() });
         saveTrash(true);
     }
 
@@ -1702,9 +2222,13 @@ RemminStore.ready.then(() => {
         // opening another note locks a private note again
         if ((note ? note.id : null) !== lastEditorNoteId) unlockedNoteId = null;
         lastEditorNoteId = note ? note.id : null;
+        loadingPics = null;
         // the pass screen never gets the "Show ONLY in Calendar" stripes
         if (isPrivateLocked(note)) { $('viewNote').classList.remove('calendar-only-note'); updateMainStripes(); }
+        $('noteLoading').hidden = true;
         if (showPrivateLock(note)) return;
+        // its pictures are not in memory: get them first
+        if (note && !picsInMemory(note)) { showNoteLoading(note); return; }
 
         $('noteTitle').disabled = empty;
         editorEl.contentEditable = empty ? 'false' : 'true';
@@ -1797,7 +2321,9 @@ RemminStore.ready.then(() => {
     let privatePass = readJSON(STORAGE.privatePass, null);
     let unlockedNoteId = null;
     let lastEditorNoteId = null;
-    const isPrivateLocked = (note) => !!(note && note.private && unlockedNoteId !== note.id);
+    const needsPass = (note) => !!(note && note.private && unlockedNoteId !== note.id);
+    // (a note whose pictures are still being loaded can't be changed yet either)
+    const isPrivateLocked = (note) => needsPass(note) || !!(note && loadingPics && loadingPics.id === note.id);
 
     const toHex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
     async function hashPass(pass, salt, iterations) {
@@ -1838,7 +2364,7 @@ RemminStore.ready.then(() => {
 
     // Shows the lock screen for a private note; returns true when the note stays locked
     function showPrivateLock(note) {
-        const locked = isPrivateLocked(note);
+        const locked = needsPass(note);
         const lock = $('privateLock');
         lock.hidden = !locked;
         [...$('viewNote').children].forEach((el) => {
@@ -1846,17 +2372,7 @@ RemminStore.ready.then(() => {
             if (locked) el.setAttribute('inert', ''); else el.removeAttribute('inert');
         });
         if (!locked) return false;
-        // keep nothing of the note in the editor while it is locked
-        stopVoicePlayback();
-        loadCollage(null);
-        loadProject(null);
-        loadDrive(null);
-        editorEl.innerHTML = '';
-        $('noteTitle').value = '';
-        state.draw.strokes = [];
-        drawSel = null;
-        gridHistory = []; gridRedo = []; drawRedo = []; drawUndo = []; drawPick = [];
-        textDirty = false;
+        clearEditor(); // keep nothing of the note in the editor while it is locked
         $('privateLockTitle').textContent = note.title.trim() || 'Untitled';
         $('privateLockInput').value = '';
         $('privateLockError').textContent = '';
@@ -1864,6 +2380,29 @@ RemminStore.ready.then(() => {
         $('privateLockNoPass').hidden = !!privatePass;
         if (privatePass && !isMobile()) setTimeout(() => $('privateLockInput').focus(), 30);
         return true;
+    }
+
+    function clearEditor() {
+        stopVoicePlayback();
+        loadCollage(null);
+        loadProject(null);
+        loadDrive(null);
+        editorEl.innerHTML = '';
+        resetTextHistory(); // (also lets go of the pictures in it)
+        $('noteTitle').value = '';
+        state.draw.strokes = [];
+        drawSel = null;
+        gridHistory = []; gridRedo = []; drawRedo = []; drawUndo = []; drawPick = [];
+        textDirty = false;
+    }
+    // the note is shown as soon as its pictures are read from the disk (usually right away)
+    function showNoteLoading(note) {
+        clearEditor();
+        $('noteTitle').value = note.title;
+        const box = $('noteLoading');
+        box.hidden = false;
+        [...$('viewNote').children].forEach((el) => { if (el !== box) el.setAttribute('inert', ''); });
+        loadPics(note);
     }
 
     async function unlockCurrent() {
@@ -2141,13 +2680,13 @@ RemminStore.ready.then(() => {
             reader.readAsDataURL(blob);
         });
     }
-    async function videoFileToDataUrl(file) {
-        let src = await blobToDataUrl(file);
-        // some systems give .mov / .mkv files no type: name it a video so it can be played
-        src = src.replace(/^data:(?:application\/octet-stream|);base64,/, `data:${/\.webm$/i.test(file.name) ? 'video/webm' : 'video/mp4'};base64,`);
-        src = src.replace(/^data:video\/quicktime;/, 'data:video/mp4;'); // most .mov files play as mp4
-        if (!/^data:video\/[\w.+-]+;base64,/i.test(src.slice(0, 80))) throw new Error('not a video');
-        return src;
+    // the type a video file is stored with
+    function videoFileMime(file) {
+        // some systems give .mov / .mkv files no type: name it a video so it can be played; most .mov files play as mp4
+        const type = !file.type || file.type === 'application/octet-stream' ? (/\.webm$/i.test(file.name) ? 'video/webm' : 'video/mp4')
+            : file.type.replace(/^video\/quicktime(?=;|$)/, 'video/mp4');
+        if (!/^video\/[\w.+-]+$/i.test(type)) throw new Error('not a video');
+        return type;
     }
     // reads dropped video files into the media store → their "media:<id>"; too big ones can be compressed first
     // the file names of videos that were just read (media ref → "holiday.mp4"), for the mini-player title
@@ -2169,7 +2708,7 @@ RemminStore.ready.then(() => {
                     } finally { URL.revokeObjectURL(url); }
                     continue;
                 }
-                out.push(mediaIdFor(await videoFileToDataUrl(f)));
+                out.push(await mediaIdForFile(f, videoFileMime(f)));
                 mediaFileNames.set(out[out.length - 1], cleanFileName(f.name));
             } catch (err) {
                 if (err && err.message === 'cancelled') { toast('Compressing stopped'); continue; }
@@ -2210,21 +2749,26 @@ RemminStore.ready.then(() => {
         }
         return new Blob(parts, { type: mime });
     }
-    // a playable address for a media video (made once per video)
+    // a playable address for a media file (made once per file; the file itself stays on the disk)
     const mediaUrls = new Map(); // id → { url, len }
     async function mediaUrl(ref) {
-        const data = mediaData(ref);
-        if (!data) throw new Error('missing');
+        const meta = mediaMeta(ref);
+        if (!meta) throw new Error('missing');
+        const ready = mediaUrlNow(ref);
+        if (ready) return ready;
+        const blob = await mediaBlob(ref);
         const id = ref.slice(6);
-        const c = mediaUrls.get(id);
-        if (c && c.len === data.length) return c.url;
-        const blob = await dataUrlToBlobAsync(data);
         const again = mediaUrls.get(id);
-        if (again && again.len === data.length) return again.url;
+        if (again && again.len === meta.length) return again.url;
         if (again) URL.revokeObjectURL(again.url);
         const url = URL.createObjectURL(blob);
-        mediaUrls.set(id, { url, len: data.length });
+        mediaUrls.set(id, { url, len: meta.length });
         return url;
+    }
+    // the address when it was made before ('' otherwise): a phone only plays sound right in the tap
+    function mediaUrlNow(ref) {
+        const meta = mediaMeta(ref), c = meta && mediaUrls.get(ref.slice(6));
+        return c && c.len === meta.length ? c.url : '';
     }
     // a video's data changed (compressed / synced): reload every player of it
     function refreshMediaPlayers(id) {
@@ -2324,50 +2868,57 @@ RemminStore.ready.then(() => {
         if (!/^data:video\//.test(out)) throw new Error('failed');
         return out;
     }
-    // the original stays on this device for a week, so the compression can be undone
-    function keepOriginal(id, data) {
-        if (!state.mediaOrig[id]) state.mediaOrig[id] = { data, at: Date.now() };
-        writeJSON(STORAGE.mediaOrig, state.mediaOrig);
+    // the compressed version takes the place of a file; the original stays on this device for a week, so it can be undone
+    async function putCompressed(id, out) {
+        const before = state.media[id];
+        if (!before) return;
+        if (!state.mediaOrig[id]) {
+            const file = await RemminStore.read(`M/${id}`);
+            if (file) { state.mediaOrig[id] = { ...before, at: Date.now() }; RemminStore.putFile('O', id, file, state.mediaOrig[id]); }
+        }
+        putMedia(id, storable(out), dataMeta(out));
+        refreshMediaPlayers(id);
+        markChanged();
+        scheduleGithubSave();
+    }
+    function dropOriginal(id) {
+        delete state.mediaOrig[id];
+        RemminStore.del(`O/${id}`);
     }
     // "Keep this size": the original is forgotten, the compressed version stays for good
     function keepCompressed(ref) {
         const id = ref.slice(6);
         if (!state.mediaOrig[id]) return;
-        delete state.mediaOrig[id];
-        writeJSON(STORAGE.mediaOrig, state.mediaOrig);
+        dropOriginal(id);
         toast(`Kept at ${mbOf(state.media[id] || '').toFixed(2)} MB (the original is removed)`);
     }
     // undo: the original comes back under a new id, and every note that uses the video points to it
     // (so the sync, where the smaller version would win, keeps the original)
-    function undoCompression(ref) {
+    async function undoCompression(ref) {
         const id = ref.slice(6);
         const orig = state.mediaOrig[id];
-        if (!orig) { toast('The original of this video is not on this device any more'); return; }
+        const file = orig && await RemminStore.read(`O/${id}`);
+        if (!file) { toast('The original of this video is not on this device any more'); return; }
         flushEditor();
         const newId = `${id.slice(0, 26)}r${Date.now().toString(36)}`;
-        state.media[newId] = orig.data;
-        delete state.mediaOrig[id];
-        writeJSON(STORAGE.mediaOrig, state.mediaOrig);
+        putMedia(newId, file, { ...orig, at: Date.now() });
+        dropOriginal(id);
         const from = `media:${id}`, to = `media:${newId}`;
-        const swap = (v) => {
-            if (typeof v === 'string') return v.includes(from) ? v.split(from).join(to) : v;
-            if (Array.isArray(v)) { v.forEach((x, i) => { v[i] = swap(x); }); return v; }
-            if (v && typeof v === 'object') Object.keys(v).forEach((k) => { v[k] = swap(v[k]); });
-            return v;
-        };
+        const swap = (t) => (t.includes(from) ? t.split(from).join(to) : t);
         state.notes.forEach((n) => {
-            if (!JSON.stringify(n).includes(from)) return;
-            swap(n);
+            let uses = false;
+            eachText(n, (t) => { if (t.includes(from)) uses = true; });
+            if (!uses) return;
+            changeTexts(n, swap);
             n.modifiedAt = new Date().toISOString();
         });
-        state.trash.forEach((t) => { if (t && t.note) swap(t.note); });
-        scheduleSaveMedia();
+        state.trash.forEach((t) => { if (t && t.note) changeTexts(t.note, swap); });
         saveNotes();
-        writeJSON(STORAGE.trash, state.trash);
+        storeTrash(true);
         markChanged();
         scheduleGithubSave();
         renderEditor();
-        toast(`Compression undone: back to ${mbOf(orig.data).toFixed(1)} MB`);
+        toast(`Compression undone: back to ${mbOf(orig).toFixed(1)} MB`);
     }
     // a video (address) compressed to at most `bytes`: a second, smaller try when the first one is too big
     async function compressVideoToBytes(url, bytes, label) {
@@ -2418,12 +2969,7 @@ RemminStore.ready.then(() => {
             return;
         }
         if (out.length >= before.length) { toast(`Not smaller after compressing: kept the original (${now.toFixed(1)} MB)`); return; }
-        keepOriginal(id, before);
-        state.media[id] = out;
-        scheduleSaveMedia();
-        refreshMediaPlayers(id);
-        markChanged();
-        scheduleGithubSave();
+        await putCompressed(id, out);
         const got = mbOf(out);
         toast(`Video compressed: ${now.toFixed(1)} MB → ${got.toFixed(2)} MB${got > target * 1.03 ? ` (a little above ${target} MB: this was the smallest possible)` : ''}`);
     }
@@ -2703,24 +3249,34 @@ RemminStore.ready.then(() => {
         video: [['mp4', 'video/mp4'], ['webm', 'video/webm']]
     };
     const DL_SAME = { 'audio/mp3': 'audio/mpeg', 'image/jpg': 'image/jpeg', 'audio/opus': 'audio/ogg' };
-    // the file as data (a reference, older audio kept as data itself, or a picture as data)
-    const dlData = (kind, src) => (kind === 'audio' ? resolveAudio(src) || '' : isMediaRef(src) ? mediaData(src) : /^data:/i.test(src || '') ? src : '');
+    // the file (a reference, older audio kept as data itself, or a picture as data): { mime, length, blob(), text() } or null
+    function dlFile(src) {
+        if (isMediaRef(src)) {
+            const meta = mediaMeta(src);
+            return meta && { mime: mediaMime(src), length: meta.length, blob: () => mediaBlob(src), text: () => mediaText(src) };
+        }
+        if (!/^data:/i.test(src || '')) return null;
+        return { mime: (/^data:([^;,]+)/.exec(src) || [])[1] || '', length: src.length, blob: async () => dataUrlToBlob(src), text: async () => src };
+    }
     // the choices: the types above (the one it is already: downloaded as it is) and, when it is another type, the original
     function downloadAsItems(kind, src, name) {
-        const data = dlData(kind, src);
-        if (!data) return [];
-        const raw = ((/^data:([^;,]+)/.exec(data) || [])[1] || '').toLowerCase();
+        const file = dlFile(src);
+        if (!file) return [];
+        const raw = file.mime.toLowerCase();
         const mime = DL_SAME[raw] || raw;
         const base = String(name || '').replace(/\.[a-z0-9]{2,5}$/i, '').replace(/[\/:*?"<>|]+/g, '_').trim().slice(0, 120) || kind;
         const items = DL_TYPES[kind].map(([ext, type]) => ({
             label: `.${ext}${type === mime ? ' (as it is)' : ''}`, icon: '⬇',
-            run: () => downloadAs(kind, data, type, `${base}.${ext}`, ext)
+            run: () => downloadAs(kind, file, type, `${base}.${ext}`, ext)
         }));
         if (!DL_TYPES[kind].some(([, type]) => type === mime)) {
             const ext = DRIVE_EXT[raw] || (raw.split('/')[1] || 'bin').replace(/[^a-z0-9]/gi, '').slice(0, 5) || 'bin';
-            items.unshift({ label: `.${ext} (as it is)`, icon: '⬇', run: () => drvSaveBlob(dataUrlToBlob(data), `${base}.${ext}`) });
+            items.unshift({ label: `.${ext} (as it is)`, icon: '⬇', run: () => downloadFile(file, `${base}.${ext}`) });
         }
         return items;
+    }
+    async function downloadFile(file, filename) {
+        try { drvSaveBlob(await file.blob(), filename); } catch (_) { toast('This file could not be read'); }
     }
     // "Download …": the choices in a menu next to it
     function downloadAsAction(kind, src, name, label) {
@@ -2733,23 +3289,23 @@ RemminStore.ready.then(() => {
             }
         };
     }
-    async function downloadAs(kind, data, type, filename, ext) {
-        const raw = ((/^data:([^;,]+)/.exec(data) || [])[1] || '').toLowerCase();
-        if ((DL_SAME[raw] || raw) === type) { drvSaveBlob(dataUrlToBlob(data), filename); return; }
+    async function downloadAs(kind, file, type, filename, ext) {
+        const raw = file.mime.toLowerCase();
+        if ((DL_SAME[raw] || raw) === type) { await downloadFile(file, filename); return; }
         const what = ext.toUpperCase();
         let out = null;
         try {
-            if (kind === 'picture') out = await pictureAs(data, type.split('/')[1]);
+            if (kind === 'picture') out = await pictureAs(await file.text(), type.split('/')[1]);
             else {
-                const url = URL.createObjectURL(dataUrlToBlob(data));
+                const url = URL.createObjectURL(await file.blob());
                 try {
                     if (kind === 'audio') {
                         out = type === 'audio/mpeg'
-                            ? await audioUrlToMp3(url, { like: sizeOfData(data), label: filename })
+                            ? await audioUrlToMp3(url, { like: sizeOfData(file), label: filename })
                             : await compressAudioFast(url, 0, filename, 128000, { ogg: true });
                     } else {
                         const dur = await new Promise((res) => { const v = document.createElement('video'); v.preload = 'metadata'; v.onloadedmetadata = () => res(v.duration); v.onerror = () => res(0); v.src = url; });
-                        const rate = Number.isFinite(dur) && dur > 0 ? Math.max(500000, Math.min(6000000, (sizeOfData(data) * 8) / dur)) : 2500000;
+                        const rate = Number.isFinite(dur) && dur > 0 ? Math.max(500000, Math.min(6000000, (sizeOfData(file) * 8) / dur)) : 2500000;
                         out = await compressVideoUrl(url, { maxH: 1080, bitrate: rate, label: `video to ${what}`, want: type });
                     }
                 } finally { URL.revokeObjectURL(url); }
@@ -2771,12 +3327,7 @@ RemminStore.ready.then(() => {
         try { out = await compressVideoUrl(await mediaUrl(ref), { ...preset, label: 'video' }); }
         catch (err) { toast(err && err.message === 'cancelled' ? 'Compressing stopped' : err && err.message === 'unsupported' ? 'This browser cannot compress videos' : 'Could not compress this video'); return; }
         if (out.length >= before.length * 0.95) { toast(`Not smaller after compressing (${mbOf(before).toFixed(1)} MB): kept the original`); return; }
-        keepOriginal(id, before);
-        state.media[id] = out;
-        scheduleSaveMedia();
-        refreshMediaPlayers(id);
-        markChanged();
-        scheduleGithubSave();
+        await putCompressed(id, out);
         toast(`Video compressed: ${mbOf(before).toFixed(1)} MB → ${mbOf(out).toFixed(1)} MB`);
     }
 
@@ -2787,16 +3338,11 @@ RemminStore.ready.then(() => {
         { label: 'Smallest (max 800 px)', maxDim: 800, quality: 0.6 }
     ];
     const IMG_ORIG_KEY = 'remmin.imgOrig.v1';
-    let imgOrig = null; // hash of the compressed picture → { data, at } (originals, only on this device, 7 days)
-    function imgOrigs() {
-        if (!imgOrig) {
-            imgOrig = {};
-            const saved = readJSON(IMG_ORIG_KEY, {});
-            if (saved && typeof saved === 'object') Object.entries(saved).forEach(([k, o]) => {
-                if (o && typeof o.data === 'string' && Date.now() - (o.at || 0) < 7 * 86400000) imgOrig[k] = o;
-            });
-        }
-        return imgOrig;
+    let imgOrig = {}; // hash of the compressed picture → { mime, length, at } (the originals, only on this device, 7 days)
+    function dropPicOriginal(src) {
+        const key = mediaHash(src);
+        delete imgOrig[key];
+        RemminStore.del(`I/${key}`);
     }
     const sizeOfData = (d) => Math.round((d || '').length * 0.75);
     const isPictureData = (src) => typeof src === 'string' && /^data:image\/(?:png|jpe?g|webp|bmp|avif)/i.test(src.slice(0, 30));
@@ -2848,10 +3394,12 @@ RemminStore.ready.then(() => {
         let out;
         try { out = await compressPictureData(src, preset); } catch (_) { toast('Could not compress this picture'); return; }
         if (!out || out.length >= src.length * 0.97) { toast(`Not smaller after compressing: kept the original (${fmtSize(sizeOfData(src))})`); return; }
-        const origs = imgOrigs();
-        const key = mediaHash(out);
-        origs[key] = { data: (origs[mediaHash(src)] || {}).data || src, at: Date.now() }; // after compressing twice: still the first original
-        writeJSON(IMG_ORIG_KEY, origs);
+        const key = mediaHash(out), was = mediaHash(src);
+        // after compressing twice: still the first original
+        const first = imgOrig[was] ? await fileText('I', was, imgOrig[was]) : '';
+        const orig = first || src;
+        imgOrig[key] = dataMeta(orig);
+        RemminStore.putFile('I', key, storable(orig), imgOrig[key]);
         place(out);
         const t = preset.targetBytes;
         toast(`Picture compressed: ${fmtSize(sizeOfData(src))} → ${fmtSize(sizeOfData(out))}${t && sizeOfData(out) > t ? ' (the smallest possible)' : ''}`);
@@ -3155,8 +3703,8 @@ RemminStore.ready.then(() => {
                     continue;
                 }
                 let blob = null;
-                const data = isMediaRef(it.src) ? mediaData(it.src) : /^data:/i.test(it.src) ? it.src : '';
-                if (data) blob = dataUrlToBlob(data);
+                const file = dlFile(it.src);
+                if (file) blob = await file.blob();
                 else if (/^(https?:|blob:)/i.test(it.src)) blob = it.kind === 'picture' && /^https?:/i.test(it.src) ? await fetchGifFile(it.src) : await (await fetch(it.src)).blob();
                 if (!blob) throw new Error('missing');
                 const type = (blob.type || '').split(';')[0];
@@ -3243,17 +3791,17 @@ RemminStore.ready.then(() => {
                     ...IMG_PRESETS.map((pr) => ({ label: pr.label, icon: '🗜', run: () => compressPicture(src, pr, place) }))
                 ]), 0)
             });
-            const orig = imgOrigs()[mediaHash(src)];
+            const origKey = mediaHash(src), orig = imgOrig[origKey];
             if (orig) {
-                items.push({ label: `Undo compression (back to ${fmtSize(sizeOfData(orig.data))})`, icon: '↺', run: () => {
-                    delete imgOrigs()[mediaHash(src)];
-                    writeJSON(IMG_ORIG_KEY, imgOrigs());
-                    place(orig.data);
+                items.push({ label: `Undo compression (back to ${fmtSize(sizeOfData(orig))})`, icon: '↺', run: async () => {
+                    const data = await fileText('I', origKey, orig);
+                    if (!data) { toast('The original of this picture is not on this device any more'); return; }
+                    dropPicOriginal(src);
+                    place(data);
                     toast('Compression undone');
                 } });
                 items.push({ label: 'Keep this size (forget the original)', icon: '✔', run: () => {
-                    delete imgOrigs()[mediaHash(src)];
-                    writeJSON(IMG_ORIG_KEY, imgOrigs());
+                    dropPicOriginal(src);
                     toast(`Kept at ${fmtSize(sizeOfData(src))} (the original is removed)`);
                 } });
             }
@@ -3288,7 +3836,7 @@ RemminStore.ready.then(() => {
         mediaUrl(ref).then((url) => {
             const a = document.createElement('a');
             a.href = url;
-            a.download = `video.${/^data:video\/webm/.test(mediaData(ref)) ? 'webm' : 'mp4'}`;
+            a.download = `video.${mediaMime(ref) === 'video/webm' ? 'webm' : 'mp4'}`;
             document.body.appendChild(a); a.click(); a.remove();
         }).catch(() => toast('This video is not on this device yet'));
     }
@@ -3475,7 +4023,7 @@ RemminStore.ready.then(() => {
             const soundName = (title && title.value) || 'Sound of a video';
             items.push(alarmSoundAction(src, soundName, true));
             items.push(alarmLibAction(src, soundName));
-            const data = mediaData(src);
+            const data = mediaMeta(src);
             items.push({
                 label: `Compress video…${data ? ` (now ${mbOf(data).toFixed(1)} MB)` : ''}`, icon: '🗜',
                 run: () => setTimeout(() => menuAt(parseFloat(pointAnchor.style.left) || 200, parseFloat(pointAnchor.style.top) || 200, 'Compress to',
@@ -3484,7 +4032,7 @@ RemminStore.ready.then(() => {
             });
             const orig = state.mediaOrig && state.mediaOrig[src.slice(6)];
             if (orig) {
-                items.push({ label: `Undo compression (back to ${mbOf(orig.data).toFixed(1)} MB)`, icon: '↺', run: () => undoCompression(src) });
+                items.push({ label: `Undo compression (back to ${mbOf(orig).toFixed(1)} MB)`, icon: '↺', run: () => undoCompression(src) });
                 items.push({ label: 'Keep this size (forget the original)', icon: '✔', run: () => keepCompressed(src) });
             }
         } else items.push({ label: 'Open on the website', icon: '↗', run: () => window.open(videoWatchUrl(src), '_blank', 'noopener') });
@@ -3572,7 +4120,7 @@ RemminStore.ready.then(() => {
                 }
                 [...child.attributes].forEach((attr) => {
                     const keep = child.tagName === 'IMG' && (attr.name === 'style' || attr.name === 'alt' || attr.name === 'data-title' || attr.name === 'data-name' ||
-                        (attr.name === 'src' && (/^data:image\/(png|jpe?g|gif|webp);base64,/i.test(attr.value) || KLIPY_SRC_RE.test(attr.value))));
+                        (attr.name === 'src' && (/^data:image\/(png|jpe?g|gif|webp);base64,/i.test(attr.value) || KLIPY_SRC_RE.test(attr.value) || isPicToken(attr.value))));
                     if (!keep) child.removeAttribute(attr.name);
                 });
                 if (child.tagName === 'IMG') {
@@ -5035,6 +5583,8 @@ RemminStore.ready.then(() => {
     // players of video files get their video when they are shown
     function hydrateLocalVideos(root) {
         if (!root || !root.querySelectorAll) return;
+        // audio: its address is made now, so it plays right away when you press ▶
+        root.querySelectorAll('[data-voice^="media:"]').forEach((c) => { mediaUrl(c.getAttribute('data-voice')).catch(() => {}); });
         const list = root.matches && root.matches('video[data-media]') ? [root] : root.querySelectorAll('video[data-media]');
         list.forEach((v) => {
             if (!v.dataset.errWatch) {
@@ -5049,7 +5599,7 @@ RemminStore.ready.then(() => {
     }
     function showUnplayable(v) {
         if (!v.getAttribute('src') || (v.nextElementSibling && v.nextElementSibling.classList.contains('video-error'))) return;
-        const fmt = (/^data:video\/([\w.+-]+)/.exec(mediaData(v.getAttribute('data-media')) || '') || [])[1] || 'this';
+        const fmt = (/^video\/([\w.+-]+)/.exec(mediaMime(v.getAttribute('data-media'))) || [])[1] || 'this';
         const msg = document.createElement('div');
         msg.className = 'video-error';
         msg.contentEditable = 'false';
@@ -5354,7 +5904,12 @@ RemminStore.ready.then(() => {
     const VOICE_SRC_RE = /^data:audio\/[\w.+-]+(;[\w=.+-]+)*;base64,[A-Za-z0-9+/=]+$/i;
     // audio is kept once in the media store ("media:<id>"); older notes may still hold the data itself
     const isVoiceSrc = (s) => isMediaRef(s) || VOICE_SRC_RE.test(s || '');
-    const resolveAudio = (s) => (isMediaRef(s) ? mediaData(s) : s);
+    // an audio element plays src (a reference or data); wait: call play() too
+    function setAudioSrc(el, src) {
+        const now = isMediaRef(src) ? mediaUrlNow(src) : src;
+        if (now) { el.src = now; return Promise.resolve(); }
+        return mediaUrl(src).then((url) => { el.src = url; });
+    }
     // the stored form of an audio: its media reference (the same file twice = stored once)
     const audioRef = (s) => (typeof s === 'string' && s.startsWith('data:audio/') ? mediaIdFor(s) : s);
     const VOICE_MAX_SECONDS = 10 * 60;
@@ -5430,7 +5985,8 @@ RemminStore.ready.then(() => {
         }
         stopVoicePlayback();
         voicePlayingChip = chip;
-        voiceAudio = new Audio(resolveAudio(chip.getAttribute('data-voice')));
+        const audio = voiceAudio = new Audio();
+        const ready = setAudioSrc(audio, chip.getAttribute('data-voice'));
         voiceAudio.loop = chip.getAttribute('data-loop') === '1';
         voiceAudio.volume = chipVolume(chip) / 100;
         const total = Number(chip.getAttribute('data-duration')) || 0;
@@ -5443,7 +5999,9 @@ RemminStore.ready.then(() => {
             if (seekEl && !seekEl.matches(':active') && len) seekEl.value = String(Math.round(Math.min(1, voiceAudio.currentTime / len) * 1000));
         });
         voiceAudio.addEventListener('ended', stopVoicePlayback);
-        voiceAudio.play().catch(() => { toast('This voice note cannot be played in this browser'); stopVoicePlayback(); });
+        const start = () => audio.play().catch(() => { if (voiceAudio !== audio) return; toast('This voice note cannot be played in this browser'); stopVoicePlayback(); });
+        if (audio.src) start();
+        else ready.then(() => { if (voiceAudio === audio) start(); }, () => { if (voiceAudio !== audio) return; toast('This audio is not on this device yet'); stopVoicePlayback(); });
         chip.querySelector('.voice-play').textContent = '⏸';
         chip.classList.add('playing');
     }
@@ -5764,13 +6322,10 @@ RemminStore.ready.then(() => {
         } catch (_) { return null; }
     }
     function downloadAudio(src, name) {
-        src = resolveAudio(src);
-        if (!src) { toast('This audio is not on this device yet'); return; }
-        const ext = (/^data:audio\/([\w]+)/.exec(src) || [])[1] || 'webm';
-        const a = document.createElement('a');
-        a.href = src;
-        a.download = `${(name || 'audio').replace(/[\\/:*?"<>|]+/g, '_')}.${ext === 'mpeg' ? 'mp3' : ext}`;
-        document.body.appendChild(a); a.click(); a.remove();
+        const file = dlFile(src);
+        if (!file) { toast('This audio is not on this device yet'); return; }
+        const ext = (/^audio\/([\w]+)/.exec(file.mime) || [])[1] || 'webm';
+        downloadFile(file, `${(name || 'audio').replace(/[\\/:*?"<>|]+/g, '_')}.${ext === 'mpeg' ? 'mp3' : ext}`);
     }
     // chip: the chip on screen; o: { loop, setLoop, rename, remove }
     // this audio as the sound of the alarm of the open note (click again: the standard sound)
@@ -5914,7 +6469,7 @@ RemminStore.ready.then(() => {
                     : e.kind === 'text' ? isMediaRef(e.src)
                     : e.kind === 'video' ? isVideoSrc(e.src)
                         : e.kind === 'audio' ? isVoiceSrc(e.src)
-                            : e.kind === 'picture' ? isMediaRef(e.src) || /^data:image\/[\w.+-]+;base64,/i.test(e.src) || /^https:\/\//i.test(e.src) : false;
+                            : e.kind === 'picture' ? isMediaRef(e.src) || isPicToken(e.src) || /^data:image\/[\w.+-]+;base64,/i.test(e.src) || /^https:\/\//i.test(e.src) : false;
                 if (!ok) continue;
                 try { await openMiniPlayer(e.kind, e.src, { name: typeof e.name === 'string' ? e.name.slice(0, 200) : '', html: !!e.html, loop: !!e.loop, volume: e.vol, nav: e.nav, navAt: e.navAt, restore: e }); } catch (_) { /* skip it */ }
             }
@@ -6402,6 +6957,8 @@ RemminStore.ready.then(() => {
     // gives the new window (nothing when it could not open)
     async function openMiniPlayer(kind, src, opts = {}) {
         if (!src) return null;
+        // a picture from a note: by its reference (the note may leave the memory while the window stays)
+        if (kind === 'picture' && /^data:image\//i.test(src)) src = picsOut(src);
         const r = opts.restore && typeof opts.restore === 'object' ? opts.restore : null;
         let old = opts.replace && minis.includes(opts.replace) ? opts.replace : null;
         const nav = kind === 'text' || kind === 'stopwatch' ? null : miniNavOk(opts.nav);
@@ -6413,6 +6970,9 @@ RemminStore.ready.then(() => {
         if (kind === 'picture' && isMediaRef(src)) {
             ref = src;
             try { src = await mediaUrl(src); } catch (_) { fail('This picture is not on this device yet (sync to get it)'); return; }
+        } else if (isPicToken(src)) {
+            ref = src;
+            try { src = await picUrl(src); } catch (_) { fail('This picture is not on this device yet (sync to get it)'); return; }
         }
         // what is playing in the note goes on in the window, from the same moment
         let from = 0;
@@ -6449,10 +7009,9 @@ RemminStore.ready.then(() => {
         if (kind === 'stopwatch') body.appendChild(swBuild());
         else if (kind === 'text') {
             // only shown, never run: HTML goes through the same clean-up as pasted text (colours stay, scripts go)
-            const data = mediaData(src);
-            if (!data) { fail('This file is not on this device yet (sync to get it)'); return; }
+            if (!mediaMeta(src)) { fail('This file is not on this device yet (sync to get it)'); return; }
             let raw = '';
-            try { raw = await dataUrlToBlob(data).text(); } catch (_) { fail('Could not read this file'); return; }
+            try { raw = await (await mediaBlob(src)).text(); } catch (_) { fail('Could not read this file'); return; }
             const view = document.createElement('div');
             view.className = 'mini-textview';
             view.tabIndex = 0;
@@ -6473,7 +7032,7 @@ RemminStore.ready.then(() => {
             body.appendChild(img);
         } else if (kind === 'audio') {
             media = document.createElement('audio');
-            media.src = resolveAudio(src);
+            try { await setAudioSrc(media, src); } catch (_) { fail('This audio is not on this device yet (sync to get it)'); return; }
         } else if (isMediaRef(src)) {
             media = document.createElement('video');
             media.playsInline = true;
@@ -6622,7 +7181,7 @@ RemminStore.ready.then(() => {
         if (nav.from === 'drive') {
             const d = driveRead(note);
             drvSorted(d.files.filter((f) => (f.parent || null) === nav.folder), d, 'file').forEach((f) => {
-                if (!mediaData(f.src)) return; // (not on this device yet)
+                if (!mediaMeta(f.src)) return; // (not on this device yet)
                 const link = drvLinkOf(f);
                 if (link) {
                     const embed = videoEmbedUrl(link);
@@ -6665,7 +7224,8 @@ RemminStore.ready.then(() => {
                 else out.push({ kind: 'audio', src: it.src, name: it.name || '', loop: !!it.loop, volume: (Number.isFinite(it.volume) ? it.volume : DEF_VOL) / 100 });
             }));
         }
-        return out.filter((x) => typeof x.src === 'string' && x.src);
+        // (pictures by their reference, like the windows do)
+        return out.filter((x) => typeof x.src === 'string' && x.src).map((x) => (x.kind === 'picture' ? { ...x, src: picsOut(x.src) } : x));
     }
     const textMiniNav = () => (state.currentNoteId ? { from: 'text', note: state.currentNoteId } : null);
     const cbMiniNav = () => (cb.noteId ? { from: 'collage', note: cb.noteId } : null);
@@ -6780,13 +7340,13 @@ RemminStore.ready.then(() => {
     ];
     function audioCompressActions(src, x, y) {
         if (!isMediaRef(src)) return [];
-        const data = mediaData(src);
+        const data = mediaMeta(src);
         const now = data ? ` (now ${mbOf(data).toFixed(2)} MB)` : '';
         const items = [{
             label: `Compress audio…${now}`, icon: '🗜',
             run: () => setTimeout(() => menuAt(x || parseFloat(pointAnchor.style.left) || 200, y || parseFloat(pointAnchor.style.top) || 200, 'Compress to', [
                 { label: `Compress to … MB${now}`, icon: '✎', run: async () => {
-                    const cur = mbOf(mediaData(src));
+                    const cur = mbOf(mediaMeta(src) || '');
                     const answer = await askDialog({ title: 'Compress to … MB', message: `How many MB may the audio be? Now it is ${cur.toFixed(2)} MB; enter a smaller number.`, input: (cur / 2).toFixed(2), okLabel: 'Compress' });
                     if (answer === null || answer === false) return;
                     const mb = parseFloat(String(answer).replace(',', '.'));
@@ -6799,7 +7359,7 @@ RemminStore.ready.then(() => {
         }];
         const orig = state.mediaOrig && state.mediaOrig[src.slice(6)];
         if (orig) {
-            items.push({ label: `Undo compression (back to ${mbOf(orig.data).toFixed(2)} MB)`, icon: '↺', run: () => { stopVoicePlayback(); undoCompression(src); } });
+            items.push({ label: `Undo compression (back to ${mbOf(orig).toFixed(2)} MB)`, icon: '↺', run: () => { stopVoicePlayback(); undoCompression(src); } });
             items.push({ label: 'Keep this size (forget the original)', icon: '✔', run: () => keepCompressed(src) });
         }
         return items;
@@ -6813,12 +7373,7 @@ RemminStore.ready.then(() => {
         catch (err) { toast(err && err.message === 'cancelled' ? 'Compressing stopped' : err && err.message === 'unsupported' ? 'This browser cannot compress audio' : 'Could not compress this audio'); return; }
         if (!out || out.length >= before.length * 0.97) { toast(`Not smaller after compressing (${mbOf(before).toFixed(2)} MB): kept the original`); return; }
         if (voicePlayingChip && voicePlayingChip.getAttribute('data-voice') === ref) stopVoicePlayback();
-        keepOriginal(id, before);
-        state.media[id] = out;
-        scheduleSaveMedia();
-        refreshMediaPlayers(id);
-        markChanged();
-        scheduleGithubSave();
+        await putCompressed(id, out);
         toast(`Audio compressed: ${mbOf(before).toFixed(2)} MB → ${mbOf(out).toFixed(2)} MB`);
     }
     function textChipSetLoop(chip, on) {
@@ -7444,7 +7999,7 @@ RemminStore.ready.then(() => {
     });
     $('alarmEnabled').addEventListener('change', scheduleChanged);
     // what the alarm of a note plays: its own sound, the default custom sound, or the standard sound
-    const noteOwnSound = (note) => !!(note && note.alarmSound && (!isMediaRef(note.alarmSound) || mediaData(note.alarmSound)));
+    const noteOwnSound = (note) => !!(note && note.alarmSound && (!isMediaRef(note.alarmSound) || mediaMeta(note.alarmSound)));
     function alarmSoundText(note) {
         if (noteOwnSound(note)) return note.alarmSound === ALARM_TTS ? `🗣️ ${ALARM_TTS_NAME}` : `🎵 ${note.alarmSoundName || 'Audio'}`;
         const def = RemminStore.get(ALARM_SOUND_KEY);
@@ -11352,9 +11907,9 @@ RemminStore.ready.then(() => {
         return { folders, files: d.files.filter((f) => ids.has(f.parent || null)) };
     }
     // the type of what is stored now (a compressed video can have become an MP4)
-    const drvMime = (f) => ((mediaData(f.src) || '').match(/^data:([^;,]+)/) || [])[1] || f.type || '';
+    const drvMime = (f) => mediaMime(f.src) || f.type || '';
     // the size of what is stored now (also after compressing)
-    const drvSize = (f) => { const d = mediaData(f.src); return d ? Math.round((d.length - d.indexOf(',') - 1) * 0.75) : f.size || 0; };
+    const drvSize = (f) => { const m = mediaMeta(f.src); return m ? Math.round((m.length - m.mime.length - 13) * 0.75) : f.size || 0; };
     function drvIcon(f) {
         const m = drvMime(f), ext = (f.name.match(/\.([a-z0-9]+)$/i) || [])[1] || '';
         if (m === 'application/internet-shortcut' || /^url$/i.test(ext)) return '🔗';
@@ -11432,9 +11987,7 @@ RemminStore.ready.then(() => {
         return new Promise((resolve) => {
             const done = (v) => resolve(v || {});
             if (kind === 'gif') {
-                const data = mediaData(ref);
-                if (!data) { done(); return; }
-                dataUrlToBlob(data).arrayBuffer().then((buf) => done({ dur: gifSeconds(new Uint8Array(buf)) })).catch(() => done());
+                mediaBlob(ref).then((blob) => blob.arrayBuffer()).then((buf) => done({ dur: gifSeconds(new Uint8Array(buf)) })).catch(() => done());
                 return;
             }
             mediaUrl(ref).then((url) => {
@@ -11533,7 +12086,7 @@ RemminStore.ready.then(() => {
                     `<span class="drive-date">${drvDate(f.at)}</span>${acts(false)}</div>`;
             }),
             ...files.map((f) => {
-                const here = !!mediaData(f.src);
+                const here = !!mediaMeta(f.src);
                 const kind = here ? drvMetaKind(f) : '';
                 const meta = drvMeta.get(f.src);
                 const isPic = drvMime(f).startsWith('image/') && here;
@@ -11560,7 +12113,7 @@ RemminStore.ready.then(() => {
             mediaUrl(img.dataset.ref).then((u) => { img.src = u; }).catch(() => {});
         });
         // how long the videos / GIFs / audio are, and pictures of the videos
-        files.forEach((f) => { const k = mediaData(f.src) ? drvMetaKind(f) : ''; if (k && !drvMeta.has(f.src)) drvWantMeta(f.src, k); });
+        files.forEach((f) => { const k = mediaMeta(f.src) ? drvMetaKind(f) : ''; if (k && !drvMeta.has(f.src)) drvWantMeta(f.src, k); });
     }
 
     // files: [{ file, dirs: ['folder', 'sub folder'] }] (file null: only make the folders)
@@ -11670,16 +12223,18 @@ RemminStore.ready.then(() => {
                     file = fit;
                 }
                 if (real.length > 1) toast(`Uploading ${Math.min(real.length, added + big.length + 1)} of ${real.length}: ${file.name}`);
-                let data;
-                try { data = String(await blobToDataUrl(file)); } catch (_) { toast(`Could not read ${file.name}`); continue; }
                 // every file gets a type the store accepts
-                const cut = data.indexOf(',');
-                if (!/^data:[\w.+-]+\/[\w.+-]+(?:;[\w=.+-]+)*;base64$/i.test(data.slice(0, cut))) data = `data:application/octet-stream;base64,${data.slice(cut + 1)}`;
+                const mime = /^[\w.+-]+\/[\w.+-]+(?:;[\w=.+-]+)*$/i.test(file.type) ? file.type : 'application/octet-stream';
+                let src;
+                try { src = await mediaIdForFile(file, mime); } catch (_) { toast(`Could not read ${file.name}`); continue; }
+                // the file is on the disk before the note lists it
+                if (!(await RemminStore.flush())) toast(`${file.name} is not stored yet (is your phone or disk full?): keep Remmin open, it tries again`);
                 d.files.push({
                     id: uid(), name: drvUniqueName(d, folder, drvCleanName(file.name) || 'file'), parent: folder,
-                    src: mediaIdFor(data), size: file.size, type: file.type || '', at: new Date().toISOString()
+                    src, size: file.size, type: file.type || '', at: new Date().toISOString()
                 });
                 added++;
+                touch(note); // (each file right away: not only when all of them are done)
                 if (i % 3 === 2) renderDrive();
             }
         } finally { drvBusy = false; }
@@ -11813,8 +12368,7 @@ RemminStore.ready.then(() => {
 
     // open a file: pictures, videos and audio in a 🪟 mini-player, PDF / text in a new tab, the rest is downloaded
     function driveOpen(f) {
-        const data = mediaData(f.src);
-        if (!data) { toast('This file is not on this device yet (sync to get it)'); return; }
+        if (!mediaMeta(f.src)) { toast('This file is not on this device yet (sync to get it)'); return; }
         // a video link (+ Add → Video → Embed link): play it in the mini-player; another web link opens in a tab
         const link = drvLinkOf(f);
         if (link) {
@@ -11830,10 +12384,8 @@ RemminStore.ready.then(() => {
         // text files (also code, and the .html pages with colours from + Add → Paste text file): in a mini-view
         if (drvIsText(f, mime) && drvSize(f) <= DRV_TEXT_MAX) { openMiniPlayer('text', f.src, { name: f.name, file: f, html: drvIsHtml(f, mime) }); return; }
         if (mime === 'application/pdf') {
-            const url = URL.createObjectURL(dataUrlToBlob(data));
-            const w = window.open(url, '_blank');
-            setTimeout(() => URL.revokeObjectURL(url), 120000);
-            if (w) return;
+            mediaUrl(f.src).then((url) => { if (!window.open(url, '_blank')) driveDownload(f); }, () => toast('This file could not be read'));
+            return;
         }
         driveDownload(f);
     }
@@ -11852,37 +12404,37 @@ RemminStore.ready.then(() => {
         setTimeout(() => URL.revokeObjectURL(url), 60000);
     }
     function driveDownload(f) {
-        const data = mediaData(f.src);
-        if (!data) { toast('This file is not on this device yet (sync to get it)'); return; }
-        drvSaveBlob(dataUrlToBlob(data), f.name);
+        const file = dlFile(f.src);
+        if (!file) { toast('This file is not on this device yet (sync to get it)'); return; }
+        downloadFile(file, f.name);
     }
 
     /* a .zip (stored, not compressed: the files keep their size) with the folders as they are */
     // (crc32 is the one of the Word export)
-    // entries: [{ path, data: Uint8Array (null = a folder), date }]
+    // entries: [{ path, data: Blob (null = a folder), crc, date }]
     function drvZipBlob(entries) {
         const enc = new TextEncoder();
         const parts = [], central = [];
         let offset = 0;
         entries.forEach((e) => {
             const name = enc.encode(e.data ? e.path : `${e.path}/`);
-            const data = e.data || new Uint8Array(0);
-            const crc = crc32(data);
+            const data = e.data || new Blob([]);
+            const crc = e.crc || 0;
             const dt = e.date && !isNaN(e.date) ? e.date : new Date();
             const time = (dt.getHours() << 11) | (dt.getMinutes() << 5) | (dt.getSeconds() >> 1);
             const date = ((Math.max(1980, dt.getFullYear()) - 1980) << 9) | ((dt.getMonth() + 1) << 5) | dt.getDate();
             const head = new DataView(new ArrayBuffer(30));
             [[0, 0x04034b50, 4], [4, 20, 2], [6, 0x0800, 2], [8, 0, 2], [10, time, 2], [12, date, 2], [14, crc, 4],
-                [18, data.length, 4], [22, data.length, 4], [26, name.length, 2], [28, 0, 2]]
+                [18, data.size, 4], [22, data.size, 4], [26, name.length, 2], [28, 0, 2]]
                 .forEach(([at, v, n]) => (n === 4 ? head.setUint32(at, v, true) : head.setUint16(at, v, true)));
             parts.push(head.buffer, name, data);
             const cen = new DataView(new ArrayBuffer(46));
             [[0, 0x02014b50, 4], [4, 20, 2], [6, 20, 2], [8, 0x0800, 2], [10, 0, 2], [12, time, 2], [14, date, 2], [16, crc, 4],
-                [20, data.length, 4], [24, data.length, 4], [28, name.length, 2], [30, 0, 2], [32, 0, 2], [34, 0, 2], [36, 0, 2],
+                [20, data.size, 4], [24, data.size, 4], [28, name.length, 2], [30, 0, 2], [32, 0, 2], [34, 0, 2], [36, 0, 2],
                 [38, e.data ? 0 : 0x10, 4], [42, offset, 4]]
                 .forEach(([at, v, n]) => (n === 4 ? cen.setUint32(at, v, true) : cen.setUint16(at, v, true)));
             central.push(cen.buffer, name);
-            offset += 30 + name.length + data.length;
+            offset += 30 + name.length + data.size;
         });
         const size = central.reduce((t, p) => t + p.byteLength, 0);
         const end = new DataView(new ArrayBuffer(22));
@@ -11920,11 +12472,11 @@ RemminStore.ready.then(() => {
         const entries = t.folders.map((f) => ({ path: [...rel(f.parent), f.name].join('/'), data: null, date: new Date(f.at) }));
         let missing = 0;
         for (const [i, f] of t.files.entries()) {
-            const data = mediaData(f.src);
-            if (!data) { missing++; continue; }
+            if (!mediaMeta(f.src)) { missing++; continue; }
             if (t.files.length > 3) toast(`Making the .zip: ${i + 1} of ${t.files.length}`);
-            const bytes = new Uint8Array(await dataUrlToBlob(data).arrayBuffer());
-            entries.push({ path: [...rel(f.parent), f.name].join('/'), data: bytes, date: new Date(f.at) });
+            let data;
+            try { data = await mediaBlob(f.src); } catch (_) { missing++; continue; }
+            entries.push({ path: [...rel(f.parent), f.name].join('/'), data, crc: crc32(new Uint8Array(await data.arrayBuffer())), date: new Date(f.at) });
         }
         drvSaveBlob(drvZipBlob(entries), `${drvCleanName(name) || 'File Drive'}.zip`);
         toast(missing ? `Downloaded · ${missing} file${missing === 1 ? ' is' : 's are'} not on this device yet (sync to get ${missing === 1 ? 'it' : 'them'})` : 'Downloaded');
@@ -11954,21 +12506,21 @@ RemminStore.ready.then(() => {
     }
     // pictures, videos and audio: the same options as in Text, Collage and Draw (mini-player, copy, edit,
     // alarm sound, compress…); Download, Rename and Delete are the File Drive's own
-    function drvFileExtras(f) {
-        const data = mediaData(f.src);
-        if (!data) return [];
+    // (picData: the picture itself, see drvMenuFor)
+    function drvFileExtras(f, picData) {
+        if (!mediaMeta(f.src)) return [];
         const m = drvMime(f);
         const name = f.name.replace(/\.[a-z0-9]{2,5}$/i, '');
         const own = (a) => a && a.icon !== '⬇' && !a.drive && !a.danger;
         const edit = (kind) => () => openMediaEditor({ kind, src: f.src, name: f.name, audioOk: true, onSave: (out) => drvPutEdited(f.id, out), onCopy: (out) => drvPutEdited(f.id, out, true) });
-        if (m.startsWith('image/')) return pictureMenuActions(data, { name, place: (out) => drvPutEdited(f.id, out) }).filter(own);
+        if (m.startsWith('image/')) return !picData ? [] : pictureMenuActions(picData, { name, place: (out) => drvPutEdited(f.id, out) }).filter(own);
         if (m.startsWith('video/')) return videoMenuActions(f.src, { name, edit: edit('video') }).filter(own);
         if (m.startsWith('audio/')) return audioMenuActions(null, { src: f.src, name, edit: edit('audio') }).filter(own);
         return [];
     }
     // a picture / audio / video file: Download offers the file types (see downloadAsItems); null for other files
     function drvDownloadKind(f) {
-        if (!mediaData(f.src) || drvLinkOf(f)) return null;
+        if (!mediaMeta(f.src) || drvLinkOf(f)) return null;
         const m = drvMime(f);
         return m.startsWith('image/') ? 'picture' : m.startsWith('audio/') ? 'audio' : m.startsWith('video/') ? 'video' : null;
     }
@@ -11978,7 +12530,7 @@ RemminStore.ready.then(() => {
         const items = kind ? downloadAsItems(kind, f.src, f.name) : [];
         if (items.length) menuAt(x, y, 'Download as', items); else driveDownload(f);
     }
-    function driveActions(kind, id) {
+    function driveActions(kind, id, picData) {
         const d = driveRead(noteById(drv.noteId));
         const item = kind === 'folder' ? drvFolder(d, id) : drvFile(d, id);
         if (!item) return [];
@@ -11992,7 +12544,7 @@ RemminStore.ready.then(() => {
                 : drvDownloadKind(item)
                     ? { label: 'Download…', icon: '⬇', run: () => setTimeout(() => drvDownloadMenu(item, parseFloat(pointAnchor.style.left) || 200, parseFloat(pointAnchor.style.top) || 200), 0) }
                     : { label: 'Download', icon: '⬇', run: () => driveDownload(item) },
-            ...(kind === 'file' ? drvFileExtras(item) : []),
+            ...(kind === 'file' ? drvFileExtras(item, picData) : []),
             { label: 'Rename', icon: '✎', run: () => driveRename(kind, id) },
             ...(moveTargets.length ? [{ label: 'Move to…', icon: '➜', run: () => setTimeout(() => menuAt(parseFloat(pointAnchor.style.left) || 200, parseFloat(pointAnchor.style.top) || 200, 'Move to',
                 moveTargets.map((x) => ({ label: x.name, run: () => driveMove(kind, id, x.id) }))), 0) }] : []),
@@ -12013,14 +12565,15 @@ RemminStore.ready.then(() => {
         ];
     }
     // the menu for this row: for all selected items when it is one of several selected
-    function drvMenuFor(kind, id) {
+    async function drvMenuFor(kind, id) {
         if (drv.sel.size > 1 && drv.sel.has(id)) {
             const items = drvSelItems();
             if (items.length > 1) return { title: `${items.length} items selected`, actions: drvManyActions(items) };
         }
         const d = driveRead(noteById(drv.noteId));
         const item = kind === 'folder' ? drvFolder(d, id) : drvFile(d, id);
-        return { title: item ? item.name : '', actions: driveActions(kind, id) };
+        const picData = kind === 'file' && item && drvMime(item).startsWith('image/') ? await mediaText(item.src).catch(() => '') : '';
+        return { title: item ? item.name : '', actions: driveActions(kind, id, picData) };
     }
 
     $('driveNewFolder').addEventListener('click', driveNewFolder);
@@ -12055,7 +12608,7 @@ RemminStore.ready.then(() => {
     function drvLinkOf(f) {
         if (!/\.url$/i.test(f.name) && drvMime(f) !== 'application/internet-shortcut') return '';
         try {
-            const d = mediaData(f.src) || '';
+            const d = (mediaMeta(f.src) || {}).text || ''; // (a tiny file: its text is in memory)
             const url = (/^URL=(\S+)/m.exec(atob(d.slice(d.indexOf(',') + 1))) || [])[1] || '';
             return /^https?:\/\//i.test(url) ? url : '';
         } catch (_) { return ''; }
@@ -12318,7 +12871,7 @@ RemminStore.ready.then(() => {
                 else if (kind === 'folder') driveZip(id, item.name);
                 else { const r = act.getBoundingClientRect(); drvDownloadMenu(item, r.left, r.bottom); } // (a picture / audio / video: which file type)
             }
-            else if (a === 'more') { const r = act.getBoundingClientRect(); const m = drvMenuFor(kind, id); menuAt(r.left, r.bottom, m.title, m.actions); }
+            else if (a === 'more') { const r = act.getBoundingClientRect(); drvMenuFor(kind, id).then((m) => menuAt(r.left, r.bottom, m.title, m.actions)); }
             return;
         }
         // one click: select it (a PC opens with a double click; a phone with one tap)
@@ -12426,8 +12979,8 @@ RemminStore.ready.then(() => {
         e.preventDefault();
         // right-click on one that is not selected: only that one is selected (as in a file manager)
         if (!drv.sel.has(row.dataset.id)) drvSelect([row.dataset.id], row.dataset.id);
-        const m = drvMenuFor(row.dataset.kind, row.dataset.id);
-        if (m.title) menuAt(e.clientX, e.clientY, m.title, m.actions);
+        const { clientX, clientY } = e;
+        drvMenuFor(row.dataset.kind, row.dataset.id).then((m) => { if (m.title) menuAt(clientX, clientY, m.title, m.actions); });
     });
     // drag & drop: files from the computer to upload; items onto a folder to move them
     const DRV_TYPE = 'application/x-remmin-drive';
@@ -12647,12 +13200,12 @@ RemminStore.ready.then(() => {
         const blob = new Blob(seg.chunks, { type: seg.rec.mimeType || seg.mime || 'audio/webm' });
         const dur = Math.max(0, (seg.end || Date.now()) - seg.start) / 1000;
         if (!blob.size || dur < 0.3) { renderMeeting(); return; }
-        let data;
-        try { data = (await blobToDataUrl(blob)).replace(/^data:audio\/([\w.+-]+);codecs=[^;,]+/i, 'data:audio/$1'); } catch (_) { toast('A piece of the meeting could not be saved'); return; }
+        let src;
+        try { src = await mediaIdForFile(blob, (blob.type || 'audio/webm').replace(/;\s*codecs=.*$/i, '')); } catch (_) { toast('A piece of the meeting could not be saved'); return; }
         const f = mtgFind(seg.noteId, seg.sessionId);
         if (!f) return; // the note or the recording was deleted meanwhile
         const svc = dictateService();
-        const rec = { id: seg.id, off: Math.round((seg.start - seg.sessionStart) / 10) / 100, dur: Math.round(dur * 100) / 100, src: mediaIdFor(data), text: '' };
+        const rec = { id: seg.id, off: Math.round((seg.start - seg.sessionStart) / 10) / 100, dur: Math.round(dur * 100) / 100, src, text: '' };
         if (!Array.isArray(f.session.recs)) f.session.recs = [];
         f.session.recs.push(rec);
         if (svc) mtgBusy.add(rec.id);
@@ -12798,11 +13351,10 @@ RemminStore.ready.then(() => {
         const done = () => { mtgBusy.delete(recId); renderMeeting(); };
         if (!f || !f.rec || !svc) { done(); return; }
         if (!blob) {
-            const data = mediaData(f.rec.src);
-            if (!data) { done(); toast('This audio is not on this device yet'); return; }
-            blob = dataUrlToBlob(data);
+            try { blob = await mediaBlob(f.rec.src); } catch (_) { done(); toast('This audio is not on this device yet'); return; }
         }
-        const voices = svc.id === 'openai' ? mtgVoiceList(f.session).slice(0, MTG_MAX_VOICES).map((v) => ({ n: v.n, data: mediaData(v.ref) })).filter((v) => v.data) : [];
+        const voices = svc.id === 'openai' ? (await Promise.all(mtgVoiceList(f.session).slice(0, MTG_MAX_VOICES)
+            .map(async (v) => ({ n: v.n, data: await mediaText(v.ref).catch(() => '') })))).filter((v) => v.data) : [];
         let res = null, err = '', clips = [];
         try { res = await mtgSpeech(svc, blob, voices); } catch (e) {
             err = e instanceof TypeError ? dictateBlockedMsg(svc, 'audio') : (e && e.message) || 'Could not turn this into text';
@@ -12973,13 +13525,13 @@ RemminStore.ready.then(() => {
     const mtgBufs = new Map(); // "ref:length" → AudioBuffer (the last few pieces)
     const mtgPlay = { token: 0, src: null, ctx: null, noteId: null, sessionId: null, recId: null, at: 0, offset: 0, startAt: 0, timer: 0 };
     async function mtgBuffer(ref) {
-        const data = mediaData(ref);
-        if (!data) throw new Error('missing');
-        const key = `${ref}:${data.length}`; // (compressed / synced: decoded again)
+        const meta = mediaMeta(ref);
+        if (!meta) throw new Error('missing');
+        const key = `${ref}:${meta.length}`; // (compressed / synced: decoded again)
         if (mtgBufs.has(key)) return mtgBufs.get(key);
         const ctx = getAudioContext();
         if (!ctx) throw new Error('unsupported');
-        const buf = await ctx.decodeAudioData(await dataUrlToBlob(data).arrayBuffer());
+        const buf = await ctx.decodeAudioData(await (await mediaBlob(ref)).arrayBuffer());
         mtgBufs.set(key, buf);
         if (mtgBufs.size > 6) mtgBufs.delete(mtgBufs.keys().next().value);
         return buf;
@@ -13188,7 +13740,7 @@ RemminStore.ready.then(() => {
     };
     const medOutLen = (e) => medSegments(e).reduce((t, [a, b]) => t + b - a, 0) / Math.abs(e.speed);
     // the bytes of the original (a file that is not uploaded yet, or one in the media store)
-    const medSrcBytes = (e) => (e.opts.file ? e.opts.file.size : (mediaData(e.opts.src) || '').length * 0.75);
+    const medSrcBytes = (e) => (e.opts.file ? e.opts.file.size : (mediaMeta(e.opts.src) || '').length * 0.75);
     // the size of the made video (before turning it): the crop, at most 1920 on its long side
     function medOutDims(e, vw = e.vw, vh = e.vh) {
         const cr = e.crop || { x: 0, y: 0, w: 1, h: 1 };
@@ -13241,7 +13793,7 @@ RemminStore.ready.then(() => {
         e.speed !== 1 || e.vol !== 1 || e.fadeIn || e.fadeOut || e.audioOnly;
 
     async function openMediaEditor(opts) {
-        if (!opts.file && !mediaData(opts.src)) { toast(`This ${opts.kind} is not on this device yet (sync to get it)`); return; }
+        if (!opts.file && !mediaMeta(opts.src)) { toast(`This ${opts.kind} is not on this device yet (sync to get it)`); return; }
         if (med) closeMediaEditor(true);
         // opts.file: a file that is not uploaded yet (it was too big): it is read straight from the disk
         const url = opts.file ? URL.createObjectURL(opts.file) : await mediaUrl(opts.src);
@@ -13951,7 +14503,7 @@ RemminStore.ready.then(() => {
                 // the bytes: from the address of the editor, otherwise straight from the store
                 let raw = null;
                 try { raw = await (await fetch(e.url)).arrayBuffer(); } catch (_) { raw = null; }
-                if (!raw || !raw.byteLength) { try { raw = await (e.opts.file || dataUrlToBlob(mediaData(e.opts.src))).arrayBuffer(); } catch (_) { raw = null; } }
+                if (!raw || !raw.byteLength) { try { raw = await (e.opts.file || await mediaBlob(e.opts.src)).arrayBuffer(); } catch (_) { raw = null; } }
                 if (!raw) return null;
                 // read without a sound device first (an offline context), then with a normal one
                 // (a copy each time: reading can take the bytes away)
@@ -18390,7 +18942,7 @@ RemminStore.ready.then(() => {
         const REACH = 54;                      // dots show up to this far from a line
         const SPEED = 46;                      // px per second
         const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        let W = 0, H = 0, dpr = 1, lines = [], last = 0, running = false;
+        let W = 0, H = 0, dpr = 1, lines = [], last = 0, running = 0;
         // 0 = normal (white), 1 = gold: while a private note is open the lines turn gold (fading over)
         let gold = 0;
         const GOLD = [232, 190, 72];
@@ -18419,7 +18971,7 @@ RemminStore.ready.then(() => {
             return { nodes: [[i, j]], dir: Math.floor(Math.random() * 6), t: 0, age: 0, life: 9 + Math.random() * 10 };
         }
         function resize() {
-            dpr = Math.min(2, window.devicePixelRatio || 1);
+            dpr = isMobile() ? 1 : Math.min(2, window.devicePixelRatio || 1);
             W = window.innerWidth; H = window.innerHeight;
             canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
             g.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -18464,9 +19016,10 @@ RemminStore.ready.then(() => {
             return pts;
         }
 
-        function frame(now) {
-            if (!running) return;
-            const dt = Math.min(0.05, (now - (last || now)) / 1000) * (reduced ? 0.3 : 1);
+        // run: which loop this is (one that still waited while Remmin was in the background stops, so there never are two)
+        function frame(now, run) {
+            if (run !== running) return;
+            const dt = Math.min(isMobile() ? 0.12 : 0.05, (now - (last || now)) / 1000) * (reduced ? 0.3 : 1);
             last = now;
             gold += ((privateOpen() ? 1 : 0) - gold) * Math.min(1, dt * 3);
             const rgb = tint();
@@ -18524,16 +19077,19 @@ RemminStore.ready.then(() => {
                 g.lineWidth = 0.8;
                 g.stroke();
             });
-            requestAnimationFrame(frame);
+            // a phone: about 15 pictures a second (at full speed this kept its processor busy all the time)
+            if (isMobile()) setTimeout(() => next(run), 55); else next(run);
         }
+        const next = (run) => requestAnimationFrame((now) => frame(now, run));
+        let runs = 0;
         function start() {
             if (running || document.hidden) return;
-            running = true; last = 0;
-            requestAnimationFrame(frame);
+            running = ++runs; last = 0;
+            next(running);
         }
         resize();
         window.addEventListener('resize', resize);
-        document.addEventListener('visibilitychange', () => { if (document.hidden) running = false; else start(); });
+        document.addEventListener('visibilitychange', () => { if (document.hidden) running = 0; else start(); });
         start();
     })();
 
@@ -18591,6 +19147,9 @@ RemminStore.ready.then(() => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'Much faster on a phone: Remmin only keeps the last 3 notes you opened (at most 100 MB of pictures) in memory, videos and files stay on the disk, and saving only writes the note you changed',
+        'Pushing files from a phone: they are sent in small pieces, and are stored on the phone before the push starts',
+        'The moving background no longer slows Remmin down more every time you switch to another app and back',
         'Project: the options of a dropdown get an eye too: show only the items with that option (several eyes open: items with any of them)',
         'Video editor: 🎵 Audio only makes an MP3 of the sound of a video (trim, speed, volume and fade still count); download it anywhere, or save it in the File Drive (also when uploading a too big video)',
         'GitHub sync: no more "Sorry, your input was too large to process" for files above about 40 MB: a big file is stored on GitHub in parts of 30 MB (update Remmin on every device)',
@@ -19579,6 +20138,7 @@ RemminStore.ready.then(() => {
     }
 
     // GitHub sometimes answers 500 / 502 / 503 / 504 (or the connection drops): wait a moment and try again
+    // (accept 'blob': the raw file, not as text)
     async function githubRequest(method, body, url = githubUrl(), accept = 'application/vnd.github+json') {
         const waits = [800, 2500, 6000];
         for (let attempt = 0; ; attempt++) {
@@ -19600,12 +20160,13 @@ RemminStore.ready.then(() => {
             // never use a cached copy: we must always see the newest version on GitHub
             cache: 'no-store',
             headers: {
-                Accept: accept,
+                Accept: accept === 'blob' ? 'application/vnd.github.raw+json' : accept,
                 Authorization: `Bearer ${githubConfig.token}`,
                 'X-GitHub-Api-Version': '2022-11-28',
                 ...(body ? { 'Content-Type': 'application/json' } : {})
             },
-            ...(body ? { body: JSON.stringify(body) } : {})
+            // (a Blob: the JSON text itself, sent from the disk)
+            ...(body ? { body: body instanceof Blob ? body : JSON.stringify(body) } : {})
         });
         if (!response.ok && response.status !== 404) {
             const data = await response.json().catch(() => ({}));
@@ -19614,7 +20175,7 @@ RemminStore.ready.then(() => {
             throw error;
         }
         if (response.status === 404) return null;
-        return accept.includes('raw') ? response.text() : response.json();
+        return accept === 'blob' ? response.blob() : accept.includes('raw') ? response.text() : response.json();
     }
 
     function decodeGithubFile(encoded) {
@@ -19622,15 +20183,6 @@ RemminStore.ready.then(() => {
         const bytes = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
         return new TextDecoder().decode(bytes);
-    }
-
-    function encodeGithubFile(value) {
-        const bytes = new TextEncoder().encode(value);
-        let binary = '';
-        for (let i = 0; i < bytes.length; i += 0x8000) {
-            binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-        }
-        return btoa(binary);
     }
 
     /* ---- snapshots & merging ----
@@ -19680,16 +20232,18 @@ RemminStore.ready.then(() => {
             && sameData(a.trashGone || {}, b.trashGone || {})
             && mediaSig(a.media) === mediaSig(b.media);
     }
-    // everything a sync sends, as one text (to see later whether anything changed here since that sync)
-    const syncSig = (s) => JSON.stringify([s.notes, s.folders, s.deleted, s.privatePass || null, s.settings || null,
+    // what a sync sends, as one text (to see later whether anything changed here since that sync); a changed note has a new date
+    const syncSig = (s) => JSON.stringify([s.notes.map((n) => [n.id, noteKey(n)]), s.folders, s.deleted, s.privatePass || null, s.settings || null,
         (s.trash || []).map((t) => [t.note.id, t.deletedAt]), s.trashGone || {}, mediaSig(s.media)]);
 
     /* This device's data as it is right now. No deep copy (that took a while with big drawings): merging never
      * changes these objects. (An edit made while a push is on its way can end up in that push: no harm, it is
-     * newer, and the edit starts its own sync anyway.) */
+     * newer, and the edit starts its own sync anyway.)
+     * Pictures are references in a snapshot: of a note with its pictures in memory, a light copy is used (see fullNote). */
+    const fullNote = new WeakMap(); // light copy → the note itself
     function localSnapshot() {
         return {
-            notes: [...state.notes],
+            notes: state.notes.map((n) => { const light = picsOut(n); if (light !== n) fullNote.set(light, n); return light; }),
             folders: [...state.folders],
             deleted: state.deleted,
             privatePass: privatePass || null,
@@ -19697,25 +20251,32 @@ RemminStore.ready.then(() => {
             trash: [...state.trash],
             trashGone: state.trashGone,
             updatedAt: state.updatedAt,
-            media: pickMedia(state.media, state.notes, state.trash)
+            media: pickMedia({ ...state.mediaGone, ...state.media }, state.notes, state.trash)
         };
     }
 
     function normalizeSnapshot(data) {
         const notes = Array.isArray(data) ? data : data.notes;
         if (!Array.isArray(notes)) throw new Error('remmin.json on GitHub does not contain a valid note list');
+        // videos / audio that came inside the file (a server, a .json file): stored, only what is known about them goes on
+        const media = { ...(data.mediaKnown || {}) };
+        Object.entries(Array.isArray(data) ? {} : validMedia(data.media)).forEach(([id, text]) => {
+            media[id] = dataMeta(text);
+            const have = state.media[id] || state.mediaGone[id];
+            if (!have || have.length > text.length) takeMedia(id, storable(text), media[id]);
+        });
         const snap = {
-            notes: notes.map((n) => { migrateNote(n); return n; }),
+            notes: notes.map((n) => { migrateNote(n); return picsOut(n); }),
             folders: (Array.isArray(data) ? [] : (data.folders || [])).map((f) => { migrateFolder(f); return f; }),
             deleted: normalizeDeleted(Array.isArray(data) ? null : data.deleted),
             privatePass: Array.isArray(data) ? null : validPass(data.privatePass),
             settings: Array.isArray(data) ? null : validSettings(data.settings),
             trash: Array.isArray(data) || !Array.isArray(data.trash) ? [] : data.trash
                 .filter((t) => t && t.note && typeof t.note.id === 'string' && typeof t.deletedAt === 'string')
-                .map((t) => { migrateNote(t.note); return { note: t.note, deletedAt: t.deletedAt }; }),
+                .map((t) => { migrateNote(t.note); return { note: picsOut(t.note), deletedAt: t.deletedAt }; }),
             trashGone: Array.isArray(data) || !data.trashGone || typeof data.trashGone !== 'object' ? {} : data.trashGone,
             updatedAt: Array.isArray(data) ? null : (data.updatedAt || null),
-            media: Array.isArray(data) ? {} : validMedia(data.media)
+            media
         };
         return snap;
     }
@@ -19813,18 +20374,12 @@ RemminStore.ready.then(() => {
             state.trash = state.trash.filter((t) => t.note.id !== n.id);
             // deleted on another device: use the time it was deleted there
             const at = (snap.deleted && snap.deleted.notes && snap.deleted.notes[n.id]) || new Date().toISOString();
-            state.trash.unshift({ note: JSON.parse(JSON.stringify(n)), deletedAt: at });
+            state.trash.unshift({ note: JSON.parse(noteText(n)), deletedAt: at });
         });
-        // video files from the other side (or a compressed version)
-        let mediaChanged = false;
-        Object.entries(snap.media || {}).forEach(([k, v]) => {
-            if (state.media[k] && state.media[k].length === v.length) return;
-            state.media[k] = v;
-            mediaChanged = true;
-            if (typeof refreshMediaPlayers === 'function') refreshMediaPlayers(k);
-        });
-        if (mediaChanged) scheduleSaveMedia();
-        state.notes = snap.notes.map((n) => { migrateNote(n); return n; });
+        // video files from the other side: they were stored while fetching, and are used by a note from now on
+        const newMedia = Object.keys(snap.media || {}).filter((k) => !state.media[k] && mediaMeta(`media:${k}`));
+        state.notes = snap.notes.map((n) => { n = fullNote.get(n) || n; migrateNote(n); return n; });
+        newMedia.forEach(refreshMediaPlayers);
         // the synced trash
         state.trashGone = mergeGone(state.trashGone, snap.trashGone);
         state.trash = mergeTrash(state.trash, snap.trash, state.trashGone, incomingIds);
@@ -19840,7 +20395,7 @@ RemminStore.ready.then(() => {
             if (typeof updatePassPanel === 'function') updatePassPanel();
             if (isPrivateLocked(noteById(state.currentNoteId))) renderEditor();
         }
-        writeJSON(STORAGE.notes, state.notes);
+        storeNotes();
         writeJSON(STORAGE.folders, state.folders);
         writeJSON(STORAGE.deleted, state.deleted);
         writeJSON(STORAGE.updatedAt, state.updatedAt);
@@ -19910,54 +20465,69 @@ RemminStore.ready.then(() => {
     const ghMediaPaths = (id, info) => (info && Array.isArray(info.parts) ? info.parts.map((_, i) => `${id}.part${i + 1}`) : [id]);
     const ghMediaShas = (info) => (info && Array.isArray(info.parts) ? info.parts : [info && info.sha]);
     const ghMediaDir = () => { const pth = githubConfig.path || 'remmin.json'; const i = pth.lastIndexOf('/'); return `${i >= 0 ? pth.slice(0, i + 1) : ''}remmin-media`; };
-    // the videos / audio of the remote file: the ones this device has are reused, the others are downloaded
-    /* Pictures (since 2026-11-23) also live in remmin-media/: in remmin.json a picture is "remmin-pic:p<id>".
-     * Only the synced copy changes: on this device the notes keep the pictures as they are. */
-    const PIC_RE = /data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]{2000,}/gi;
-    const PIC_TOKEN_RE = /remmin-pic:(p[0-9a-z]{4,40})/g;
-    const picCache = new Map(); // id → data:image text (pictures seen this session)
-    let picCacheSeeded = false;
-    const picIdOf = new Map(); // data:image text → id (so a picture is only counted through once per session)
-    function picsOut(text, pics) {
-        return text.replace(PIC_RE, (m) => {
-            let id = picIdOf.get(m);
-            if (!id) { id = `p${mediaHash(m)}`; picIdOf.set(m, id); }
-            pics[id] = m;
-            picCache.set(id, m);
-            return `remmin-pic:${id}`;
-        });
-    }
-    function seedPicCache() {
-        if (picCacheSeeded) return;
-        picCacheSeeded = true;
-        try { picsOut(JSON.stringify([state.notes, state.trash]), {}); } catch (_) { /* only a cache */ }
-    }
-    async function ghLoadMedia(data) {
-        if (!data || Array.isArray(data) || !data.mediaIndex || typeof data.mediaIndex !== 'object') return;
-        const media = { ...(data.media && typeof data.media === 'object' ? data.media : {}) };
-        const todo = [];
-        if (Object.keys(data.mediaIndex).some((id) => id[0] === 'p' && !picCache.has(id))) seedPicCache();
-        Object.entries(data.mediaIndex).forEach(([id, info]) => {
-            if (!info || !ghMediaShas(info).every((s) => typeof s === 'string')) return;
-            const have = state.media[id] || (state.mediaGone && state.mediaGone[id]) || picCache.get(id);
-            if (have && have.length === info.len) media[id] = have; else todo.push([id, info]);
-        });
-        for (const [k, [id, info]] of todo.entries()) {
-            updateGithubStatus(`GitHub: downloading media ${k + 1}/${todo.length}…`);
-            const shas = ghMediaShas(info);
-            let content = '';
+    /* Pictures (since 2026-11-23) also live in remmin-media/: in remmin.json a picture is "remmin-pic:p<id>"
+     * (the notes on this device use the same references, see picsOut). */
+    // one file of the media index as a Blob, or null when GitHub does not have it (as a whole)
+    async function ghFile(info, onPart = () => {}) {
+        const shas = ghMediaShas(info);
+        if (!shas.every((x) => typeof x === 'string')) return null;
+        const mime = info.mime || 'video/mp4';
+        const b64 = info.len - mime.length - 13; // (data:<mime>;base64,)
+        const fits = (size) => 4 * Math.ceil(size / 3) === b64;
+        const type = mime.split(';')[0];
+        // the file itself first (it goes to the disk, not into the memory); the base64 text when that is not what was asked for
+        for (const raw of [true, false]) {
+            const parts = [];
             for (const [j, sha] of shas.entries()) {
-                if (shas.length > 1) updateGithubStatus(`GitHub: downloading media ${k + 1}/${todo.length} (part ${j + 1}/${shas.length})…`);
-                const blob = await githubRequest('GET', null, ghRepoUrl(`/git/blobs/${sha}`));
-                if (!blob || typeof blob.content !== 'string') { content = null; break; }
-                content += blob.content.replace(/\s/g, '');
+                onPart(j + 1, shas.length);
+                const r = await githubRequest('GET', null, ghRepoUrl(`/git/blobs/${sha}`), ...(raw ? ['blob'] : []));
+                if (!r) return null;
+                if (raw) parts.push(r);
+                else if (typeof r.content === 'string') parts.push(b64ChunkBytes(r.content.replace(/\s/g, '')));
             }
-            if (content !== null) {
-                media[id] = `data:${info.mime || 'video/mp4'};base64,${content}`;
-                if (id[0] === 'p') picCache.set(id, media[id]);
-            }
+            const file = new Blob(parts, { type });
+            if (fits(file.size)) return file;
         }
-        data.media = media;
+        return null;
+    }
+    // a picture that is in a note, but not on this device
+    async function ghPicture(id) {
+        const info = githubConfigured() && (githubConfig.remoteMediaIndex || {})[id];
+        const file = info ? await ghFile(info) : null;
+        if (!file) return '';
+        const meta = { mime: info.mime, length: info.len, at: Date.now() };
+        state.pics[id] = meta;
+        RemminStore.putFile('P', id, file, meta);
+        return fileText('P', id, meta);
+    }
+    /* The files of the remote version that this device does not have yet are downloaded. Each one is stored right away:
+     * when the sync stops halfway (a phone closes the page…), the next one goes on from there. */
+    let ghMissing = 0; // files GitHub did not give
+    async function ghLoadMedia(data) {
+        ghMissing = 0;
+        if (!data || Array.isArray(data) || !data.mediaIndex || typeof data.mediaIndex !== 'object') return;
+        const known = {};
+        const todo = [];
+        Object.entries(data.mediaIndex).forEach(([id, info]) => {
+            if (!/^[a-z0-9]{4,40}$/.test(id) || !info || !Number.isFinite(info.len)) return;
+            const pic = id[0] === 'p';
+            const have = pic ? state.pics[id] : state.media[id] || state.mediaGone[id];
+            // (smaller here: compressed on this device, that one wins)
+            if (have && (pic || have.length <= info.len)) { if (!pic) known[id] = { mime: info.mime || 'video/mp4', length: info.len, at: have.at }; } else todo.push([id, info, pic]);
+        });
+        for (const [k, [id, info, pic]] of todo.entries()) {
+            updateGithubStatus(`GitHub: downloading media ${k + 1}/${todo.length}…`);
+            const file = await ghFile(info, (j, n) => { if (n > 1) updateGithubStatus(`GitHub: downloading media ${k + 1}/${todo.length} (part ${j}/${n})…`); });
+            if (!file) { ghMissing++; continue; }
+            const meta = { mime: info.mime || 'video/mp4', length: info.len, at: Date.now() };
+            if (pic) { state.pics[id] = meta; RemminStore.putFile('P', id, file, meta); } else {
+                if (meta.length <= 4096) meta.text = `data:${meta.mime};base64,${await blobToBase64(file)}`;
+                takeMedia(id, file, meta);
+                known[id] = meta;
+            }
+            await RemminStore.flush();
+        }
+        data.mediaKnown = known;
     }
     async function fetchRemoteOnce() {
         const head = await ghHead();
@@ -19976,29 +20546,9 @@ RemminStore.ready.then(() => {
         let text;
         if (meta.content && meta.encoding === 'base64') text = decodeGithubFile(meta.content);
         else text = await githubRequest('GET', null, url + at, 'application/vnd.github.raw+json'); // files > 1 MB
-        let data = text && text.trim() ? JSON.parse(text) : [];
+        const data = text && text.trim() ? JSON.parse(text) : [];
         githubConfig.remoteMediaIndex = data && !Array.isArray(data) && data.mediaIndex && typeof data.mediaIndex === 'object' ? data.mediaIndex : {};
         await ghLoadMedia(data);
-        if (data && !Array.isArray(data)) {
-            const media = data.media || {};
-            if (text.includes('remmin-pic:')) {
-                // put the pictures back into the notes
-                const missing = new Set();
-                const fixed = JSON.parse(text.replace(PIC_TOKEN_RE, (m, id) => {
-                    const pic = media[id] || picCache.get(id);
-                    if (!pic) missing.add(id);
-                    return pic || m;
-                }));
-                if (missing.size) {
-                    const err = new Error(`GitHub: ${missing.size} picture(s) could not be downloaded, trying again later`);
-                    err.quiet = true;
-                    throw err;
-                }
-                fixed.media = media;
-                data = fixed;
-            }
-            Object.keys(media).forEach((id) => { if (id[0] === 'p') delete media[id]; });
-        }
         if (!legacy) {
             const mediaBytes = Object.values(githubConfig.remoteMediaIndex).reduce((t, m) => t + Math.round((m.len || 0) * 0.75), 0);
             githubConfig.fileSize = (meta.size || 0) + mediaBytes;
@@ -20011,9 +20561,8 @@ RemminStore.ready.then(() => {
     async function pushRemote(snap, parentSha) {
         const parent = parentSha || await ghHead();
         if (!parent) return pushRemoteContents(snap); // an empty repo: the first file the simple way
-        // 0) remmin.json without the pictures (each picture becomes its own file, like the videos)
-        const pics = {};
-        const bodyText = picsOut(JSON.stringify({
+        // 0) remmin.json: the pictures in it are references, each picture is its own file, like the videos
+        const bodyText = JSON.stringify({
             app: 'Remmin',
             version: 3,
             updatedAt: snap.updatedAt || new Date().toISOString(),
@@ -20024,8 +20573,10 @@ RemminStore.ready.then(() => {
             ...(snap.settings ? { settings: snap.settings } : {}),
             trash: snap.trash || [],
             trashGone: snap.trashGone || {}
-        }), pics);
-        const all = { ...(snap.media || {}), ...pics };
+        });
+        // id → { mime, length }
+        const all = { ...(snap.media || {}) };
+        for (const m of bodyText.matchAll(PIC_TOKEN_RE)) if (state.pics[m[1]]) all[m[1]] = state.pics[m[1]];
         // 1) the videos / audio / pictures that GitHub doesn't have yet, each as its own file
         const prevIndex = githubConfig.remoteMediaIndex || {};
         const index = {};
@@ -20033,28 +20584,24 @@ RemminStore.ready.then(() => {
         const fresh = ids.filter((id) => !(prevIndex[id] && prevIndex[id].len === all[id].length));
         for (const [k, id] of fresh.entries()) {
             updateGithubStatus(`GitHub: uploading media ${k + 1}/${fresh.length}…`);
-            const data = all[id];
-            const cut = data.indexOf(';base64,');
-            const b64 = data.slice(cut + 8);
-            const mime = data.slice(5, cut);
-            if (b64.length <= GH_PART_CHARS) {
-                const r = await githubRequest('POST', { content: b64, encoding: 'base64' }, ghRepoUrl('/git/blobs'));
-                index[id] = { sha: r.sha, mime, len: data.length };
-                continue;
-            }
-            // too big for one upload: in parts
-            const count = Math.ceil(b64.length / GH_PART_CHARS);
+            const { mime, length } = all[id];
+            const file = await fileBlob(id[0] === 'p' ? 'P' : 'M', id, all[id]).catch(() => null);
+            if (!file) continue; // (not here after all: what GitHub has stays, see below)
+            const size = GH_PART_CHARS / 4 * 3; // too big for one upload: in parts
+            const count = Math.max(1, Math.ceil(file.size / size));
             const parts = [];
-            for (let at = 0; at < b64.length; at += GH_PART_CHARS) {
-                updateGithubStatus(`GitHub: uploading media ${k + 1}/${fresh.length} (part ${parts.length + 1}/${count})…`);
-                const r = await githubRequest('POST', { content: b64.slice(at, at + GH_PART_CHARS), encoding: 'base64' }, ghRepoUrl('/git/blobs'));
+            for (let i = 0; i < count; i++) {
+                if (count > 1) updateGithubStatus(`GitHub: uploading media ${k + 1}/${fresh.length} (part ${i + 1}/${count})…`);
+                const r = await githubRequest('POST', new Blob(['{"encoding":"base64","content":"', ...await base64Parts(file.slice(i * size, (i + 1) * size)), '"}'], { type: 'application/json' }), ghRepoUrl('/git/blobs'));
                 parts.push(r.sha);
             }
-            index[id] = { sha: null, parts, mime, len: data.length };
+            index[id] = { ...(count > 1 ? { sha: null, parts } : { sha: parts[0] }), mime, len: length };
         }
-        ids.forEach((id) => { if (!index[id]) index[id] = prevIndex[id]; });
-        // a picture that is still "remmin-pic:" in the notes (never lose its file)
+        const uploaded = Object.keys(index);
+        ids.forEach((id) => { if (!index[id] && prevIndex[id]) index[id] = prevIndex[id]; });
+        // a picture or file that is in the notes but not on this device: never lose its file
         for (const m of bodyText.matchAll(PIC_TOKEN_RE)) if (!index[m[1]] && prevIndex[m[1]]) index[m[1]] = prevIndex[m[1]];
+        for (const m of bodyText.matchAll(/media:([a-z0-9]{4,40})/g)) if (!index[m[1]] && prevIndex[m[1]]) index[m[1]] = prevIndex[m[1]];
         // 2) remmin.json, with only the list of media files
         const payload = { updatedAt: snap.updatedAt || new Date().toISOString() };
         const fileText = `${bodyText.slice(0, -1)},"mediaIndex":${JSON.stringify(index)},"appBuild":${JSON.stringify(APP_BUILD)}}`;
@@ -20070,7 +20617,7 @@ RemminStore.ready.then(() => {
         // 3) one commit with the new file, the new media files, and without the media nobody uses any more
         const dir = ghMediaDir();
         const tree = [{ path: githubConfig.path, mode: '100644', type: 'blob', sha: jsonBlob.sha }];
-        fresh.forEach((id) => {
+        uploaded.forEach((id) => {
             const shas = ghMediaShas(index[id]);
             ghMediaPaths(id, index[id]).forEach((name, i) => tree.push({ path: `${dir}/${name}`, mode: '100644', type: 'blob', sha: shas[i] }));
         });
@@ -20129,21 +20676,17 @@ RemminStore.ready.then(() => {
             ...(snap.settings ? { settings: snap.settings } : {}),
             trash: snap.trash || [],
             trashGone: snap.trashGone || {},
-            media: snap.media || {},
             appBuild: APP_BUILD
         };
-        const fileText = JSON.stringify(payload, null, 2);
-        const fileBytes = new TextEncoder().encode(fileText).length;
+        const file = await fullJsonBlob(payload, snap.media, 2);
+        const fileBytes = file.size;
         if (fileBytes > 95 * 1048576) {
             const err = new Error(`the sync file would be ${(fileBytes / 1048576).toFixed(0)} MB, GitHub allows at most 100 MB: compress or remove some videos / audio / pictures (click the storage bars to see what is big)`);
             err.tooBig = true;
             throw err;
         }
-        const result = await githubRequest('PUT', {
-            message: `Remmin sync ${new Date().toISOString()}`,
-            content: encodeGithubFile(fileText),
-            ...(sha ? { sha } : {})
-        });
+        const about = JSON.stringify({ message: `Remmin sync ${new Date().toISOString()}`, ...(sha ? { sha } : {}) });
+        const result = await githubRequest('PUT', new Blob([about.slice(0, -1), ',"content":"', ...await base64Parts(file), '"}'], { type: 'application/json' }));
         if (!result || !result.content) {
             throw new Error(`GitHub can't find ${githubConfig.owner}/${githubConfig.repo}, or your token has no write access to it`);
         }
@@ -20164,7 +20707,8 @@ RemminStore.ready.then(() => {
     let serverConfig = readJSON(STORAGE.server, {});
     const serverConfigured = () => !!serverConfig.url;
 
-    async function serverRequest(method, body, ifMatch) {
+    // body: a Blob; known: the version (ETag) this device already has: the file is then not downloaded again
+    async function serverRequest(method, body, ifMatch, known) {
         let response;
         try {
             response = await fetch(serverConfig.url, {
@@ -20176,7 +20720,7 @@ RemminStore.ready.then(() => {
                     ...(body ? { 'Content-Type': 'application/json' } : {}),
                     ...(ifMatch ? { 'If-Match': ifMatch } : {})
                 },
-                ...(body ? { body: JSON.stringify(body) } : {})
+                ...(body ? { body } : {})
             });
         } catch (err) {
             throw new Error(location.protocol === 'https:' && /^http:/i.test(serverConfig.url)
@@ -20193,9 +20737,13 @@ RemminStore.ready.then(() => {
             error.status = response.status;
             throw error;
         }
+        if (known && response.headers.get('ETag') === known) {
+            if (response.body) response.body.cancel().catch(() => {});
+            return { etag: known, unchanged: true };
+        }
         const text = await response.text();
         if (method === 'GET' && text) serverConfig.fileSize = new TextEncoder().encode(text).length;
-        else if (body) serverConfig.fileSize = new TextEncoder().encode(JSON.stringify(body)).length;
+        else if (body) serverConfig.fileSize = body.size;
         updateStorageMeters();
         return { etag: response.headers.get('ETag'), text };
     }
@@ -20231,12 +20779,16 @@ RemminStore.ready.then(() => {
         server: {
             id: 'server',
             label: 'Server',
+            quickCheck: true,
+            synced: null,
             configured: () => serverConfigured(),
             cfg: () => serverConfig,
             save: () => writeJSON(STORAGE.server, serverConfig),
             async fetch() {
-                const r = await serverRequest('GET');
+                const s = this.synced;
+                const r = await serverRequest('GET', null, null, s && s.cfg === serverConfig ? s.rev : null);
                 if (!r) return null;
+                if (r.unchanged) return { rev: r.etag, unchanged: true };
                 const data = r.text && r.text.trim() ? JSON.parse(r.text) : [];
                 return { rev: r.etag || null, data };
             },
@@ -20249,10 +20801,9 @@ RemminStore.ready.then(() => {
                     ...(snap.settings ? { settings: snap.settings } : {}),
                     trash: snap.trash || [],
                     trashGone: snap.trashGone || {},
-                    media: snap.media || {},
                     appBuild: APP_BUILD
                 };
-                const r = await serverRequest('PUT', payload, rev);
+                const r = await serverRequest('PUT', await fullJsonBlob(payload, snap.media), rev);
                 serverConfig.remoteUpdatedAt = payload.updatedAt;
                 return r.etag || null;
             },
@@ -20267,7 +20818,7 @@ RemminStore.ready.then(() => {
     let syncPending = new Set();
     let pushTimes = [], syncPausedUntil = 0, warnedOldVersion = false;
     async function runSync(p, options = {}) {
-        if (!p.configured()) return;
+        if (!p.configured() || !syncReady) return; // (not before the notes are loaded)
         if (options.silent && Date.now() < syncPausedUntil) return; // auto-sync paused (see below)
         if (githubBusy) { syncPending.add(p.id); return; }
         githubBusy = true;
@@ -20321,6 +20872,8 @@ RemminStore.ready.then(() => {
                     updateGithubStatus(`${p.label}: pushing…`);
                     // let the page breathe (draw your stroke, show your typing) before the push is put together
                     await new Promise((r) => setTimeout(r, 0));
+                    // first everything on this device's disk: whatever happens while sending, nothing is lost here
+                    await RemminStore.flush();
                     try {
                         rev = await p.push(merged, rev);
                         pushed = true;
@@ -20331,7 +20884,7 @@ RemminStore.ready.then(() => {
                     }
                 }
                 p.setRev(rev);
-                p.synced = sig != null && rev ? { rev, sig, cfg: p.cfg() } : null;
+                p.synced = sig != null && rev && !(p.id === 'github' && ghMissing) ? { rev, sig, cfg: p.cfg() } : null;
                 p.cfg().lastSyncAt = new Date().toISOString();
                 p.save();
                 updateGithubStatus();
@@ -20547,15 +21100,14 @@ RemminStore.ready.then(() => {
             exportedAt: new Date().toISOString(),
             updatedAt: state.updatedAt,
             folders: state.folders,
-            notes: state.notes,
+            notes: picsOut(state.notes),
             deleted: state.deleted,
             ...(privatePass ? { privatePass } : {}),
             ...(syncedSettings() ? { settings: syncedSettings() } : {}),
             trash: state.trash,
-            trashGone: state.trashGone,
-            media: pickMedia(state.media, state.notes, state.trash)
+            trashGone: state.trashGone
         };
-        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        const blob = await fullJsonBlob(payload, pickMedia({ ...state.mediaGone, ...state.media }, state.notes, state.trash), 2);
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
@@ -20604,7 +21156,7 @@ RemminStore.ready.then(() => {
                 state.folders = snap.folders;
             } else {
                 const merged = mergeSnapshots(localSnapshot(), { ...snap, deleted: { notes: {}, folders: {} } });
-                state.notes = merged.notes.map((n) => { migrateNote(n); return n; });
+                state.notes = merged.notes.map((n) => { n = fullNote.get(n) || n; migrateNote(n); return n; });
                 state.folders = merged.folders;
             }
             // no pass on this device yet: take the one from the file
@@ -20814,18 +21366,16 @@ RemminStore.ready.then(() => {
         let saved = RemminStore.get(ALARM_SOUND_KEY);
         // a note can have its own alarm sound (one of its audio files, or its title said aloud)
         if (note && note.alarmSound) {
-            const own = isMediaRef(note.alarmSound) ? mediaData(note.alarmSound) : note.alarmSound;
-            if (own) saved = own;
+            if (noteOwnSound(note)) saved = note.alarmSound;
         }
         if (saved === ALARM_TTS) {
             speakAlarmTitle(note, 0, { intro: true, final: !!o.final, onFail: () => { if (!alarmMaster) playBeepPattern(); } });
             return;
         }
         if (saved) {
-            alarmAudio = new Audio(saved);
-            alarmAudio.loop = true;
-            const audio = alarmAudio;
-            audio.play().catch(() => {
+            const audio = alarmAudio = new Audio();
+            audio.loop = true;
+            setAudioSrc(audio, saved).then(() => (alarmAudio === audio ? audio.play() : null)).catch(() => {
                 if (alarmAudio === audio) { alarmAudio = null; playBeepPattern(); }
             });
             return;
@@ -20967,6 +21517,12 @@ RemminStore.ready.then(() => {
         renderAlarmLib(note);
         updateAlarmSoundLabel(note);
     }
+    // is this the sound for all notes? (that one is kept as data: the same type and size = the same sound)
+    function alarmIsDefault(src) {
+        const def = RemminStore.get(ALARM_SOUND_KEY) || '';
+        const meta = isMediaRef(src) ? mediaMeta(src) : null;
+        return !!def && (def === src || !!(meta && meta.length === def.length && def.startsWith(`data:${meta.mime};`)));
+    }
     function renderAlarmLib(note) {
         const def = RemminStore.get(ALARM_SOUND_KEY) || '';
         const list = alarmLib();
@@ -20979,10 +21535,10 @@ RemminStore.ready.then(() => {
             `<button type="button" class="btn alarm-lib-use${ttsMine ? ' active' : ''}" title="${ttsMine ? 'Click: this note plays the standard sound again' : 'The alarm of this note says its title'}"${note ? '' : ' disabled'}>${ttsMine ? '✓ This note' : 'This note'}</button>` +
             `<button type="button" class="btn alarm-lib-all${ttsAll ? ' active' : ''}" title="${ttsAll ? 'Click: notes without their own sound play the standard sound again' : 'Notes without their own sound say their title'}">${ttsAll ? '✓ All notes' : 'All notes'}</button></div>`;
         $('alarmLibList').innerHTML = ttsRow + (list.length ? list.map((x, i) => {
-            const data = isMediaRef(x.src) ? mediaData(x.src) : x.src;
+            const data = isMediaRef(x.src) ? mediaMeta(x.src) : x.src;
             const missing = !data;
             const mine = !!(note && note.alarmSound === x.src);
-            const all = !!(def && data && def === data);
+            const all = alarmIsDefault(x.src);
             return `<div class="alarm-lib-item${mine ? ' on' : ''}" data-i="${i}">` +
                 `<button type="button" class="alarm-lib-play" title="Listen" aria-label="Listen"${missing ? ' disabled' : ''}>${alarmLibPlaying === x.src ? '⏸' : '▶'}</button>` +
                 `<span class="alarm-lib-name" title="${escapeHtml(x.name)}">${escapeHtml(x.name)}${missing ? ' <span class="dim">(not on this device yet)</span>' : ''}</span>` +
@@ -21000,12 +21556,12 @@ RemminStore.ready.then(() => {
         alarmLibPlaying = '';
         if (tts) stopAlarmSpeech();
     }
-    $('alarmLibList').addEventListener('click', (e) => {
+    $('alarmLibList').addEventListener('click', async (e) => {
         const row = e.target.closest('.alarm-lib-item');
         const x = row && (row.dataset.i === 'tts' ? { src: ALARM_TTS, name: ALARM_TTS_NAME } : alarmLib()[Number(row.dataset.i)]);
         if (!x) return;
         const note = noteById(state.currentNoteId);
-        const data = isMediaRef(x.src) ? mediaData(x.src) : x.src;
+        const data = isMediaRef(x.src) ? mediaMeta(x.src) : x.src;
         if (e.target.closest('.alarm-lib-play')) {
             const again = alarmLibPlaying === x.src;
             stopAlarmLibPreview();
@@ -21017,22 +21573,24 @@ RemminStore.ready.then(() => {
                     onFail: () => toast('This browser cannot read aloud')
                 });
             } else if (!again && data) {
-                alarmLibAudio = new Audio(data);
+                const audio = alarmLibAudio = new Audio();
                 alarmLibPlaying = x.src;
-                const audio = alarmLibAudio;
                 audio.addEventListener('ended', () => { if (alarmLibAudio === audio) { stopAlarmLibPreview(); refreshAlarmSoundModal(); } });
-                audio.play().catch(() => { toast('This sound cannot be played in this browser'); stopAlarmLibPreview(); refreshAlarmSoundModal(); });
+                setAudioSrc(audio, x.src).then(() => (alarmLibAudio === audio ? audio.play() : null))
+                    .catch(() => { if (alarmLibAudio !== audio) return; toast('This sound cannot be played in this browser'); stopAlarmLibPreview(); refreshAlarmSoundModal(); });
             }
         } else if (e.target.closest('.alarm-lib-use')) {
             if (!note) return;
             setNoteAlarmSound(note, note.alarmSound === x.src ? '' : x.src, x.name);
         } else if (e.target.closest('.alarm-lib-all')) {
             if (!data) return;
-            if (RemminStore.get(ALARM_SOUND_KEY) === data) {
+            if (alarmIsDefault(x.src)) {
                 RemminStore.remove(ALARM_SOUND_KEY);
                 toast('Notes without their own sound play the standard sound again');
             } else {
-                try { RemminStore.set(ALARM_SOUND_KEY, data); } catch (_) { toast('This sound file is too large to store'); return; }
+                const text = isMediaRef(x.src) ? await mediaText(x.src).catch(() => '') : x.src;
+                if (!text) { toast('This sound could not be read'); return; }
+                RemminStore.set(ALARM_SOUND_KEY, text);
                 toast(`"${x.name}" is now the alarm sound of notes without their own sound`);
             }
             settingsChanged();
@@ -21479,9 +22037,9 @@ RemminStore.ready.then(() => {
             setMeter('meterServer', serverConfigured(), Number.isFinite(serverConfig.fileSize) ? serverConfig.fileSize : null,
                 null, 'Size of your notes on your server');
             const quota = RemminStore.usingIndexedDB ? localQuota : 5 * 1024 * 1024;
-            setMeter('meterLocal', true, RemminStore.bytes(), quota,
+            setMeter('meterLocal', true, localBytes(), quota,
                 RemminStore.usingIndexedDB
-                    ? 'Remmin data saved offline on this device (IndexedDB), out of the space your browser allows. Pictures, videos and audio are saved as text here (about ⅓ bigger than on GitHub). Click for details.'
+                    ? 'Remmin data saved offline on this device (IndexedDB), out of the space your browser allows. Click for details.'
                     : 'Remmin data in local storage on this device (about 5 MB is allowed)');
         }, 300);
     }
@@ -21534,38 +22092,26 @@ RemminStore.ready.then(() => {
 
     /* ---- click the storage bars: which notes use the most space (after the Private Note Pass) ---- */
     const fmtSize = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(n >= 10485760 ? 0 : 1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`);
-    // the pictures (data:image) inside a piece of a note
-    function pictureBytes(v) {
-        const text = v === undefined || v === null ? '' : typeof v === 'string' ? v : JSON.stringify(v);
-        let n = 0;
-        const re = /data:image\/[\w.+-]+;base64,[A-Za-z0-9+/=]+/g;
-        let m;
-        while ((m = re.exec(text))) n += m[0].length;
-        return n;
-    }
     function noteSizes(note) {
+        note = picsOut(note); // (pictures as references: counted apart)
         const len = (v) => (v === undefined || v === null ? 0 : typeof v === 'string' ? v.length : JSON.stringify(v).length);
-        const drawParts = [note.strokes, note.grids, note.gridBgs, note.drawing];
-        const pics = { Text: pictureBytes(note.html), Draw: drawParts.reduce((t, v) => t + pictureBytes(v), 0), Collage: pictureBytes(note.collage) };
+        let pictures = 0;
+        picIdsIn(note).forEach((id) => { if (state.pics[id]) pictures += sizeOfData(state.pics[id]); });
         const parts = {
-            Text: len(note.html) - pics.Text,
-            Draw: drawParts.reduce((t, v) => t + len(v), 0) - pics.Draw,
-            Collage: len(note.collage) - pics.Collage,
+            Text: len(note.html),
+            Draw: [note.strokes, note.grids, note.gridBgs, note.drawing].reduce((t, v) => t + len(v), 0),
+            Collage: len(note.collage),
             Project: len(note.project),
-            Pictures: pics.Text + pics.Draw + pics.Collage
+            Pictures: pictures
         };
-        const all = len(note);
+        const all = len(note) + pictures;
         parts.Other = Math.max(0, all - parts.Text - parts.Draw - parts.Collage - parts.Project - parts.Pictures);
-        const ids = new Set();
-        const re = /media:([a-z0-9]{4,40})/g;
-        const text = JSON.stringify(note);
-        let m;
-        while ((m = re.exec(text))) ids.add(m[1]);
+        const used = pickMedia(state.media, [note], [], []);
         let videos = 0, audio = 0, files = 0;
-        ids.forEach((id) => { const d = state.media[id] || ''; if (d.startsWith('data:audio/')) audio += d.length; else if (d.startsWith('data:video/')) videos += d.length; else files += d.length; });
+        Object.values(used).forEach((m) => { const n = sizeOfData(m); if (m.mime.startsWith('audio/')) audio += n; else if (m.mime.startsWith('video/')) videos += n; else files += n; });
         parts.Audio = audio;
         parts.Files = files;
-        return { parts, videos: videos + audio + files, ids, total: all + videos + audio + files };
+        return { parts, videos: videos + audio + files, ids: new Set(Object.keys(used)), total: all + videos + audio + files };
     }
     function renderStorageOverview() {
         const rows = state.notes.map((n) => ({ note: n, ...noteSizes(n) })).sort((a, b) => b.total - a.total);
@@ -21574,11 +22120,12 @@ RemminStore.ready.then(() => {
         rows.forEach((r) => r.ids.forEach((id) => users.set(id, (users.get(id) || 0) + 1)));
         const picturesTotal = rows.reduce((t, r) => t + r.parts.Pictures, 0);
         const notesTotal = rows.reduce((t, r) => t + r.total - r.videos - r.parts.Pictures, 0);
-        const videosTotal = Object.values(state.media).reduce((t, v) => t + (v.startsWith('data:video/') ? v.length : 0), 0);
-        const filesTotal = Object.values(state.media).reduce((t, v) => t + (/^data:(?:video|audio)\//.test(v) ? 0 : v.length), 0);
-        const audioTotal = Object.values(state.media).reduce((t, v) => t + (v.startsWith('data:audio/') ? v.length : 0), 0);
+        const total = (type) => Object.values(state.media).reduce((t, m) => t + (type(m.mime) ? sizeOfData(m) : 0), 0);
+        const videosTotal = total((m) => m.startsWith('video/'));
+        const audioTotal = total((m) => m.startsWith('audio/'));
+        const filesTotal = total((m) => !/^(?:video|audio)\//.test(m));
         const trashTotal = JSON.stringify(state.trash || []).length;
-        const origTotal = (RemminStore.get(STORAGE.mediaOrig) || '').length + (RemminStore.get(IMG_ORIG_KEY) || '').length;
+        const origTotal = diskBytes(state.mediaOrig) + diskBytes(imgOrig);
         const max = rows.length ? rows[0].total : 1;
         $('storageSummary').innerHTML = `
             <div class="so-row-sum"><span>Notes (without pictures / videos)</span><b>${fmtSize(notesTotal)}</b></div>
@@ -21588,7 +22135,7 @@ RemminStore.ready.then(() => {
             ${filesTotal ? `<div class="so-row-sum"><span>File Drive files (each stored once)</span><b>${fmtSize(filesTotal)}</b></div>` : ''}
             <div class="so-row-sum"><span>Trash</span><b>${fmtSize(trashTotal)}</b></div>
             ${origTotal ? `<div class="so-row-sum"><span>Originals of compressed files (only on this device, 7 days)</span><b>${fmtSize(origTotal)}</b></div>` : ''}
-            <div class="so-note">On this device pictures, videos and audio are saved as text (base64), which is about ⅓ bigger than the same files on GitHub${origTotal ? '; the originals of compressed files are also only kept here' : ''}. So "Offline" is bigger than "GitHub" for the same notes.</div>`;
+            ${origTotal ? '<div class="so-note">The originals of compressed files are only kept on this device, so "Offline" can be bigger than "GitHub" for the same notes.</div>' : ''}`;
         $('storageList').innerHTML = rows.length ? rows.map((r, i) => {
             const shared = [...r.ids].filter((id) => (users.get(id) || 0) > 1).length;
             const bits = [...Object.entries(r.parts), ['Videos', r.videos - r.parts.Audio - r.parts.Files]].filter(([, v]) => v >= 1024)
@@ -21611,12 +22158,8 @@ RemminStore.ready.then(() => {
         if (!remote || !Object.keys(remote).length) return '';
         // the ids a note uses: videos / audio (media:…) and pictures (their file name is a hash of the picture)
         const idsOf = (obj) => {
-            const text = JSON.stringify(obj);
-            const ids = new Set([...text.matchAll(/media:([a-z0-9]{4,40})/g)].map((m) => m[1]));
-            const pics = {};
-            picsOut(text, pics);
-            Object.keys(pics).forEach((id) => ids.add(id));
-            return ids;
+            const light = picsOut(obj);
+            return new Set([...JSON.stringify(light).matchAll(/media:([a-z0-9]{4,40})/g)].map((m) => m[1]).concat([...picIdsIn(light)]));
         };
         const usedBy = new Map();
         const add = (id, who) => { if (remote[id]) { if (!usedBy.has(id)) usedBy.set(id, new Set()); usedBy.get(id).add(who); } };
@@ -21658,7 +22201,7 @@ RemminStore.ready.then(() => {
 
     /* ---------------- start ---------------- */
 
-    load();
+    await load();
     applyLayout();
     // the note that was open last time (if it still exists), otherwise the newest
     state.currentNoteId = (noteById(state.prefs.lastNoteId) ? state.prefs.lastNoteId : null) || sortedNotes(state.notes)[0]?.id || null;
@@ -21686,8 +22229,9 @@ RemminStore.ready.then(() => {
 
     window.addEventListener('beforeunload', flushEditor);
     // phones often close a page without beforeunload: save when it goes to the background
-    document.addEventListener('visibilitychange', () => { if (document.hidden) { flushEditor(); RemminStore.flush(); } });
-    window.addEventListener('pagehide', () => { flushEditor(); RemminStore.flush(); });
+    const saveAll = () => { flushEditor(); storeNotes(true); RemminStore.flush(); };
+    document.addEventListener('visibilitychange', () => { if (document.hidden) saveAll(); });
+    window.addEventListener('pagehide', saveAll);
     window.addEventListener('resize', () => {
         fitCanvas();
         if (state.prefs.activeTab === 'calendar') renderCalendar();
@@ -21704,4 +22248,12 @@ RemminStore.ready.then(() => {
         setTimeout(() => syncAll(autoProviders(), { silent: true }), 400);
     }
     window.Remmin = { exportData, importData };
+}, (err) => {
+    // the notes are on this device, but the browser does not give them now: don't start with an empty app
+    console.error('IndexedDB does not open:', err);
+    const box = document.createElement('div');
+    box.className = 'start-busy';
+    box.innerHTML = '<div class="start-busy-box"><div><b>Your notes could not be opened</b></div><div>They are still saved on this device, but the browser does not give access to them right now. Close other tabs with Remmin and try again.</div><button type="button" class="btn btn-primary">Try again</button></div>';
+    box.querySelector('button').addEventListener('click', () => location.reload());
+    document.body.appendChild(box);
 });

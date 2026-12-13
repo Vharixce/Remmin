@@ -652,7 +652,7 @@ RemminStore.ready.then(async () => {
         }));
     }
 
-    /* ---- files: M (video, audio, File Drive), P (pictures in notes), O and I (originals of compressed ones) ----
+    /* ---- files: M (video, audio, Workspace), P (pictures in notes), O and I (originals of compressed ones) ----
      * What is known about a file: { mime, length, at }. length is that of the file as data:…;base64 text (the size the
      * sync compares), so mbOf() and sizeOfData() work with it like with the text itself. */
     function dataMeta(data) {
@@ -777,7 +777,7 @@ RemminStore.ready.then(async () => {
         const out = {};
         if (!m || typeof m !== 'object' || Array.isArray(m)) return out;
         Object.entries(m).forEach(([k, v]) => {
-            // videos, audio, and files of any kind (File Drive)
+            // videos, audio, and files of any kind (Workspace)
             if (/^[a-z0-9]{4,40}$/.test(k) && typeof v === 'string' && /^data:[\w.+-]+\/[\w.+-]+(?:;[\w=.+-]+)*;base64,/i.test(v.slice(0, 200))) out[k] = v;
         });
         return out;
@@ -2032,7 +2032,7 @@ RemminStore.ready.then(async () => {
             gridType: 'square',
             grids: {},
             strokes: [],
-            windows: [], // a new note starts without windows: add them with the + button
+            windows: [], // a new note starts without windows: add them with the + button (they are saved in the Workspace)
             order: topOrder()
         };
     }
@@ -2787,7 +2787,7 @@ RemminStore.ready.then(async () => {
             v.removeAttribute('src'); v.load(); hydrateLocalVideos(v);
         });
         if (typeof dropDrawVideo === 'function') dropDrawVideo(`media:${id}`);
-        // the File Drive shows the new size
+        // the Workspace shows the new size
         if (state.prefs.mode === 'files' && typeof renderDrive === 'function') renderDrive();
     }
 
@@ -3659,7 +3659,7 @@ RemminStore.ready.then(async () => {
             }
         };
     }
-    /* ---- 📁 Copy to File Drive: a picture, video or audio (or all selected ones) as files in this note's File Drive ---- */
+    /* ---- 📁 Copy to Workspace: a picture, video or audio (or all selected ones) as files in this note's Workspace ---- */
     // what is selected in the open mode, when the clicked item is part of it (otherwise only the clicked one)
     function driveCopyList(kind, src, name) {
         let list = [];
@@ -3685,7 +3685,7 @@ RemminStore.ready.then(async () => {
         const note = noteById(state.currentNoteId);
         if (!note || isPrivateLocked(note) || !src) return null;
         const list = driveCopyList(kind, src, name);
-        return { label: list.length > 1 ? `Copy ${list.length} to File Drive` : 'Copy to File Drive', icon: '📁', drive: true, run: () => copyMediaToDrive(list) };
+        return { label: list.length > 1 ? `Copy ${list.length} to Workspace` : 'Copy to Workspace', icon: '📁', drive: true, run: () => copyMediaToDrive(list) };
     }
     const DRIVE_EXT = {
         'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/svg+xml': 'svg', 'image/bmp': 'bmp',
@@ -3722,7 +3722,7 @@ RemminStore.ready.then(async () => {
         if (failed.length) toast(`Could not copy: ${failed.join(', ')} (not on this device yet?)`);
         if (files.length) await driveUpload(files.map((file) => ({ file, dirs: [] })), drv.cwd, { copied: true });
     }
-    /* ---- several pictures / videos / audio selected (Text, Collage, Draw): Copy, Copy to File Drive and Download for all of them ----
+    /* ---- several pictures / videos / audio selected (Text, Collage, Draw): Copy, Copy to Workspace and Download for all of them ----
      * list: the copied-items format ({ kind: 'image' | 'video' | 'audio', src, name?, loop?, duration?, vol? }), in order */
     function multiMediaActions(list) {
         list = (list || []).filter((m) => m && m.src);
@@ -3968,7 +3968,7 @@ RemminStore.ready.then(async () => {
         if (!src) toast('That is not a YouTube or Vimeo link');
         return src;
     }
-    /* "+ Add": the same menu in Text, Collage, Draw and the File Drive
+    /* "+ Add": the same menu in Text, Collage, Draw and the Workspace
      *   Picture · (phone) Take a photo · GIF · Video → Film a video / Upload video / Embed link · Audio / voice note
      * to: ok() can something be added now · at() where it goes (the cursor / the middle of the board)
      *     pictures(files, at) · gif(at) · videos(files, at) · link(src, at) · audio()  (link and audio only where they fit)
@@ -6507,7 +6507,7 @@ RemminStore.ready.then(async () => {
             run: () => (on ? alarmLibRemove(src) : alarmLibAdd(src, name))
         };
     }
-    // chip: the audio chip in Text / Collage; null for audio without one (File Drive, Record Meeting): then
+    // chip: the audio chip in Text / Collage; null for audio without one (Workspace, Record Meeting): then
     // o.src / o.name / o.duration say which audio, and o.playing ({ on, toggle }) its Play / Pause (optional).
     // The options are the same everywhere; only what a window can't do (loop, rename, remove) is left out.
     function audioMenuActions(chip, o) {
@@ -7087,7 +7087,7 @@ RemminStore.ready.then(async () => {
         const navList = nav ? miniNavList(nav) : [];
         const navAt = navList[opts.navAt] && navList[opts.navAt].src === src ? opts.navAt : navList.findIndex((x) => x.src === src);
         const fail = (msg) => { if (!r) toast(msg); }; // (no messages for windows that can't come back after a reload)
-        // a picture from the media store (File Drive): shown from a temporary address, remembered by its reference
+        // a picture from the media store (Workspace): shown from a temporary address, remembered by its reference
         let ref = '';
         if (kind === 'picture' && isMediaRef(src)) {
             ref = src;
@@ -7288,7 +7288,7 @@ RemminStore.ready.then(async () => {
     }
 
     /* ---- ← → / swipe: the previous / next picture, video or audio from where the window was opened ----
-     * nav: { from: 'drive', note, folder } (the files in that File Drive folder, in the order they are listed),
+     * nav: { from: 'drive', note, folder } (the files in that Workspace folder, in the order they are listed),
      *      { from: 'text', note } (the media in the text, top to bottom) or { from: 'collage', note } (on the board, row by row) */
     function miniNavOk(nav) {
         if (!nav || typeof nav !== 'object' || !['drive', 'text', 'collage'].includes(nav.from)) return null;
@@ -7602,11 +7602,11 @@ RemminStore.ready.then(async () => {
         setVoiceUi('idle');
     }
 
-    let voiceTarget = 'text'; // where the recording / audio file goes: 'text', 'collage' or 'drive' (File Drive)
+    let voiceTarget = 'text'; // where the recording / audio file goes: 'text', 'collage' or 'drive' (Workspace)
     function openVoiceModal(target) {
         if (!noteById(state.currentNoteId)) return;
         voiceTarget = target === 'collage' || target === 'drive' ? target : 'text';
-        $('voiceInsert').textContent = voiceTarget === 'drive' ? 'Save to File Drive' : 'Insert';
+        $('voiceInsert').textContent = voiceTarget === 'drive' ? 'Save to Workspace' : 'Insert';
         saveEditorSelection();
         resetVoiceModal();
         $('voiceName').value = `Voice note ${formatTime(toLocalIso(new Date()))}`;
@@ -11866,76 +11866,154 @@ RemminStore.ready.then(async () => {
     });
 
 
-    /* ---- the windows of a note (Text, Collage, Draw, Project, File Drive, Record Meeting): a new note has none, + adds them ---- */
-    const ALL_WINDOWS = ['text', 'collage', 'draw', 'project', 'files', 'meeting'];
-    const WINDOW_INFO = { text: ['Text', '📝'], collage: ['Collage', '🧩'], draw: ['Draw', '✏️'], project: ['Project', '📋'], files: ['File Drive', '🗂'], meeting: ['Transcribe', '🎙'] };
-    const WINDOW_TABS = ['modeText', 'modeCollage', 'modeDraw', 'modeProject', 'modeFiles', 'modeMeeting'];
+    /* ---- the windows of a note (Text, Collage, Draw, Project, Transcribe): they are always saved in the Workspace
+     * (the first tab, always there; it also holds the files). A window opened from the Workspace gets a tab next to it;
+     * closing a tab keeps the window in the Workspace. + adds a window (saved in the Workspace and opened as a tab).
+     * note.windows: the windows in the Workspace · state.prefs.openTabs[note.id]: the open tabs, in order (this device) ---- */
+    const ALL_WINDOWS = ['text', 'collage', 'draw', 'project', 'meeting'];
+    const WINDOW_INFO = { text: ['Text', '📝'], collage: ['Collage', '🧩'], draw: ['Draw', '✏️'], project: ['Project', '📋'], files: ['Workspace', '🗂'], meeting: ['Transcribe', '🎙'] };
+    const WINDOW_TABS = ['modeText', 'modeCollage', 'modeDraw', 'modeProject', 'modeMeeting'];
+    const tabIdOf = (w) => WINDOW_TABS[ALL_WINDOWS.indexOf(w)];
+    // the colours of the tabs: the folder colours (the Workspace has none)
+    const folderHue = (name) => [...PAL_FOLDER[0].slice(2), ...PAL_FOLDER[1].slice(2)][HUES.indexOf(name)];
+    const WINDOW_COLORS = { text: folderHue('Yellow'), collage: folderHue('Spring green'), draw: folderHue('Azure'), project: folderHue('Blue') };
+    WINDOW_TABS.forEach((id, i) => { const c = WINDOW_COLORS[ALL_WINDOWS[i]]; if (c) $(id).style.setProperty('--tab-bg', c); });
     // older notes (from before windows existed) have the first four
-    const noteWindows = (note) => (note && Array.isArray(note.windows) ? ALL_WINDOWS.filter((w) => note.windows.includes(w)) : ALL_WINDOWS.filter((w) => w !== 'files' && w !== 'meeting'));
-    function updateWindowTabs(note) {
+    const noteWindows = (note) => (note && Array.isArray(note.windows) ? ALL_WINDOWS.filter((w) => note.windows.includes(w)) : ALL_WINDOWS.filter((w) => w !== 'meeting'));
+    // the windows of this note that are open as a tab, in the order they were opened
+    function openTabs(note) {
+        if (!note) return [];
         const wins = noteWindows(note);
-        const show = (id, w) => { $(id).hidden = !wins.includes(w); };
-        show('modeText', 'text'); show('modeCollage', 'collage'); show('modeDraw', 'draw'); show('modeProject', 'project'); show('modeFiles', 'files'); show('modeMeeting', 'meeting');
-        $('addWindowBtn').hidden = !note || wins.length === ALL_WINDOWS.length;
-        $('addWindowBtn').classList.toggle('big', !!note && !wins.length);
+        const all = state.prefs.openTabs && typeof state.prefs.openTabs === 'object' ? state.prefs.openTabs : {};
+        return (Array.isArray(all[note.id]) ? all[note.id] : []).filter((w, i, a) => wins.includes(w) && a.indexOf(w) === i);
+    }
+    function setOpenTabs(note, tabs) {
+        if (!state.prefs.openTabs || typeof state.prefs.openTabs !== 'object') state.prefs.openTabs = {};
+        if (tabs.length) state.prefs.openTabs[note.id] = tabs; else delete state.prefs.openTabs[note.id];
+        savePrefs();
+    }
+    function updateWindowTabs(note) {
+        // no note: the tabs as they always were
+        const tabs = note ? openTabs(note) : ALL_WINDOWS.filter((w) => w !== 'meeting');
+        ALL_WINDOWS.forEach((w) => {
+            const el = $(tabIdOf(w));
+            el.hidden = !tabs.includes(w);
+            el.style.order = String(tabs.indexOf(w) + 1);
+        });
+        $('modeFiles').hidden = false;
+        $('addWindowBtn').hidden = !note || noteWindows(note).length === ALL_WINDOWS.length;
+        renderWsWindows(note);
+    }
+    // the windows in the Workspace (above the files, at the top of the Workspace)
+    function renderWsWindows(note) {
+        const host = $('wsWindows');
+        if (!note) { host.innerHTML = ''; return; }
+        const wins = noteWindows(note), tabs = openTabs(note);
+        const openTip = window.matchMedia('(hover: none)').matches ? 'Tap to open' : 'Click to open';
+        host.innerHTML = '<div class="ws-label">Windows</div><div class="ws-tiles">' +
+            wins.map((w) => `<button type="button" class="ws-win${tabs.includes(w) ? ' open' : ''}" data-win="${w}" title="${openTip} as a tab – right-click to remove">` +
+                `<span class="ws-win-icon">${WINDOW_INFO[w][1]}</span><span class="ws-win-name">${WINDOW_INFO[w][0]}</span>` +
+                `${tabs.includes(w) ? '<span class="ws-win-open">open</span>' : ''}</button>`).join('') +
+            (wins.length < ALL_WINDOWS.length ? '<button type="button" class="ws-win ws-add" data-add="1" title="Add a window to this note">＋ Window</button>' : '') +
+            '</div>';
+    }
+    // open a window of the Workspace as a tab (and show it)
+    function openWindow(w) {
+        const note = noteById(state.currentNoteId);
+        if (!note || isPrivateLocked(note) || !noteWindows(note).includes(w)) return;
+        const tabs = openTabs(note);
+        if (!tabs.includes(w)) setOpenTabs(note, [...tabs, w]);
+        setMode(w);
+    }
+    // close a tab: the window stays in the Workspace
+    function closeTab(w) {
+        const note = noteById(state.currentNoteId);
+        if (!note) return;
+        const tabs = openTabs(note);
+        const at = tabs.indexOf(w);
+        if (at < 0) return;
+        const rest = tabs.filter((x) => x !== w);
+        setOpenTabs(note, rest);
+        const active = state.prefs.mode === w || (w === 'draw' && state.prefs.mode === 'grid');
+        // the tab that was shown: the one left of it is shown (or the Workspace)
+        setMode(active ? (rest[at - 1] || rest[at] || 'files') : state.prefs.mode);
     }
     function addWindow(w) {
         const note = noteById(state.currentNoteId);
         if (!note || isPrivateLocked(note)) return;
         const wins = noteWindows(note);
-        if (wins.includes(w)) { setMode(w); return; }
-        note.windows = ALL_WINDOWS.filter((x) => x === w || wins.includes(x));
-        touch(note);
-        saveNotes();
-        updateWindowTabs(note);
-        setMode(w);
+        if (!wins.includes(w)) {
+            note.windows = ALL_WINDOWS.filter((x) => x === w || wins.includes(x));
+            touch(note);
+            saveNotes();
+        }
+        openWindow(w);
     }
     function removeWindow(w) {
         const note = noteById(state.currentNoteId);
         if (!note) return;
         if (w === 'meeting' && mtg.noteId === note.id) stopMeeting(); // (a recording in this note stops)
+        const wasShown = state.prefs.mode === w || (w === 'draw' && state.prefs.mode === 'grid');
         note.windows = noteWindows(note).filter((x) => x !== w);
+        setOpenTabs(note, openTabs(note));
         touch(note);
         saveNotes();
-        updateWindowTabs(note);
-        setMode(note.windows[0] || w);
-        toast(`${WINDOW_INFO[w][0]} window removed (what was in it stays saved: add the window again to see it)`);
+        setMode(wasShown ? 'files' : state.prefs.mode);
+        toast(`${WINDOW_INFO[w][0]} window removed from the Workspace (what was in it stays saved: add the window again to see it)`);
     }
-    $('addWindowBtn').addEventListener('click', () => {
+    function addWindowMenu(anchor) {
         const note = noteById(state.currentNoteId);
         if (!note) return;
         const wins = noteWindows(note);
-        showMenu($('addWindowBtn'), 'Add a window', ALL_WINDOWS.filter((w) => !wins.includes(w))
+        showMenu(anchor, 'Add a window', ALL_WINDOWS.filter((w) => !wins.includes(w))
             .map((w) => ({ label: WINDOW_INFO[w][0], icon: WINDOW_INFO[w][1], run: () => addWindow(w) })));
+    }
+    $('addWindowBtn').addEventListener('click', () => addWindowMenu($('addWindowBtn')));
+    // a window in the Workspace: click opens it as a tab; right-click: open / close / remove
+    $('wsWindows').addEventListener('click', (e) => {
+        const b = e.target.closest('.ws-win');
+        if (!b) return;
+        if (b.dataset.add) addWindowMenu(b); else openWindow(b.dataset.win);
     });
-    // right-click a window tab: remove it from this note
-    WINDOW_TABS.forEach((id) => $(id).addEventListener('contextmenu', (e) => {
+    $('wsWindows').addEventListener('contextmenu', (e) => {
+        const b = e.target.closest('.ws-win[data-win]');
         const note = noteById(state.currentNoteId);
-        if (!note) return;
+        if (!b || !note) return;
         e.preventDefault();
-        const w = id.slice(4).toLowerCase();
-        menuAt(e.clientX, e.clientY, WINDOW_INFO[w][0], [{ label: `Remove the ${WINDOW_INFO[w][0]} window from this note`, icon: '✕', danger: true, run: () => removeWindow(w) }]);
-    }));
+        const w = b.dataset.win, name = WINDOW_INFO[w][0];
+        menuAt(e.clientX, e.clientY, name, [
+            { label: 'Open as a tab', icon: WINDOW_INFO[w][1], run: () => openWindow(w) },
+            ...(openTabs(note).includes(w) ? [{ label: 'Close the tab', icon: '▭', run: () => closeTab(w) }] : []),
+            { label: `Remove the ${name} window from this note`, icon: '✕', danger: true, run: () => removeWindow(w) }
+        ]);
+    });
+    WINDOW_TABS.forEach((id) => {
+        const w = ALL_WINDOWS[WINDOW_TABS.indexOf(id)];
+        // × on a tab (or a click with the middle mouse button): close it, the window stays in the Workspace
+        $(id).querySelector('.tab-close').addEventListener('click', (e) => { e.stopPropagation(); closeTab(w); });
+        $(id).addEventListener('auxclick', (e) => { if (e.button === 1) { e.preventDefault(); closeTab(w); } });
+        // right-click a window tab: close it, or remove the window from this note
+        $(id).addEventListener('contextmenu', (e) => {
+            const note = noteById(state.currentNoteId);
+            if (!note) return;
+            e.preventDefault();
+            menuAt(e.clientX, e.clientY, WINDOW_INFO[w][0], [
+                { label: 'Close the tab (stays in the Workspace)', icon: '▭', run: () => closeTab(w) },
+                { label: `Remove the ${WINDOW_INFO[w][0]} window from this note`, icon: '✕', danger: true, run: () => removeWindow(w) }
+            ]);
+        });
+    });
 
     function setMode(mode) {
-        if (!['text', 'collage', 'project', 'draw', 'grid', 'files', 'meeting'].includes(mode)) mode = 'text';
-        // only the windows this note has (Grid is part of Draw)
+        if (!['text', 'collage', 'project', 'draw', 'grid', 'files', 'meeting'].includes(mode)) mode = 'files';
+        // only the windows that are open as a tab (Grid is part of Draw); otherwise the Workspace
         const winNote = noteById(state.currentNoteId);
-        const wins = noteWindows(winNote);
-        updateWindowTabs(winNote);
-        const noWindows = !!winNote && !wins.length;
-        if (noWindows) {
-            ['collageBoard', 'collageToolbar', 'projectBoard', 'driveBoard', 'meetingBoard', 'textToolbar', 'drawToolbar', 'gridToolbar', 'zoomHint'].forEach((id) => { $(id).style.display = 'none'; });
-            editorEl.style.display = 'none'; drawContainer.style.display = 'none'; gridContainer.style.display = 'none';
-            $('viewNote').classList.remove('board-mode');
-            WINDOW_TABS.forEach((id) => $(id).classList.remove('active'));
-            return;
-        }
-        if (winNote && !wins.includes(mode === 'grid' ? 'draw' : mode)) mode = wins.includes(state.prefs.mode === 'grid' ? 'draw' : state.prefs.mode) ? state.prefs.mode : wins[0];
+        if (winNote && mode !== 'files' && !openTabs(winNote).includes(mode === 'grid' ? 'draw' : mode)) mode = 'files';
         if (typeof placeImgHandle === 'function') requestAnimationFrame(placeImgHandle);
         if (mode !== 'collage' && typeof cbEndEdit === 'function') cbEndEdit(true);
         state.prefs.mode = mode;
         savePrefs();
+        updateWindowTabs(winNote);
         $('modeText').classList.toggle('active', mode === 'text');
         $('modeCollage').classList.toggle('active', mode === 'collage');
         $('collageBoard').style.display = mode === 'collage' ? 'block' : 'none';
@@ -11981,7 +12059,7 @@ RemminStore.ready.then(async () => {
     $('modeFiles').addEventListener('click', () => setMode('files'));
     $('modeMeeting').addEventListener('click', () => setMode('meeting'));
 
-    /* ---------------- 🗂 File Drive: folders and files of any kind in a note ----------------
+    /* ---------------- 🗂 Workspace: folders and files of any kind in a note ----------------
      * note.drive = { folders: [{ id, name, parent, at }], files: [{ id, name, parent, src: 'media:…', size, type, at }] }
      *   parent: the folder it is in (null = the top). A file is stored once in the media store (like a video),
      *   so it is saved and synced with the note. Upload with the button, by dropping files or folders on the
@@ -12183,8 +12261,10 @@ RemminStore.ready.then(async () => {
         const note = noteById(drv.noteId);
         const d = driveRead(note);
         if (drv.cwd && !drvFolder(d, drv.cwd)) drv.cwd = null;
+        // the windows of the note: at the top of the Workspace
+        $('wsWindows').hidden = !!drv.cwd;
         const path = drvPath(d, drv.cwd);
-        $('drivePath').innerHTML = '<button type="button" class="drive-crumb" data-folder="" title="The top of the File Drive">🗂 File Drive</button>' +
+        $('drivePath').innerHTML = '<button type="button" class="drive-crumb" data-folder="" title="The top of the Workspace">🗂 Workspace</button>' +
             path.map((f) => `<span class="drive-sep">›</span><button type="button" class="drive-crumb" data-folder="${f.id}">${escapeHtml(f.name)}</button>`).join('');
         const folders = drvSorted(d.folders.filter((f) => (f.parent || null) === drv.cwd), d, 'folder');
         const files = drvSorted(d.files.filter((f) => (f.parent || null) === drv.cwd), d, 'file');
@@ -12239,7 +12319,7 @@ RemminStore.ready.then(async () => {
     }
 
     // files: [{ file, dirs: ['folder', 'sub folder'] }] (file null: only make the folders)
-    // a file above the File Drive limit that can be made smaller: 'video' / 'audio' / 'picture' ('' = it cannot)
+    // a file above the Workspace limit that can be made smaller: 'video' / 'audio' / 'picture' ('' = it cannot)
     function drvMediaKind(file) {
         if (isVideoFile(file)) return 'video';
         if (/^audio\//.test(file.type) || /\.(mp3|m4a|aac|wav|ogg|oga|opus|flac|weba)$/i.test(file.name || '')) return 'audio';
@@ -12247,7 +12327,7 @@ RemminStore.ready.then(async () => {
         return '';
     }
     // a too big video / audio / picture: compress it to a size you choose, or (video / audio) cut it yourself in the
-    // editor, so it fits in the File Drive; null = not added
+    // editor, so it fits in the Workspace; null = not added
     async function drvFitMedia(file, kind) {
         const mb = file.size / 1048576;
         const Kind = kind[0].toUpperCase() + kind.slice(1);
@@ -12311,7 +12391,7 @@ RemminStore.ready.then(async () => {
         });
     }
     let drvBusy = false;
-    // opts.copied: the files were copied from the note (+ the message says so, with a button to the File Drive)
+    // opts.copied: the files were copied from the note (+ the message says so, with a button to the Workspace)
     async function driveUpload(items, parent = drv.cwd, opts = {}) {
         const note = drvNote();
         if (!note || !items.length) return;
@@ -12364,7 +12444,7 @@ RemminStore.ready.then(async () => {
         renderDrive();
         if (big.length) toast(`Too big (more than ${FILE_MAX_MB} MB; only videos, audio and pictures can be compressed): ${big.join(', ')}`);
         else if (added && opts.copied) {
-            toast(`📁 ${added === 1 ? `"${real[0].file.name}" copied` : `${added} files copied`} to the File Drive`,
+            toast(`📁 ${added === 1 ? `"${real[0].file.name}" copied` : `${added} files copied`} to the Workspace`,
                 state.prefs.mode === 'files' ? undefined : { label: 'Open', onClick: () => setMode('files') });
         } else if (added) toast(added === 1 ? `Uploaded "${real[0].file.name}"` : `Uploaded ${added} files`);
         else if (items.length) toast('Folder added');
@@ -12476,13 +12556,13 @@ RemminStore.ready.then(async () => {
         if (!moved) { if (blocked) toast('A folder cannot go into itself'); return; }
         touch(note);
         renderDrive();
-        toast(`${moved === 1 ? 'Moved' : `${moved} items moved`} to ${target ? `"${drvFolder(d, target).name}"` : 'the top of the File Drive'}${blocked ? ' (a folder cannot go into itself)' : ''}`);
+        toast(`${moved === 1 ? 'Moved' : `${moved} items moved`} to ${target ? `"${drvFolder(d, target).name}"` : 'the top of the Workspace'}${blocked ? ' (a folder cannot go into itself)' : ''}`);
     }
     function driveMove(kind, id, target) { driveMoveMany([{ kind, id }], target); }
     // the folders the items (all in one folder) can move to
     function drvMoveTargets(d, items) {
         const parent = items.length ? (items[0].item.parent || null) : null;
-        return [{ id: null, name: '🗂 File Drive (top)' }, ...d.folders.slice().sort(drvByName)
+        return [{ id: null, name: '🗂 Workspace (top)' }, ...d.folders.slice().sort(drvByName)
             .filter((f) => !items.some((x) => x.kind === 'folder' && drvWithin(d, f.id, x.id)))
             .map((f) => ({ id: f.id, name: `📁 ${drvPath(d, f.id).map((x) => x.name).join(' › ')}` }))]
             .filter((x) => x.id !== parent);
@@ -12584,10 +12664,10 @@ RemminStore.ready.then(async () => {
             t.folders.push(item, ...inside.folders);
             t.files.push(...inside.files);
         });
-        const here = (drvFolder(d, drv.cwd) || {}).name || `${(note && note.title.trim()) || 'Note'} - File Drive`;
+        const here = (drvFolder(d, drv.cwd) || {}).name || `${(note && note.title.trim()) || 'Note'} - Workspace`;
         return drvZipWrite(d, drv.cwd, t, `${here} (${list.length} items)`);
     }
-    // t: { folders, files }; their paths in the .zip start in folder top (null: the top of the File Drive)
+    // t: { folders, files }; their paths in the .zip start in folder top (null: the top of the Workspace)
     async function drvZipWrite(d, top, t, name) {
         if (!t.files.length && !t.folders.length) { toast('Nothing to download yet'); return; }
         const rel = (parent) => drvPath(d, parent).filter((f) => !top || (f.id !== top && drvWithin(d, f.id, top))).map((f) => f.name);
@@ -12600,12 +12680,12 @@ RemminStore.ready.then(async () => {
             try { data = await mediaBlob(f.src); } catch (_) { missing++; continue; }
             entries.push({ path: [...rel(f.parent), f.name].join('/'), data, crc: crc32(new Uint8Array(await data.arrayBuffer())), date: new Date(f.at) });
         }
-        drvSaveBlob(drvZipBlob(entries), `${drvCleanName(name) || 'File Drive'}.zip`);
+        drvSaveBlob(drvZipBlob(entries), `${drvCleanName(name) || 'Workspace'}.zip`);
         toast(missing ? `Downloaded · ${missing} file${missing === 1 ? ' is' : 's are'} not on this device yet (sync to get ${missing === 1 ? 'it' : 'them'})` : 'Downloaded');
     }
     function driveDownloadAll() {
         const note = noteById(drv.noteId);
-        driveZip(null, `${(note && note.title.trim()) || 'Note'} - File Drive`);
+        driveZip(null, `${(note && note.title.trim()) || 'Note'} - Workspace`);
     }
 
     // a file changed (compressed / edited): stored again; copy: as a new file next to it
@@ -12627,7 +12707,7 @@ RemminStore.ready.then(async () => {
         renderDrive();
     }
     // pictures, videos and audio: the same options as in Text, Collage and Draw (mini-player, copy, edit,
-    // alarm sound, compress…); Download, Rename and Delete are the File Drive's own
+    // alarm sound, compress…); Download, Rename and Delete are the Workspace's own
     // (picData: the picture itself, see drvMenuFor)
     function drvFileExtras(f, picData) {
         if (!mediaMeta(f.src)) return [];
@@ -12707,7 +12787,7 @@ RemminStore.ready.then(async () => {
     });
     $('driveDownloadAll').addEventListener('click', driveDownloadAll);
 
-    /* ---- "+ Add" in the File Drive: the same menu as in Text, Collage and Draw (see addMenu) ---- */
+    /* ---- "+ Add" in the Workspace: the same menu as in Text, Collage and Draw (see addMenu) ---- */
     async function driveAddFiles(files) {
         if (files.length) driveUpload(files.map((file) => ({ file, dirs: [] })));
     }
@@ -12718,7 +12798,7 @@ RemminStore.ready.then(async () => {
             driveUpload([{ file: new File([file], `GIF ${fileStamp()}.${/webp/i.test(file.type) ? 'webp' : 'gif'}`, { type: file.type }), dirs: [] }]);
         }, (files) => driveAddFiles(files));
     }
-    // a YouTube / Vimeo link in the File Drive: a small ".url" shortcut file (it also works after downloading it);
+    // a YouTube / Vimeo link in the Workspace: a small ".url" shortcut file (it also works after downloading it);
     // opening it plays the video in the mini-player
     function driveAddLink(src) {
         const url = videoWatchUrl(src);
@@ -12743,12 +12823,12 @@ RemminStore.ready.then(async () => {
         link: (src) => driveAddLink(src),
         audio: () => openVoiceModal('drive'),
         text: () => openPasteText(),
-        camLabel: 'Save to File Drive'
+        camLabel: 'Save to Workspace'
     });
 
     /* ---- 📝 + Add → Paste text file: type or paste text, saved as a file in this folder ----
      * The box works like the Text window: code copied in VS Code keeps its colours. With colours the file is a
-     * small .html page (it opens with the colours in the File Drive and in any browser); without, a .txt file. */
+     * small .html page (it opens with the colours in the Workspace and in any browser); without, a .txt file. */
     let pasteFormatChosen = false; // the format was picked by hand: don't switch it any more
     const pasteArea = $('pasteTextArea');
     function openPasteText() {
@@ -13164,7 +13244,7 @@ RemminStore.ready.then(async () => {
         const files = [...(e.dataTransfer.files || [])];
         drvDropped(entries, files).then((items) => driveUpload(items, target));
     });
-    // Ctrl+V files while the File Drive is open
+    // Ctrl+V files while the Workspace is open
     document.addEventListener('paste', (e) => {
         if (state.prefs.mode !== 'files' || state.prefs.activeTab === 'calendar' || !drvNote() || document.querySelector('.modal.active')) return;
         const typing = e.target.closest && e.target.closest('input, textarea, [contenteditable="true"], [contenteditable=""]');
@@ -13728,7 +13808,7 @@ RemminStore.ready.then(async () => {
         }
         mtgMarkLines();
     }, true));
-    // the options of a piece's audio: the same as for audio in Text, Collage and the File Drive
+    // the options of a piece's audio: the same as for audio in Text, Collage and the Workspace
     function mtgAudioActions(noteId, sessionId, recId, x, y) {
         const f = mtgFind(noteId, sessionId, recId);
         if (!f || !f.rec) return [];
@@ -14103,7 +14183,7 @@ RemminStore.ready.then(async () => {
             p.innerHTML = `<div class="med-row"><button type="button" class="med-chip${e.audioOnly ? '' : ' on'}" data-audio="0">🎬 Video</button>` +
                 `<button type="button" class="med-chip${e.audioOnly ? ' on' : ''}" data-audio="1">🎵 Audio only (MP3)</button></div>` +
                 `<div class="med-hint">${e.audioOnly
-                    ? `Only the sound is kept, as an MP3. Trim, speed, volume and fade still count; crop, rotate and flip don't.${e.opts.audioOk ? '' : ' Here it can only be downloaded (⬇ Download); in the File Drive it can also be saved.'}`
+                    ? `Only the sound is kept, as an MP3. Trim, speed, volume and fade still count; crop, rotate and flip don't.${e.opts.audioOk ? '' : ' Here it can only be downloaded (⬇ Download); in the Workspace it can also be saved.'}`
                     : 'Make an MP3 of the sound of this video (for example music or a talk), without the picture.'}</div>`;
         }
         medInfo(e);
@@ -14127,7 +14207,7 @@ RemminStore.ready.then(async () => {
         q('.med-info').classList.toggle('over', !!max && est > max);
         q('.med-info').classList.toggle('fits', !!max && est <= max);
         q('.med-save').disabled = !medChanged(e) || len < 0.1 || (e.audioOnly && !e.opts.audioOk);
-        q('.med-save').title = e.audioOnly && !e.opts.audioOk ? 'Audio only can not be placed here: use ⬇ Download (or edit it in the File Drive)' : '';
+        q('.med-save').title = e.audioOnly && !e.opts.audioOk ? 'Audio only can not be placed here: use ⬇ Download (or edit it in the Workspace)' : '';
         if (q('.med-copy')) q('.med-copy').disabled = q('.med-save').disabled;
         q('.med-download').disabled = len < 0.1;
     }
@@ -19330,6 +19410,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'Notes: the File Drive is now the Workspace, the first tab of a note. Text, Collage, Draw, Project and Transcribe are always saved in it: click one there (or add one with +) to open it as a tab next to the Workspace, × on a tab closes it (it stays in the Workspace). The tabs have their own colour, and Scheduled is above the tabs',
         'Private notes: the pass can always be typed and "Open" always works again (it got stuck after opening a note with pictures), and a sync no longer empties the pass while you type it',
         'Links: their text can be selected again, and right-click a link (phone: hold it) → "Show as other text…" to show for example "Shoes" instead of the web address (Text, Collage and Project). Ctrl + drag takes a link to another browser window',
         'Much faster on a phone: Remmin only keeps the last 3 notes you opened (at most 100 MB of pictures) in memory, videos and files stay on the disk, and saving only writes the note you changed',
@@ -19981,7 +20062,7 @@ RemminStore.ready.then(async () => {
         const note = blankNote({ scheduledAt: when ? toLocalIso(when) : null, folderId });
         note.title = title;
         const body = typeof a.text === 'string' ? a.text.trim().slice(0, 20000) : '';
-        if (body) { note.content = body; note.html = textToHtml(body); }
+        if (body) { note.content = body; note.html = textToHtml(body); note.windows = ['text']; } // (the text is in a Text window in the Workspace)
         if (when) {
             let dur = Number.isInteger(a.durationMinutes) ? a.durationMinutes : null;
             const e = DICT_TIME.exec(a.endTime || '');
@@ -22317,7 +22398,7 @@ RemminStore.ready.then(async () => {
             <div class="so-row-sum"><span>Pictures</span><b>${fmtSize(picturesTotal)}</b></div>
             <div class="so-row-sum"><span>Videos (each stored once)</span><b>${fmtSize(videosTotal)}</b></div>
             <div class="so-row-sum"><span>Audio (each stored once)</span><b>${fmtSize(audioTotal)}</b></div>
-            ${filesTotal ? `<div class="so-row-sum"><span>File Drive files (each stored once)</span><b>${fmtSize(filesTotal)}</b></div>` : ''}
+            ${filesTotal ? `<div class="so-row-sum"><span>Workspace files (each stored once)</span><b>${fmtSize(filesTotal)}</b></div>` : ''}
             <div class="so-row-sum"><span>Trash</span><b>${fmtSize(trashTotal)}</b></div>
             ${origTotal ? `<div class="so-row-sum"><span>Originals of compressed files (only on this device, 7 days)</span><b>${fmtSize(origTotal)}</b></div>` : ''}
             ${origTotal ? '<div class="so-note">The originals of compressed files are only kept on this device, so "Offline" can be bigger than "GitHub" for the same notes.</div>' : ''}`;

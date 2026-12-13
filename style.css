@@ -444,7 +444,7 @@ button:disabled {
     border-bottom: 1px solid var(--border);
     flex-shrink: 0;
     /* a bit lighter than the site background */
-    background: #1e1e23;
+    background: #19191e;
 }
 
 .tabs {

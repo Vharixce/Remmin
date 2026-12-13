@@ -11939,6 +11939,25 @@ RemminStore.ready.then(async () => {
             note.gridType = note.gridType || 'square';
         }
     }
+    /* nothing in this window yet (shown as "(Empty)" in the Workspace): its content is in the note itself (the window
+     * shown in its kind) or in win.data */
+    function winIsEmpty(note, win) {
+        const act = activeWin(note, win.type);
+        const v = act && act.id === win.id ? note : (win.data || {});
+        const none = (o) => !o || typeof o !== 'object' || !Object.keys(o).length;
+        switch (win.type) {
+            case 'text': {
+                const html = typeof v.html === 'string' ? v.html : '';
+                if (/<(img|video|audio|iframe|table|hr|svg|canvas)\b|\sdata-(video|audio|src)=/i.test(html)) return false; // pictures, videos, audio…
+                return !(html ? htmlToText(html) : (v.content || '')).trim();
+            }
+            case 'collage': return !(v.collage && Array.isArray(v.collage.items) && v.collage.items.length);
+            case 'draw': return !(Array.isArray(v.strokes) && v.strokes.length) && (none(v.grids) || Object.values(v.grids).every(none));
+            case 'project': return !(v.project && Array.isArray(v.project.columns) && v.project.columns.some((c) => c && Array.isArray(c.cards) && c.cards.length));
+            case 'meeting': return !(v.meeting && Array.isArray(v.meeting.sessions) && v.meeting.sessions.some((x) => x && Array.isArray(x.recs) && x.recs.length));
+            default: return false;
+        }
+    }
     // a Transcribe window is still writing into the note (recording, or turning pieces into text)
     const meetingBusyIn = (note) => mtg.noteId === note.id && (!!mtg.stream || mtg.starting || mtgBusy.size > 0);
     /* put the content of window win in the note (the one shown so far keeps its own in its data); false: not possible now */
@@ -12049,11 +12068,11 @@ RemminStore.ready.then(async () => {
             value = '';
         }
     }
-    // + : a new window of this kind, with a name ('Untitled' when none is given); saved in the Workspace and opened as a tab
+    // + : a new window of this kind, with a name (none given: the name of the kind, e.g. "Text"); saved in the Workspace and opened as a tab
     async function addWindow(type) {
         const note = noteById(state.currentNoteId);
         if (!note || isPrivateLocked(note)) return;
-        const name = await askWinName(`New ${WINDOW_INFO[type][0]} window: name`, '', 'Add', 'Untitled');
+        const name = await askWinName(`New ${WINDOW_INFO[type][0]} window: name`, '', 'Add', WINDOW_INFO[type][0]);
         if (!name || noteById(state.currentNoteId) !== note) return;
         const hadKind = winsOf(note).some((w) => w.type === type);
         const wins = winsFor(note);
@@ -12080,6 +12099,41 @@ RemminStore.ready.then(async () => {
         updateWindowTabs(note);
         renderDrive();
     }
+    /* delete these windows and what is in them (asks nothing; afterRemoveWins shows the result)
+     * → { wasShown, anyActive }: the window shown now was one of them / content in the note itself went */
+    function winsDeleteNow(note, ids) {
+        const del = winsOf(note).filter((w) => ids.includes(w.id));
+        const res = { wasShown: false, anyActive: false };
+        if (!del.length) return res;
+        const types = new Set(del.map((w) => w.type));
+        if (types.has('meeting') && mtg.noteId === note.id && del.some((w) => w.id === activeWin(note, 'meeting').id)) stopMeeting(); // (its recording stops)
+        if (types.has('collage') && typeof cbEndEdit === 'function') cbEndEdit(true);
+        if (types.has('project') && pj.editing && pj.editFinish) pj.editFinish(true);
+        flushEditor();
+        res.wasShown = del.some((w) => w.id === (shownWin(note) || {}).id);
+        del.forEach((win) => {
+            const wins = winsFor(note);
+            if (!wins.some((w) => w.id === win.id)) return;
+            const isActive = activeWin(note, win.type).id === win.id;
+            note.wins = wins.filter((w) => w.id !== win.id);
+            if (isActive) {
+                // the content in the note goes; another window of this kind (if any) takes its place
+                res.anyActive = true;
+                const next = note.wins.find((w) => w.type === win.type);
+                winPut(note, win.type, next ? next.data : {});
+                if (next) { delete next.data; note.winActive[win.type] = next.id; } else delete note.winActive[win.type];
+            }
+        });
+        syncWindowKinds(note);
+        setOpenTabs(note, openTabs(note));
+        touch(note);
+        return res;
+    }
+    function afterRemoveWins({ wasShown, anyActive }) {
+        if (wasShown) state.prefs.mode = 'files';
+        if (anyActive) renderEditor(); else setMode(state.prefs.mode);
+        renderDrive();
+    }
     // delete a window and what is in it
     async function removeWindow(id) {
         const note = noteById(state.currentNoteId);
@@ -12087,26 +12141,7 @@ RemminStore.ready.then(async () => {
         if (!win || isPrivateLocked(note)) return;
         const ok = await askDialog({ title: `Delete the window "${win.name}"?`, message: `This ${WINDOW_INFO[win.type][0]} window and everything in it is deleted from this note.`, okLabel: 'Delete', danger: true });
         if (!ok || noteById(state.currentNoteId) !== note) return;
-        if (win.type === 'meeting' && mtg.noteId === note.id && activeWin(note, 'meeting').id === id) stopMeeting(); // (its recording stops)
-        if (win.type === 'collage' && typeof cbEndEdit === 'function') cbEndEdit(true);
-        if (win.type === 'project' && pj.editing && pj.editFinish) pj.editFinish(true);
-        flushEditor();
-        const wasShown = (shownWin(note) || {}).id === id;
-        const wins = winsFor(note);
-        const isActive = activeWin(note, win.type).id === id;
-        note.wins = wins.filter((w) => w.id !== id);
-        if (isActive) {
-            // the content in the note goes; another window of this kind (if any) takes its place
-            const next = note.wins.find((w) => w.type === win.type);
-            winPut(note, win.type, next ? next.data : {});
-            if (next) { delete next.data; note.winActive[win.type] = next.id; } else delete note.winActive[win.type];
-        }
-        syncWindowKinds(note);
-        setOpenTabs(note, openTabs(note));
-        touch(note);
-        if (wasShown) state.prefs.mode = 'files';
-        if (isActive) renderEditor(); else setMode(state.prefs.mode);
-        renderDrive();
+        afterRemoveWins(winsDeleteNow(note, [id]));
         toast(`"${win.name}" deleted`);
     }
     function winMenu(id) {
@@ -12425,7 +12460,7 @@ RemminStore.ready.then(async () => {
         // the windows of the note: at the top of the Workspace, in their colour
         const tabIds = openTabs(note);
         const winRows = drv.cwd ? [] : winsOf(note).map((w) => {
-            const state2 = tabIds.includes(w.id) ? 'open' : '';
+            const state2 = [tabIds.includes(w.id) && 'open', winIsEmpty(note, w) && 'Empty'].filter(Boolean).join(', ');
             return `<div class="drive-item is-win${sel(w.id)}" data-kind="win" data-id="${w.id}" style="--win-bg:${WINDOW_COLORS[w.type]}" title="${openTip} as a tab – right-click for more">` +
                 `<span class="drive-icon">${WINDOW_INFO[w.type][1]}</span>` +
                 `<span class="drive-name"><span class="drive-fname">${escapeHtml(w.name)}</span>${state2 ? ` <span class="drive-dim">(${state2})</span>` : ''}</span>` +
@@ -12685,15 +12720,42 @@ RemminStore.ready.then(async () => {
             folders.length && `${folders.length} folder${folders.length === 1 ? '' : 's'}${full ? ' (with everything in them)' : ''}`].filter(Boolean).join(' and ');
         const ok = await askDialog({ title: `Delete ${list.length} items?`, message: `${what} will be deleted from this note.`, okLabel: 'Delete', danger: true });
         if (!ok) return;
+        drvDeleteNow(note, list);
+        drv.sel.clear();
+        touch(note);
+        renderDrive();
+        toast(`${list.length} items deleted`);
+    }
+    // delete these files and folders (list: [{ kind, id }]; asks nothing)
+    function drvDeleteNow(note, list) {
+        const d = driveOf(note);
+        const folders = list.filter((x) => x.kind === 'folder'), files = list.filter((x) => x.kind === 'file');
         const gone = new Set();
         folders.forEach((x) => { gone.add(x.id); drvTree(d, x.id).folders.forEach((f) => gone.add(f.id)); });
         const fileIds = new Set(files.map((x) => x.id));
         d.folders = d.folders.filter((f) => !gone.has(f.id));
         d.files = d.files.filter((f) => !fileIds.has(f.id) && !gone.has(f.parent || null));
+    }
+    /* delete everything selected in the Workspace: windows, files and folders, with one question */
+    async function drvDeleteSelection() {
+        const note = drvNote();
+        if (!note || isPrivateLocked(note)) return;
+        const wins = drvSelWins(), items = drvSelItems();
+        if (!wins.length) { if (items.length) driveDeleteMany(items); return; }
+        if (wins.length === 1 && !items.length) { removeWindow(wins[0].id); return; }
+        const d = driveOf(note);
+        const folders = items.filter((x) => x.kind === 'folder'), files = items.filter((x) => x.kind === 'file');
+        const full = folders.some((x) => { const t = drvTree(d, x.id); return t.files.length || t.folders.length; });
+        const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+        const what = [plural(wins.length, 'window') + ' (with everything in them)', files.length && plural(files.length, 'file'),
+            folders.length && plural(folders.length, 'folder') + (full ? ' (with everything in them)' : '')].filter(Boolean);
+        const n = wins.length + items.length;
+        const ok = await askDialog({ title: `Delete ${n} items?`, message: `${what.length > 1 ? `${what.slice(0, -1).join(', ')} and ${what[what.length - 1]}` : what[0]} will be deleted from this note.`, okLabel: 'Delete', danger: true });
+        if (!ok || drvNote() !== note) return;
+        if (items.length) drvDeleteNow(note, items);
         drv.sel.clear();
-        touch(note);
-        renderDrive();
-        toast(`${list.length} items deleted`);
+        afterRemoveWins(winsDeleteNow(note, wins.map((w) => w.id)));
+        toast(`${n} items deleted`);
     }
     // list: [{ kind, id }]
     function driveMoveMany(list, target) {
@@ -12925,6 +12987,7 @@ RemminStore.ready.then(async () => {
     }
     // the menu for this row: for all selected items when it is one of several selected
     async function drvMenuFor(kind, id) {
+        if (drv.sel.size > 1 && drv.sel.has(id) && drvSelWins().length) return drvWinSelMenu();
         if (drv.sel.size > 1 && drv.sel.has(id)) {
             const items = drvSelItems();
             if (items.length > 1) return { title: `${items.length} items selected`, actions: drvManyActions(items) };
@@ -13219,10 +13282,15 @@ RemminStore.ready.then(async () => {
         if (kind === 'win') {
             const a = act && act.dataset.act;
             if (a === 'rename') renameWindow(id);
-            else if (a === 'delete') removeWindow(id);
-            else if (a === 'more') { const r = act.getBoundingClientRect(); const w = winById(noteById(drv.noteId), id); if (w) menuAt(r.left, r.bottom, w.name, winMenu(id)); }
+            else if (a === 'delete') { if (drv.sel.size > 1 && drv.sel.has(id)) drvDeleteSelection(); else removeWindow(id); }
+            else if (a === 'more') {
+                const r = act.getBoundingClientRect();
+                if (drv.sel.size > 1 && drv.sel.has(id)) { const m = drvWinSelMenu(); menuAt(r.left, r.bottom, m.title, m.actions); return; }
+                const w = winById(noteById(drv.noteId), id);
+                if (w) menuAt(r.left, r.bottom, w.name, winMenu(id));
+            }
             else if (drvTouch(e) && !e.shiftKey && !e.ctrlKey && !e.metaKey) openWin(id);
-            else drvSelect([id], id);
+            else drvClickSelect(e, id);
             return;
         }
         const d = driveRead(noteById(drv.noteId));
@@ -13233,7 +13301,7 @@ RemminStore.ready.then(async () => {
             const a = act.dataset.act;
             const many = drv.sel.size > 1 && drv.sel.has(id) ? drvSelItems() : [];
             if (a === 'rename') driveRename(kind, id);
-            else if (a === 'delete') { if (many.length > 1) driveDeleteMany(many); else driveDelete(kind, id); }
+            else if (a === 'delete') { if (drv.sel.size > 1 && drv.sel.has(id)) drvDeleteSelection(); else driveDelete(kind, id); }
             else if (a === 'download') {
                 if (many.length > 1) drvZipItems(many);
                 else if (kind === 'folder') driveZip(id, item.name);
@@ -13244,14 +13312,18 @@ RemminStore.ready.then(async () => {
         }
         // one click: select it (a PC opens with a double click; a phone with one tap)
         if (drvTouch(e) && !e.shiftKey && !e.ctrlKey && !e.metaKey) { drvOpenItem(kind, item); return; }
-        // Shift+click: everything from the last clicked one up to here · Ctrl / ⌘+click: add or remove this one
+        drvClickSelect(e, id);
+    });
+    // a click on a row (window, folder or file): Shift+click: everything from the last clicked one up to here ·
+    // Ctrl / ⌘+click: add or remove this one · otherwise only this one
+    function drvClickSelect(e, id) {
         if (e.shiftKey) drvSelectRange(id, e.ctrlKey || e.metaKey);
         else if (e.ctrlKey || e.metaKey) {
             const s = new Set(drv.sel);
             if (s.has(id)) s.delete(id); else s.add(id);
             drvSelect(s, id);
         } else drvSelect([id], id);
-    });
+    }
     // Shift+click: no text selected in the list
     $('driveList').addEventListener('mousedown', (e) => {
         if (e.shiftKey && e.target.closest('.drive-item')) e.preventDefault();
@@ -13286,7 +13358,17 @@ RemminStore.ready.then(async () => {
         drvSelect(add ? [...drv.sel, ...range] : range);
         drv.last = to;
     }
-    // the selected items, in the order they are shown: [{ kind, id, item }]
+    // the selected windows, in the order they are shown
+    const drvSelWins = () => (drv.cwd ? [] : winsOf(drvNote()).filter((w) => drv.sel.has(w.id)));
+    // the menu for several selected items when windows are among them
+    function drvWinSelMenu() {
+        const wins = drvSelWins(), n = wins.length + drvSelItems().length;
+        return { title: `${n} items selected`, actions: [
+            ...(n === wins.length ? [{ label: `Open ${n} windows as tabs`, icon: '▭', run: () => wins.forEach((w) => openWin(w.id)) }] : []),
+            { label: `Delete ${n} items`, icon: '🗑', danger: true, run: drvDeleteSelection }
+        ] };
+    }
+    // the selected items (files and folders, not the windows), in the order they are shown: [{ kind, id, item }]
     function drvSelItems() {
         const d = driveRead(noteById(drv.noteId));
         return drvRowIds().filter((id) => drv.sel.has(id)).map((id) => {
@@ -13342,9 +13424,9 @@ RemminStore.ready.then(async () => {
             else if (e.key === 'Delete') { e.preventDefault(); removeWindow(win.id); }
             return;
         }
+        if (e.key === 'Delete') { e.preventDefault(); drvDeleteSelection(); return; }
         const items = drvSelItems();
         if (!items.length) return;
-        if (e.key === 'Delete') { e.preventDefault(); driveDeleteMany(items); return; }
         if (items.length !== 1) return;
         const [{ kind, item }] = items;
         if (e.key === 'Enter') { e.preventDefault(); drvOpenItem(kind, item); }
@@ -13358,6 +13440,7 @@ RemminStore.ready.then(async () => {
         if (!drv.sel.has(row.dataset.id)) drvSelect([row.dataset.id], row.dataset.id);
         const { clientX, clientY } = e;
         if (row.dataset.kind === 'win') {
+            if (drv.sel.size > 1) { const m = drvWinSelMenu(); menuAt(clientX, clientY, m.title, m.actions); return; }
             const w = winById(noteById(drv.noteId), row.dataset.id);
             if (w) menuAt(clientX, clientY, w.name, winMenu(w.id));
             return;

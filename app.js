@@ -1454,9 +1454,13 @@ RemminStore.ready.then(async () => {
         // private notes: only their title is searched
         const parts = [note.title];
         if (!note.private) {
-            parts.push(note.content);
-            if (note.project) (note.project.columns || []).forEach((c) => (c.cards || []).forEach((k) => parts.push(k.text)));
-            if (note.collage) (note.collage.items || []).forEach((it) => parts.push(it.title, it.html && htmlToText(it.html)));
+            // the windows that are shown keep their content in the note; the others in their data
+            [note, ...(Array.isArray(note.wins) ? note.wins.map((w) => (w && w.data) || {}) : [])].forEach((v) => {
+                parts.push(v.content);
+                if (v.project) (v.project.columns || []).forEach((c) => (c.cards || []).forEach((k) => parts.push(k.text)));
+                if (v.collage) (v.collage.items || []).forEach((it) => parts.push(it.title, it.html && htmlToText(it.html)));
+            });
+            if (Array.isArray(note.wins)) note.wins.forEach((w) => w && parts.push(w.name));
         }
         const folder = state.folders.find((f) => f.id === note.folderId);
         if (folder) parts.push(folder.name);
@@ -2033,6 +2037,8 @@ RemminStore.ready.then(async () => {
             grids: {},
             strokes: [],
             windows: [], // a new note starts without windows: add them with the + button (they are saved in the Workspace)
+            wins: [],
+            winActive: {},
             order: topOrder()
         };
     }
@@ -11866,149 +11872,284 @@ RemminStore.ready.then(async () => {
     });
 
 
-    /* ---- the windows of a note (Text, Collage, Draw, Project, Transcribe): they are always saved in the Workspace
-     * (the first tab, always there; it also holds the files). A window opened from the Workspace gets a tab next to it;
-     * closing a tab keeps the window in the Workspace. + adds a window (saved in the Workspace and opened as a tab).
-     * note.windows: the windows in the Workspace · state.prefs.openTabs[note.id]: the open tabs, in order (this device) ---- */
+    /* ---- the windows of a note (Text, Collage, Draw, Project, Transcribe) ----
+     * Every window is saved in the Workspace (the first tab, always there; it lists the windows above the files).
+     * A note can have several windows of one kind, each with its own name. Opening one (in the Workspace, or adding
+     * one with +) gives it a tab next to the Workspace; closing the tab keeps it in the Workspace.
+     *   note.wins = [{ id, type, name, at, data }]: the windows, in the order they were added
+     *   note.winActive = { type: id }: per kind, the window whose content is in the note itself (note.html, note.collage…,
+     *     what Text, Collage, Draw, Project and Transcribe show); the others keep theirs in data until they are shown
+     *   note.windows = the kinds (for older versions of Remmin)
+     *   state.prefs.openTabs[note.id] = the ids of the open tabs, in order (this device) */
     const ALL_WINDOWS = ['text', 'collage', 'draw', 'project', 'meeting'];
     const WINDOW_INFO = { text: ['Text', '📝'], collage: ['Collage', '🧩'], draw: ['Draw', '✏️'], project: ['Project', '📋'], files: ['Workspace', '🗂'], meeting: ['Transcribe', '🎙'] };
-    const WINDOW_TABS = ['modeText', 'modeCollage', 'modeDraw', 'modeProject', 'modeMeeting'];
-    const tabIdOf = (w) => WINDOW_TABS[ALL_WINDOWS.indexOf(w)];
-    // the colours of the tabs: the folder colours (the Workspace has none)
+    // the colours of the windows (their tabs and their rows in the Workspace): the folder colours
     const folderHue = (name) => [...PAL_FOLDER[0].slice(2), ...PAL_FOLDER[1].slice(2)][HUES.indexOf(name)];
-    const WINDOW_COLORS = { text: folderHue('Yellow'), collage: folderHue('Spring green'), draw: folderHue('Azure'), project: folderHue('Blue') };
-    WINDOW_TABS.forEach((id, i) => { const c = WINDOW_COLORS[ALL_WINDOWS[i]]; if (c) $(id).style.setProperty('--tab-bg', c); });
-    // older notes (from before windows existed) have the first four
-    const noteWindows = (note) => (note && Array.isArray(note.windows) ? ALL_WINDOWS.filter((w) => note.windows.includes(w)) : ALL_WINDOWS.filter((w) => w !== 'meeting'));
-    // the windows of this note that are open as a tab, in the order they were opened
+    const WINDOW_COLORS = { text: folderHue('Yellow'), collage: folderHue('Spring green'), draw: folderHue('Azure'), project: folderHue('Blue'), meeting: folderHue('Violet') };
+    // what each kind keeps in the note
+    const WIN_FIELDS = {
+        text: ['html', 'content'],
+        collage: ['collage'],
+        draw: ['strokes', 'canvasBackground', 'drawSize', 'grids', 'gridBgs', 'gridType', 'gridRotation'],
+        project: ['project'],
+        meeting: ['meeting']
+    };
+    // the windows of a note; older notes: one of each kind they have (from before windows existed: the first four)
+    function winsOf(note) {
+        if (!note) return [];
+        if (Array.isArray(note.wins)) return note.wins.filter((w) => w && w.id && ALL_WINDOWS.includes(w.type));
+        const kinds = Array.isArray(note.windows) ? ALL_WINDOWS.filter((w) => note.windows.includes(w)) : ALL_WINDOWS.filter((w) => w !== 'meeting');
+        return kinds.map((type) => ({ id: `w-${type}`, type, name: WINDOW_INFO[type][0], at: note.createdAt || '' }));
+    }
+    // the windows as a list that can be changed (written into the note)
+    function winsFor(note) {
+        if (!Array.isArray(note.wins)) note.wins = winsOf(note);
+        else note.wins = winsOf(note);
+        if (!note.winActive || typeof note.winActive !== 'object') note.winActive = {};
+        return note.wins;
+    }
+    const winById = (note, id) => winsOf(note).find((w) => w.id === id) || null;
+    // the window of this kind whose content is in the note itself
+    function activeWin(note, type) {
+        const wins = winsOf(note).filter((w) => w.type === type);
+        const id = note && note.winActive && note.winActive[type];
+        return wins.find((w) => w.id === id) || wins[0] || null;
+    }
+    function syncWindowKinds(note) {
+        note.windows = ALL_WINDOWS.filter((t) => note.wins.some((w) => w.type === t));
+    }
+    const winCopy = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
+    function winTake(note, type) {
+        const data = {};
+        WIN_FIELDS[type].forEach((f) => { if (note[f] !== undefined) data[f] = note[f]; });
+        return data;
+    }
+    function winPut(note, type, data) {
+        WIN_FIELDS[type].forEach((f) => { if (data && data[f] !== undefined) note[f] = data[f]; else delete note[f]; });
+        if (type === 'text') { if (typeof note.html !== 'string') note.html = ''; if (typeof note.content !== 'string') note.content = htmlToText(note.html); }
+        if (type === 'draw') {
+            if (!Array.isArray(note.strokes)) note.strokes = [];
+            note.canvasBackground = note.canvasBackground || DEFAULT_CANVAS_BG;
+            if (!note.grids || typeof note.grids !== 'object') note.grids = {};
+            if (!note.gridBgs || typeof note.gridBgs !== 'object') note.gridBgs = {};
+            note.gridType = note.gridType || 'square';
+        }
+    }
+    // a Transcribe window is still writing into the note (recording, or turning pieces into text)
+    const meetingBusyIn = (note) => mtg.noteId === note.id && (!!mtg.stream || mtg.starting || mtgBusy.size > 0);
+    /* put the content of window win in the note (the one shown so far keeps its own in its data); false: not possible now */
+    function activateWin(note, win) {
+        const cur = activeWin(note, win.type);
+        if (cur && cur.id === win.id) { winsFor(note); note.winActive[win.type] = win.id; return true; }
+        if (win.type === 'meeting' && meetingBusyIn(note)) { toast('Stop the meeting recording first (and wait until its text is ready)'); return false; }
+        // what is being typed / edited goes into the window it belongs to
+        if (win.type === 'collage' && typeof cbEndEdit === 'function') cbEndEdit(true);
+        if (win.type === 'project' && pj.editing && pj.editFinish) pj.editFinish(true);
+        flushEditor();
+        const wins = winsFor(note);
+        const from = cur && wins.find((w) => w.id === cur.id);
+        const to = wins.find((w) => w.id === win.id);
+        if (!to) return false;
+        if (from) from.data = winTake(note, win.type);
+        winPut(note, win.type, to.data);
+        delete to.data;
+        note.winActive[win.type] = to.id;
+        // the other window is shown from the start (fitted), not where the last one was
+        if (win.type === 'collage') cbViews.delete(note.id);
+        if (win.type === 'draw') { drawViews.delete(note.id); gridViews.delete(note.id); }
+        touch(note);
+        return 'swapped';
+    }
+    // the open tabs of this note (ids of its windows), in the order they were opened
     function openTabs(note) {
         if (!note) return [];
-        const wins = noteWindows(note);
+        const ids = new Set(winsOf(note).map((w) => w.id));
         const all = state.prefs.openTabs && typeof state.prefs.openTabs === 'object' ? state.prefs.openTabs : {};
-        return (Array.isArray(all[note.id]) ? all[note.id] : []).filter((w, i, a) => wins.includes(w) && a.indexOf(w) === i);
+        return (Array.isArray(all[note.id]) ? all[note.id] : []).filter((id, i, a) => ids.has(id) && a.indexOf(id) === i);
     }
     function setOpenTabs(note, tabs) {
         if (!state.prefs.openTabs || typeof state.prefs.openTabs !== 'object') state.prefs.openTabs = {};
         if (tabs.length) state.prefs.openTabs[note.id] = tabs; else delete state.prefs.openTabs[note.id];
         savePrefs();
     }
+    // the window shown now (null: the Workspace)
+    function shownWin(note) {
+        const mode = state.prefs.mode === 'grid' ? 'draw' : state.prefs.mode;
+        if (!note || !ALL_WINDOWS.includes(mode)) return null;
+        const w = activeWin(note, mode);
+        return w && openTabs(note).includes(w.id) ? w : null;
+    }
+    // the tabs: the Workspace, then a tab per open window (in its colour)
     function updateWindowTabs(note) {
-        // no note: the tabs as they always were
-        const tabs = note ? openTabs(note) : ALL_WINDOWS.filter((w) => w !== 'meeting');
-        ALL_WINDOWS.forEach((w) => {
-            const el = $(tabIdOf(w));
-            el.hidden = !tabs.includes(w);
-            el.style.order = String(tabs.indexOf(w) + 1);
-        });
-        $('modeFiles').hidden = false;
-        $('addWindowBtn').hidden = !note || noteWindows(note).length === ALL_WINDOWS.length;
-        renderWsWindows(note);
-    }
-    // the windows in the Workspace (above the files, at the top of the Workspace)
-    function renderWsWindows(note) {
-        const host = $('wsWindows');
-        if (!note) { host.innerHTML = ''; return; }
-        const wins = noteWindows(note), tabs = openTabs(note);
-        const openTip = window.matchMedia('(hover: none)').matches ? 'Tap to open' : 'Click to open';
-        host.innerHTML = '<div class="ws-label">Windows</div><div class="ws-tiles">' +
-            wins.map((w) => `<button type="button" class="ws-win${tabs.includes(w) ? ' open' : ''}" data-win="${w}" title="${openTip} as a tab – right-click to remove">` +
-                `<span class="ws-win-icon">${WINDOW_INFO[w][1]}</span><span class="ws-win-name">${WINDOW_INFO[w][0]}</span>` +
-                `${tabs.includes(w) ? '<span class="ws-win-open">open</span>' : ''}</button>`).join('') +
-            (wins.length < ALL_WINDOWS.length ? '<button type="button" class="ws-win ws-add" data-add="1" title="Add a window to this note">＋ Window</button>' : '') +
-            '</div>';
-    }
-    // open a window of the Workspace as a tab (and show it)
-    function openWindow(w) {
-        const note = noteById(state.currentNoteId);
-        if (!note || isPrivateLocked(note) || !noteWindows(note).includes(w)) return;
-        const tabs = openTabs(note);
-        if (!tabs.includes(w)) setOpenTabs(note, [...tabs, w]);
-        setMode(w);
-    }
-    // close a tab: the window stays in the Workspace
-    function closeTab(w) {
-        const note = noteById(state.currentNoteId);
+        const bar = document.querySelector('#viewNote .mode-toggle');
+        const add = $('addWindowBtn');
+        const tabs = note ? openTabs(note) : [];
+        const have = new Map([...bar.querySelectorAll('.win-tab')].map((el) => [el.dataset.win, el]));
+        have.forEach((el, id) => { if (!tabs.includes(id)) el.remove(); });
+        add.hidden = !note;
         if (!note) return;
-        const tabs = openTabs(note);
-        const at = tabs.indexOf(w);
-        if (at < 0) return;
-        const rest = tabs.filter((x) => x !== w);
-        setOpenTabs(note, rest);
-        const active = state.prefs.mode === w || (w === 'draw' && state.prefs.mode === 'grid');
-        // the tab that was shown: the one left of it is shown (or the Workspace)
-        setMode(active ? (rest[at - 1] || rest[at] || 'files') : state.prefs.mode);
+        const shown = shownWin(note);
+        const recording = !!mtg.stream && mtg.noteId === note.id;
+        let prev = $('modeFiles');
+        tabs.forEach((id) => {
+            const w = winById(note, id);
+            let b = have.get(id);
+            if (!b) { b = document.createElement('button'); b.type = 'button'; }
+            if (prev.nextElementSibling !== b) prev.after(b);
+            prev = b;
+            b.className = `toggle-btn win-tab${shown && shown.id === id ? ' active' : ''}${recording && w.type === 'meeting' && activeWin(note, 'meeting').id === id ? ' recording' : ''}`;
+            b.dataset.win = id;
+            b.style.setProperty('--tab-bg', WINDOW_COLORS[w.type]);
+            b.title = `${WINDOW_INFO[w.type][0]}: ${w.name} – right-click to rename, close or delete`;
+            const html = `<span class="win-tab-name">${escapeHtml(w.name)}</span><span class="tab-close" title="Close (stays in the Workspace)" aria-label="Close">×</span>`;
+            if (b.innerHTML !== html) b.innerHTML = html;
+        });
     }
-    function addWindow(w) {
+    // open a window as a tab (and show it)
+    function openWin(id) {
         const note = noteById(state.currentNoteId);
         if (!note || isPrivateLocked(note)) return;
-        const wins = noteWindows(note);
-        if (!wins.includes(w)) {
-            note.windows = ALL_WINDOWS.filter((x) => x === w || wins.includes(x));
-            touch(note);
-            saveNotes();
-        }
-        openWindow(w);
+        const win = winById(note, id);
+        if (!win) return;
+        const tabs = openTabs(note);
+        if (!tabs.includes(id)) setOpenTabs(note, [...tabs, id]);
+        const r = activateWin(note, win);
+        if (!r) { updateWindowTabs(note); renderDrive(); return; }
+        state.prefs.mode = win.type;
+        if (r === 'swapped') renderEditor(); else setMode(win.type);
+        renderDrive();
     }
-    function removeWindow(w) {
+    // close a tab: the window stays in the Workspace; the tab left of it is shown (or the Workspace)
+    function closeTab(id) {
         const note = noteById(state.currentNoteId);
         if (!note) return;
-        if (w === 'meeting' && mtg.noteId === note.id) stopMeeting(); // (a recording in this note stops)
-        const wasShown = state.prefs.mode === w || (w === 'draw' && state.prefs.mode === 'grid');
-        note.windows = noteWindows(note).filter((x) => x !== w);
+        const tabs = openTabs(note);
+        const at = tabs.indexOf(id);
+        if (at < 0) return;
+        const rest = tabs.filter((x) => x !== id);
+        const shown = shownWin(note);
+        setOpenTabs(note, rest);
+        const next = rest[at - 1] || rest[at];
+        if (shown && shown.id === id && next) openWin(next);
+        else { setMode(shown && shown.id !== id ? state.prefs.mode : 'files'); renderDrive(); }
+    }
+    // a name for a window: asked until there is one (null: cancelled)
+    async function askWinName(title, value, okLabel) {
+        for (;;) {
+            const name = await askText(title, value, okLabel);
+            if (name === null) return null;
+            const clean = String(name).replace(/\s+/g, ' ').trim().slice(0, 80);
+            if (clean) return clean;
+            toast('Give the window a name');
+            value = '';
+        }
+    }
+    // + : a new window of this kind, with a name; saved in the Workspace and opened as a tab
+    async function addWindow(type) {
+        const note = noteById(state.currentNoteId);
+        if (!note || isPrivateLocked(note)) return;
+        const name = await askWinName(`New ${WINDOW_INFO[type][0]} window: name`, '', 'Add');
+        if (!name || noteById(state.currentNoteId) !== note) return;
+        const hadKind = winsOf(note).some((w) => w.type === type);
+        const wins = winsFor(note);
+        const win = { id: uid(), type, name, at: new Date().toISOString() };
+        // the first of its kind uses what is in the note (also what an earlier removed window left there);
+        // another one starts empty
+        if (hadKind) win.data = {};
+        wins.push(win);
+        if (!hadKind) note.winActive[type] = win.id;
+        syncWindowKinds(note);
+        touch(note);
+        openWin(win.id);
+    }
+    async function renameWindow(id) {
+        const note = noteById(state.currentNoteId);
+        const win = note && winById(note, id);
+        if (!win || isPrivateLocked(note)) return;
+        const name = await askWinName(`Rename ${WINDOW_INFO[win.type][0]} window`, win.name, 'Rename');
+        if (!name || name === win.name) return;
+        const w = winsFor(note).find((x) => x.id === id);
+        if (!w) return;
+        w.name = name;
+        touch(note);
+        updateWindowTabs(note);
+        renderDrive();
+    }
+    // delete a window and what is in it
+    async function removeWindow(id) {
+        const note = noteById(state.currentNoteId);
+        const win = note && winById(note, id);
+        if (!win || isPrivateLocked(note)) return;
+        const ok = await askDialog({ title: `Delete the window "${win.name}"?`, message: `This ${WINDOW_INFO[win.type][0]} window and everything in it is deleted from this note.`, okLabel: 'Delete', danger: true });
+        if (!ok || noteById(state.currentNoteId) !== note) return;
+        if (win.type === 'meeting' && mtg.noteId === note.id && activeWin(note, 'meeting').id === id) stopMeeting(); // (its recording stops)
+        if (win.type === 'collage' && typeof cbEndEdit === 'function') cbEndEdit(true);
+        if (win.type === 'project' && pj.editing && pj.editFinish) pj.editFinish(true);
+        flushEditor();
+        const wasShown = (shownWin(note) || {}).id === id;
+        const wins = winsFor(note);
+        const isActive = activeWin(note, win.type).id === id;
+        note.wins = wins.filter((w) => w.id !== id);
+        if (isActive) {
+            // the content in the note goes; another window of this kind (if any) takes its place
+            const next = note.wins.find((w) => w.type === win.type);
+            winPut(note, win.type, next ? next.data : {});
+            if (next) { delete next.data; note.winActive[win.type] = next.id; } else delete note.winActive[win.type];
+        }
+        syncWindowKinds(note);
         setOpenTabs(note, openTabs(note));
         touch(note);
-        saveNotes();
-        setMode(wasShown ? 'files' : state.prefs.mode);
-        toast(`${WINDOW_INFO[w][0]} window removed from the Workspace (what was in it stays saved: add the window again to see it)`);
+        if (wasShown) state.prefs.mode = 'files';
+        if (isActive) renderEditor(); else setMode(state.prefs.mode);
+        renderDrive();
+        toast(`"${win.name}" deleted`);
     }
-    function addWindowMenu(anchor) {
+    function winMenu(id) {
+        const note = noteById(state.currentNoteId);
+        const win = note && winById(note, id);
+        if (!win) return [];
+        return [
+            { label: 'Open', icon: WINDOW_INFO[win.type][1], run: () => openWin(id) },
+            ...(openTabs(note).includes(id) ? [{ label: 'Close the tab (stays in the Workspace)', icon: '▭', run: () => closeTab(id) }] : []),
+            { label: 'Rename', icon: '✎', run: () => renameWindow(id) },
+            { label: 'Delete this window', icon: '🗑', danger: true, run: () => removeWindow(id) }
+        ];
+    }
+    $('addWindowBtn').addEventListener('click', () => {
         const note = noteById(state.currentNoteId);
         if (!note) return;
-        const wins = noteWindows(note);
-        showMenu(anchor, 'Add a window', ALL_WINDOWS.filter((w) => !wins.includes(w))
-            .map((w) => ({ label: WINDOW_INFO[w][0], icon: WINDOW_INFO[w][1], run: () => addWindow(w) })));
-    }
-    $('addWindowBtn').addEventListener('click', () => addWindowMenu($('addWindowBtn')));
-    // a window in the Workspace: click opens it as a tab; right-click: open / close / remove
-    $('wsWindows').addEventListener('click', (e) => {
-        const b = e.target.closest('.ws-win');
-        if (!b) return;
-        if (b.dataset.add) addWindowMenu(b); else openWindow(b.dataset.win);
+        showMenu($('addWindowBtn'), 'Add a window', ALL_WINDOWS.map((w) => ({ label: WINDOW_INFO[w][0], icon: WINDOW_INFO[w][1], run: () => addWindow(w) })));
     });
-    $('wsWindows').addEventListener('contextmenu', (e) => {
-        const b = e.target.closest('.ws-win[data-win]');
+    // the tabs of the windows: click shows it, × (or the middle mouse button) closes it, right-click: its menu
+    const modeBar = document.querySelector('#viewNote .mode-toggle');
+    modeBar.addEventListener('click', (e) => {
+        const tab = e.target.closest('.win-tab');
+        if (!tab) return;
+        if (e.target.closest('.tab-close')) closeTab(tab.dataset.win); else openWin(tab.dataset.win);
+    });
+    modeBar.addEventListener('auxclick', (e) => {
+        const tab = e.target.closest('.win-tab');
+        if (tab && e.button === 1) { e.preventDefault(); closeTab(tab.dataset.win); }
+    });
+    modeBar.addEventListener('mousedown', (e) => { if (e.button === 1 && e.target.closest('.win-tab')) e.preventDefault(); });
+    modeBar.addEventListener('contextmenu', (e) => {
+        const tab = e.target.closest('.win-tab');
         const note = noteById(state.currentNoteId);
-        if (!b || !note) return;
+        const win = tab && note && winById(note, tab.dataset.win);
+        if (!win) return;
         e.preventDefault();
-        const w = b.dataset.win, name = WINDOW_INFO[w][0];
-        menuAt(e.clientX, e.clientY, name, [
-            { label: 'Open as a tab', icon: WINDOW_INFO[w][1], run: () => openWindow(w) },
-            ...(openTabs(note).includes(w) ? [{ label: 'Close the tab', icon: '▭', run: () => closeTab(w) }] : []),
-            { label: `Remove the ${name} window from this note`, icon: '✕', danger: true, run: () => removeWindow(w) }
-        ]);
+        menuAt(e.clientX, e.clientY, win.name, winMenu(win.id));
     });
-    WINDOW_TABS.forEach((id) => {
-        const w = ALL_WINDOWS[WINDOW_TABS.indexOf(id)];
-        // × on a tab (or a click with the middle mouse button): close it, the window stays in the Workspace
-        $(id).querySelector('.tab-close').addEventListener('click', (e) => { e.stopPropagation(); closeTab(w); });
-        $(id).addEventListener('auxclick', (e) => { if (e.button === 1) { e.preventDefault(); closeTab(w); } });
-        // right-click a window tab: close it, or remove the window from this note
-        $(id).addEventListener('contextmenu', (e) => {
-            const note = noteById(state.currentNoteId);
-            if (!note) return;
-            e.preventDefault();
-            menuAt(e.clientX, e.clientY, WINDOW_INFO[w][0], [
-                { label: 'Close the tab (stays in the Workspace)', icon: '▭', run: () => closeTab(w) },
-                { label: `Remove the ${WINDOW_INFO[w][0]} window from this note`, icon: '✕', danger: true, run: () => removeWindow(w) }
-            ]);
-        });
+    modeBar.addEventListener('dblclick', (e) => {
+        const tab = e.target.closest('.win-tab');
+        if (tab && !e.target.closest('.tab-close')) renameWindow(tab.dataset.win);
     });
 
     function setMode(mode) {
         if (!['text', 'collage', 'project', 'draw', 'grid', 'files', 'meeting'].includes(mode)) mode = 'files';
         // only the windows that are open as a tab (Grid is part of Draw); otherwise the Workspace
         const winNote = noteById(state.currentNoteId);
-        if (winNote && mode !== 'files' && !openTabs(winNote).includes(mode === 'grid' ? 'draw' : mode)) mode = 'files';
+        if (winNote && mode !== 'files') { const w = activeWin(winNote, mode === 'grid' ? 'draw' : mode); if (!w || !openTabs(winNote).includes(w.id)) mode = 'files'; }
         if (typeof placeImgHandle === 'function') requestAnimationFrame(placeImgHandle);
         if (mode !== 'collage' && typeof cbEndEdit === 'function') cbEndEdit(true);
         state.prefs.mode = mode;
@@ -12261,8 +12402,6 @@ RemminStore.ready.then(async () => {
         const note = noteById(drv.noteId);
         const d = driveRead(note);
         if (drv.cwd && !drvFolder(d, drv.cwd)) drv.cwd = null;
-        // the windows of the note: at the top of the Workspace
-        $('wsWindows').hidden = !!drv.cwd;
         const path = drvPath(d, drv.cwd);
         $('drivePath').innerHTML = '<button type="button" class="drive-crumb" data-folder="" title="The top of the Workspace">🗂 Workspace</button>' +
             path.map((f) => `<span class="drive-sep">›</span><button type="button" class="drive-crumb" data-folder="${f.id}">${escapeHtml(f.name)}</button>`).join('');
@@ -12275,10 +12414,23 @@ RemminStore.ready.then(async () => {
             '<button type="button" class="drive-act danger" data-act="delete" title="Delete" aria-label="Delete">🗑</button>' +
             '<button type="button" class="drive-act" data-act="more" title="More" aria-label="More">⋯</button></span>';
         // (only what is in this folder stays selected)
-        const shown = new Set([...folders, ...files].map((x) => x.id));
+        const shown = new Set([...folders, ...files, ...(drv.cwd ? [] : winsOf(note))].map((x) => x.id));
         drv.sel.forEach((id) => { if (!shown.has(id)) drv.sel.delete(id); });
         const sel = (id) => (drv.sel.has(id) ? ' selected' : '');
+        // the windows of the note: at the top of the Workspace, in their colour
+        const tabIds = openTabs(note);
+        const winRows = drv.cwd ? [] : winsOf(note).map((w) => {
+            const state2 = tabIds.includes(w.id) ? 'open' : '';
+            return `<div class="drive-item is-win${sel(w.id)}" data-kind="win" data-id="${w.id}" style="--win-bg:${WINDOW_COLORS[w.type]}" title="${openTip} as a tab – right-click for more">` +
+                `<span class="drive-icon">${WINDOW_INFO[w.type][1]}</span>` +
+                `<span class="drive-name"><span class="drive-fname">${escapeHtml(w.name)}</span>${state2 ? ` <span class="drive-dim">(${state2})</span>` : ''}</span>` +
+                `<span class="drive-size">${WINDOW_INFO[w.type][0]} window</span><span class="drive-date">${drvDate(w.at)}</span>` +
+                '<span class="drive-acts"><button type="button" class="drive-act" data-act="rename" title="Rename" aria-label="Rename">✎</button>' +
+                '<button type="button" class="drive-act danger" data-act="delete" title="Delete this window" aria-label="Delete">🗑</button>' +
+                '<button type="button" class="drive-act" data-act="more" title="More" aria-label="More">⋯</button></span></div>';
+        });
         const rows = [
+            ...winRows,
             ...folders.map((f) => {
                 const t = drvTree(d, f.id);
                 const n = d.folders.filter((x) => x.parent === f.id).length + d.files.filter((x) => x.parent === f.id).length;
@@ -13059,6 +13211,15 @@ RemminStore.ready.then(async () => {
         if (!row) return;
         const { kind, id } = row.dataset;
         const act = e.target.closest('.drive-act');
+        if (kind === 'win') {
+            const a = act && act.dataset.act;
+            if (a === 'rename') renameWindow(id);
+            else if (a === 'delete') removeWindow(id);
+            else if (a === 'more') { const r = act.getBoundingClientRect(); const w = winById(noteById(drv.noteId), id); if (w) menuAt(r.left, r.bottom, w.name, winMenu(id)); }
+            else if (drvTouch(e) && !e.shiftKey && !e.ctrlKey && !e.metaKey) openWin(id);
+            else drvSelect([id], id);
+            return;
+        }
         const d = driveRead(noteById(drv.noteId));
         const item = kind === 'folder' ? drvFolder(d, id) : drvFile(d, id);
         if (!item) return;
@@ -13093,6 +13254,7 @@ RemminStore.ready.then(async () => {
     $('driveList').addEventListener('dblclick', (e) => {
         const row = e.target.closest('.drive-item');
         if (!row || e.target.closest('.drive-act')) return;
+        if (row.dataset.kind === 'win') { openWin(row.dataset.id); return; }
         const d = driveRead(noteById(drv.noteId));
         const item = row.dataset.kind === 'folder' ? drvFolder(d, row.dataset.id) : drvFile(d, row.dataset.id);
         if (item) drvOpenItem(row.dataset.kind, item);
@@ -13167,6 +13329,14 @@ RemminStore.ready.then(async () => {
             if (row) row.scrollIntoView({ block: 'nearest' });
             return;
         }
+        // one window selected: Enter opens it, F2 renames it, Delete deletes it
+        const win = drv.sel.size === 1 ? winById(drvNote(), [...drv.sel][0]) : null;
+        if (win) {
+            if (e.key === 'Enter') { e.preventDefault(); openWin(win.id); }
+            else if (e.key === 'F2') { e.preventDefault(); renameWindow(win.id); }
+            else if (e.key === 'Delete') { e.preventDefault(); removeWindow(win.id); }
+            return;
+        }
         const items = drvSelItems();
         if (!items.length) return;
         if (e.key === 'Delete') { e.preventDefault(); driveDeleteMany(items); return; }
@@ -13182,6 +13352,11 @@ RemminStore.ready.then(async () => {
         // right-click on one that is not selected: only that one is selected (as in a file manager)
         if (!drv.sel.has(row.dataset.id)) drvSelect([row.dataset.id], row.dataset.id);
         const { clientX, clientY } = e;
+        if (row.dataset.kind === 'win') {
+            const w = winById(noteById(drv.noteId), row.dataset.id);
+            if (w) menuAt(clientX, clientY, w.name, winMenu(w.id));
+            return;
+        }
         drvMenuFor(row.dataset.kind, row.dataset.id).then((m) => { if (m.title) menuAt(clientX, clientY, m.title, m.actions); });
     });
     // drag & drop: files from the computer to upload; items onto a folder to move them
@@ -13196,6 +13371,7 @@ RemminStore.ready.then(async () => {
     $('driveList').addEventListener('dragstart', (e) => {
         const row = e.target.closest('.drive-item');
         if (!row) return;
+        if (row.dataset.kind === 'win') { e.preventDefault(); return; }
         // a selected item: all selected items go along; another one: only that one
         if (!drv.sel.has(row.dataset.id)) drvSelect([row.dataset.id], row.dataset.id);
         const items = drvSelItems().map(({ kind, id }) => ({ kind, id }));
@@ -13669,6 +13845,8 @@ RemminStore.ready.then(async () => {
         b.textContent = mtg.starting ? 'Starting the microphone…' : here ? '■ Stop Meeting Recording'
             : mtg.stream ? `■ Stop the recording in “${(other && other.title.trim()) || 'Untitled'}”` : '● Start Meeting Recording';
         $('modeMeeting').classList.toggle('recording', here);
+        const recTab = here ? (activeWin(note, 'meeting') || {}).id : null;
+        document.querySelectorAll('#viewNote .win-tab').forEach((t) => t.classList.toggle('recording', !!recTab && t.dataset.win === recTab));
         const svc = dictateService();
         $('mtgStatus').innerHTML = mtg.stream ? '<span class="mtg-stime"></span>'
             : svc ? `Records in pieces of 2 minutes, one right after the other, until you press Stop. Each piece gets its text, per speaker (${escapeHtml(svc.name)}).`
@@ -19410,7 +19588,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
-        'Notes: the File Drive is now the Workspace, the first tab of a note. Text, Collage, Draw, Project and Transcribe are always saved in it: click one there (or add one with +) to open it as a tab next to the Workspace, × on a tab closes it (it stays in the Workspace). The tabs have their own colour, and Scheduled is above the tabs',
+        'Notes: the File Drive is now the Workspace, the first tab of a note, and every window is saved in it (in its own colour, above the files). Add windows with + (also several Text, Collage, Draw, Project or Transcribe windows, each with its own name); open one from the Workspace to get a tab, × closes the tab (it stays in the Workspace). Scheduled is above the tabs',
         'Private notes: the pass can always be typed and "Open" always works again (it got stuck after opening a note with pictures), and a sync no longer empties the pass while you type it',
         'Links: their text can be selected again, and right-click a link (phone: hold it) → "Show as other text…" to show for example "Shoes" instead of the web address (Text, Collage and Project). Ctrl + drag takes a link to another browser window',
         'Much faster on a phone: Remmin only keeps the last 3 notes you opened (at most 100 MB of pictures) in memory, videos and files stay on the disk, and saving only writes the note you changed',
@@ -20062,7 +20240,7 @@ RemminStore.ready.then(async () => {
         const note = blankNote({ scheduledAt: when ? toLocalIso(when) : null, folderId });
         note.title = title;
         const body = typeof a.text === 'string' ? a.text.trim().slice(0, 20000) : '';
-        if (body) { note.content = body; note.html = textToHtml(body); note.windows = ['text']; } // (the text is in a Text window in the Workspace)
+        if (body) { note.content = body; note.html = textToHtml(body); const id = uid(); note.wins = [{ id, type: 'text', name: 'Text', at: note.createdAt }]; note.winActive = { text: id }; note.windows = ['text']; } // (the text is in a Text window in the Workspace)
         if (when) {
             let dur = Number.isInteger(a.durationMinutes) ? a.durationMinutes : null;
             const e = DICT_TIME.exec(a.endTime || '');

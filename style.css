@@ -2502,10 +2502,9 @@ video.draw-video-full { position: fixed; left: -10000px; top: 0; width: 10px; he
 .add-window-btn.big { background: var(--primary); color: #fff; }
 .toggle-btn[hidden] { display: none; }
 /* the window tabs (Text, Collage, Draw, Project): a folder colour each (set in --tab-bg); the Workspace has none */
-.toggle-btn.win-tab { display: inline-flex; align-items: center; background: var(--tab-bg, transparent); }
-.toggle-btn.win-tab.active { background: var(--tab-bg, var(--hover)); filter: brightness(1.45); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .5); }
-.toggle-btn.win-tab[hidden] { display: none; }
-.add-window-btn { order: 99; }
+.toggle-btn.win-tab { display: inline-flex; align-items: center; background: var(--tab-bg, transparent); max-width: 220px; }
+.toggle-btn.win-tab.active { background: var(--tab-bg, var(--hover)); color: var(--text); filter: brightness(1.45); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .5); }
+.win-tab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tab-close {
     margin-left: 6px; margin-right: -6px; padding: 0 4px; border-radius: 4px; line-height: 1.3; font-size: 13px; opacity: .5;
 }
@@ -2932,21 +2931,11 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
     border: 2px dashed var(--primary); background: rgba(124, 111, 240, .12); color: var(--text); font-size: 16px; font-weight: 700; z-index: 2;
 }
 .drive-board.drop-files .drive-drop-hint { display: flex; }
-/* the windows of the note, at the top of the Workspace */
-.ws-windows[hidden] { display: none; }
-.ws-label { font-size: 11px; color: var(--text-dim); text-transform: uppercase; letter-spacing: .5px; margin: 2px 0 6px; }
-.ws-tiles { display: flex; flex-wrap: wrap; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
-.ws-win {
-    display: inline-flex; align-items: center; gap: 8px; min-width: 130px; padding: 9px 12px; border-radius: 8px; cursor: pointer;
-    background: var(--panel); border: 1px solid var(--border); color: var(--text); font: inherit; font-size: 14px; font-weight: 600; text-align: left;
-}
-.ws-win:hover { background: var(--hover); border-color: var(--primary); }
-.ws-win.open { border-color: rgba(124, 111, 240, .6); }
-.ws-win-icon { font-size: 18px; }
-.ws-win-name { flex: 1; }
-.ws-win-open { font-size: 11px; font-weight: 400; color: var(--text-dim); }
-.ws-win.ws-add { min-width: 0; border-style: dashed; color: var(--text-dim); font-weight: 600; }
-.ws-win.ws-add:hover { color: var(--text); }
+/* the windows of the note, at the top of the Workspace: in their colour */
+.drive-item.is-win { background: var(--win-bg); margin-bottom: 3px; }
+.drive-item.is-win:hover { background: var(--win-bg); filter: brightness(1.3); }
+.drive-item.is-win.selected { background: var(--win-bg); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .55); filter: brightness(1.3); }
+.drive-item.is-win .drive-name { font-weight: 600; }
 .drive-board.drop-files:has(.drive-item.drag-over) .drive-drop-hint { display: none; }
 @media (max-width: 760px) {
     .drive-board { padding: 8px; }

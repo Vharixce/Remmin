@@ -186,11 +186,12 @@
                     <div class="editor-toolbar">
                         <div class="mode-toggle">
                             <button class="toggle-btn active" id="modeFiles" title="Workspace: the windows and files of this note">Workspace</button>
-                            <button class="toggle-btn win-tab" id="modeText">Text<span class="tab-close" title="Close (stays in the Workspace)" aria-label="Close">×</span></button>
-                            <button class="toggle-btn win-tab" id="modeCollage">Collage<span class="tab-close" title="Close (stays in the Workspace)" aria-label="Close">×</span></button>
-                            <button class="toggle-btn win-tab" id="modeDraw">Draw<span class="tab-close" title="Close (stays in the Workspace)" aria-label="Close">×</span></button>
-                            <button class="toggle-btn win-tab" id="modeProject">Project<span class="tab-close" title="Close (stays in the Workspace)" aria-label="Close">×</span></button>
-                            <button class="toggle-btn win-tab" id="modeMeeting">Transcribe<span class="tab-close" title="Close (stays in the Workspace)" aria-label="Close">×</span></button>
+                            <!-- the tabs of the open windows are added here (each window has its own); these stay hidden -->
+                            <button class="toggle-btn" id="modeText" hidden>Text</button>
+                            <button class="toggle-btn" id="modeCollage" hidden>Collage</button>
+                            <button class="toggle-btn" id="modeDraw" hidden>Draw</button>
+                            <button class="toggle-btn" id="modeProject" hidden>Project</button>
+                            <button class="toggle-btn" id="modeMeeting" hidden>Transcribe</button>
                             <button class="toggle-btn add-window-btn" id="addWindowBtn" type="button" title="Add a window to this note (it is saved in the Workspace)" hidden>+</button>
                         </div>
                     </div>
@@ -348,7 +349,6 @@
                                     <button class="tool-btn" type="button" id="driveDownloadAll" title="Download everything in the Workspace as one .zip">⬇ Download All</button>
                                 </span>
                             </div>
-                            <div class="ws-windows" id="wsWindows"></div>
                             <div class="drive-list" id="driveList"></div>
                             <div class="drive-drop-hint">Drop to upload</div>
                         </div>

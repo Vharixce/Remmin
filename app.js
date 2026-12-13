@@ -8416,8 +8416,11 @@ RemminStore.ready.then(async () => {
             const holidays = holidaysOn(day);
             const items = [
                 ...holidays.map((h) => `<div class="holiday-chip" title="${escapeHtml(holidayTitle(h))}">${escapeHtml(h.name)}</div>`),
-                ...scheduled.map((n) =>
-                    `<div class="calendar-chip${isRecurring(n) ? ' recurring' : ''}" draggable="true" data-note-id="${n.id}" style="${noteChipStyle(n)}" title="${escapeHtml(n.title.trim() || 'Untitled')} – click to open, drag to another day">${escapeHtml(n.title.trim() || 'Untitled')}</div>`)
+                // the start time left of the title (e.g. 14:00 Meeting)
+                ...scheduled.map((n) => {
+                    const start = hm(occurrenceOn(n, day));
+                    return `<div class="calendar-chip${isRecurring(n) ? ' recurring' : ''}" draggable="true" data-note-id="${n.id}" style="${noteChipStyle(n)}" title="${start} ${escapeHtml(n.title.trim() || 'Untitled')} – click to open, drag to another day"><span class="calendar-chip-time">${start}</span>${escapeHtml(n.title.trim() || 'Untitled')}</div>`;
+                })
             ];
             if (holidays.length) cell.classList.add('has-holiday');
             if (items.length > 2) cell.classList.add('has-more'); // phones: dot top-right for "more than 2"

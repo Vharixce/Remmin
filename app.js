@@ -12033,22 +12033,23 @@ RemminStore.ready.then(async () => {
         if (shown && shown.id === id && next) openWin(next);
         else { setMode(shown && shown.id !== id ? state.prefs.mode : 'files'); renderDrive(); }
     }
-    // a name for a window: asked until there is one (null: cancelled)
-    async function askWinName(title, value, okLabel) {
+    // a name for a window: asked until there is one (null: cancelled); with fallback, an empty name gives that name
+    async function askWinName(title, value, okLabel, fallback) {
         for (;;) {
             const name = await askText(title, value, okLabel);
             if (name === null) return null;
             const clean = String(name).replace(/\s+/g, ' ').trim().slice(0, 80);
             if (clean) return clean;
+            if (fallback) return fallback;
             toast('Give the window a name');
             value = '';
         }
     }
-    // + : a new window of this kind, with a name; saved in the Workspace and opened as a tab
+    // + : a new window of this kind, with a name ('Untitled' when none is given); saved in the Workspace and opened as a tab
     async function addWindow(type) {
         const note = noteById(state.currentNoteId);
         if (!note || isPrivateLocked(note)) return;
-        const name = await askWinName(`New ${WINDOW_INFO[type][0]} window: name`, '', 'Add');
+        const name = await askWinName(`New ${WINDOW_INFO[type][0]} window: name`, '', 'Add', 'Untitled');
         if (!name || noteById(state.currentNoteId) !== note) return;
         const hadKind = winsOf(note).some((w) => w.type === type);
         const wins = winsFor(note);

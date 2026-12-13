@@ -7,7 +7,7 @@
 :root {
     --bg: #12121a;
     --panel: #1a1a24;
-    --card: #22222e;
+    --card: #1d1d27;
     --border: #2f2f3a;
     --text: #e6e6e6;
     --text-dim: #a0a0b0;
@@ -444,7 +444,7 @@ button:disabled {
     border-bottom: 1px solid var(--border);
     flex-shrink: 0;
     /* a bit lighter than the site background */
-    background: #232329;
+    background: #1e1e23;
 }
 
 .tabs {

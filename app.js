@@ -1679,13 +1679,14 @@ RemminStore.ready.then(async () => {
         menuAnchor = null;
     }
     // Desktop: small drop-down under the ☰ button. Phone: the big action sheet.
+    // an action can have bg: a background colour for its row (the colours of the windows in "Add a window")
     function showMenu(anchor, title, actions) {
         if (isMobile() || window.matchMedia('(hover: none)').matches) { showActionSheet(title, actions); return; }
         if (menuAnchor === anchor && !menuEl.hidden) { closeMenu(); return; }
         closeMenu();
         menuActions = actions;
         menuEl.innerHTML = actions.map((a, i) =>
-            `<button type="button" role="menuitem" class="tree-menu-item${a.danger ? ' danger' : ''}" data-i="${i}"><span class="tree-menu-icon">${a.icon || ''}</span>${escapeHtml(a.label)}</button>`).join('');
+            `<button type="button" role="menuitem" class="tree-menu-item${a.danger ? ' danger' : ''}${a.bg ? ' has-bg' : ''}" data-i="${i}"${a.bg ? ` style="--menu-bg:${a.bg}"` : ''}><span class="tree-menu-icon">${a.icon || ''}</span>${escapeHtml(a.label)}</button>`).join('');
         menuEl.hidden = false;
         menuAnchor = anchor;
         anchor.classList.add('open');
@@ -12119,7 +12120,7 @@ RemminStore.ready.then(async () => {
     $('addWindowBtn').addEventListener('click', () => {
         const note = noteById(state.currentNoteId);
         if (!note) return;
-        showMenu($('addWindowBtn'), 'Add a window', ALL_WINDOWS.map((w) => ({ label: WINDOW_INFO[w][0], icon: WINDOW_INFO[w][1], run: () => addWindow(w) })));
+        showMenu($('addWindowBtn'), 'Add a window', ALL_WINDOWS.map((w) => ({ label: WINDOW_INFO[w][0], icon: WINDOW_INFO[w][1], bg: WINDOW_COLORS[w], run: () => addWindow(w) })));
     });
     // the tabs of the windows: click shows it, × (or the middle mouse button) closes it, right-click: its menu
     const modeBar = document.querySelector('#viewNote .mode-toggle');
@@ -22212,7 +22213,7 @@ RemminStore.ready.then(async () => {
         sheetActions = actions;
         $('actionSheetTitle').textContent = title;
         $('actionSheetButtons').innerHTML = actions.map((a, i) =>
-            `<button type="button" class="btn action-btn${a.danger ? ' danger' : ''}" data-i="${i}">${escapeHtml(a.label)}</button>`).join('');
+            `<button type="button" class="btn action-btn${a.danger ? ' danger' : ''}${a.bg ? ' has-bg' : ''}" data-i="${i}"${a.bg ? ` style="--menu-bg:${a.bg}"` : ''}>${escapeHtml(a.label)}</button>`).join('');
         openModal('actionSheet');
     }
     $('actionSheetButtons').addEventListener('click', (e) => {

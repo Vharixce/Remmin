@@ -1574,20 +1574,80 @@ body.voice-dragging, body.voice-dragging * { cursor: grabbing !important; -webki
 .rich-editor a { color: #93c5fd; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .rich-editor a:hover { color: #bfdbfe; }
 .rich-editor s, .rich-editor strike { text-decoration-thickness: 1.5px; }
-/* black and the dark text colours would vanish on the dark background, so they get a light marker behind them */
-.rich-editor span[style*="color:#000000"], .rich-editor span[style*="color: #000000"], .rich-editor span[style*="color: rgb(0, 0, 0)"], .rich-editor font[color="#000000"],
-.rich-editor span[style*="color:#050505"], .rich-editor span[style*="color: #050505"], .rich-editor span[style*="color: rgb(5, 5, 5)"], .rich-editor font[color="#050505"],
-.rich-editor span[style*="color:#570000"], .rich-editor span[style*="color: #570000"], .rich-editor span[style*="color: rgb(87, 0, 0)"], .rich-editor font[color="#570000"],
-.rich-editor span[style*="color:#572c00"], .rich-editor span[style*="color: #572c00"], .rich-editor span[style*="color: rgb(87, 44, 0)"], .rich-editor font[color="#572c00"],
-.rich-editor span[style*="color:#575700"], .rich-editor span[style*="color: #575700"], .rich-editor span[style*="color: rgb(87, 87, 0)"], .rich-editor font[color="#575700"],
-.rich-editor span[style*="color:#005700"], .rich-editor span[style*="color: #005700"], .rich-editor span[style*="color: rgb(0, 87, 0)"], .rich-editor font[color="#005700"],
-.rich-editor span[style*="color:#005757"], .rich-editor span[style*="color: #005757"], .rich-editor span[style*="color: rgb(0, 87, 87)"], .rich-editor font[color="#005757"],
-.rich-editor span[style*="color:#002c57"], .rich-editor span[style*="color: #002c57"], .rich-editor span[style*="color: rgb(0, 44, 87)"], .rich-editor font[color="#002c57"],
-.rich-editor span[style*="color:#000057"], .rich-editor span[style*="color: #000057"], .rich-editor span[style*="color: rgb(0, 0, 87)"], .rich-editor font[color="#000057"],
-.rich-editor span[style*="color:#2c0057"], .rich-editor span[style*="color: #2c0057"], .rich-editor span[style*="color: rgb(44, 0, 87)"], .rich-editor font[color="#2c0057"],
-.rich-editor span[style*="color:#57002c"], .rich-editor span[style*="color: #57002c"], .rich-editor span[style*="color: rgb(87, 0, 44)"], .rich-editor font[color="#57002c"] {
-    background: rgba(243, 244, 246, .85); border-radius: 3px; padding: 0 2px;
+/* black and the dark text colours would vanish on the dark background, so they get a white background
+   (Text, and texts on the Collage board; not on sticky notes, they have their own colour) */
+:is(.rich-editor, .cb-textbox .cb-text) :is(
+    span[style*="color:#000000"], span[style*="color: #000000"], span[style*="color: rgb(0, 0, 0)"], font[color="#000000"],
+    span[style*="color:#050505"], span[style*="color: #050505"], span[style*="color: rgb(5, 5, 5)"], font[color="#050505"],
+    span[style*="color:#570000"], span[style*="color: #570000"], span[style*="color: rgb(87, 0, 0)"], font[color="#570000"],
+    span[style*="color:#572c00"], span[style*="color: #572c00"], span[style*="color: rgb(87, 44, 0)"], font[color="#572c00"],
+    span[style*="color:#575700"], span[style*="color: #575700"], span[style*="color: rgb(87, 87, 0)"], font[color="#575700"],
+    span[style*="color:#005700"], span[style*="color: #005700"], span[style*="color: rgb(0, 87, 0)"], font[color="#005700"],
+    span[style*="color:#005757"], span[style*="color: #005757"], span[style*="color: rgb(0, 87, 87)"], font[color="#005757"],
+    span[style*="color:#002c57"], span[style*="color: #002c57"], span[style*="color: rgb(0, 44, 87)"], font[color="#002c57"],
+    span[style*="color:#000057"], span[style*="color: #000057"], span[style*="color: rgb(0, 0, 87)"], font[color="#000057"],
+    span[style*="color:#2c0057"], span[style*="color: #2c0057"], span[style*="color: rgb(44, 0, 87)"], font[color="#2c0057"],
+    span[style*="color:#57002c"], span[style*="color: #57002c"], span[style*="color: rgb(87, 0, 44)"], font[color="#57002c"]) {
+    background: #ffffff; border-radius: 3px; padding: 0 2px;
     box-decoration-break: clone; -webkit-box-decoration-break: clone;
+}
+/* … unless the text has a marker colour behind it (🖍 / text background): that colour shows */
+:is(.rich-editor, .cb-textbox .cb-text) [style*="background-color"] :is(
+    span[style*="color:#000000"], span[style*="color: #000000"], span[style*="color: rgb(0, 0, 0)"], font[color="#000000"],
+    span[style*="color:#050505"], span[style*="color: #050505"], span[style*="color: rgb(5, 5, 5)"], font[color="#050505"],
+    span[style*="color:#570000"], span[style*="color: #570000"], span[style*="color: rgb(87, 0, 0)"], font[color="#570000"],
+    span[style*="color:#572c00"], span[style*="color: #572c00"], span[style*="color: rgb(87, 44, 0)"], font[color="#572c00"],
+    span[style*="color:#575700"], span[style*="color: #575700"], span[style*="color: rgb(87, 87, 0)"], font[color="#575700"],
+    span[style*="color:#005700"], span[style*="color: #005700"], span[style*="color: rgb(0, 87, 0)"], font[color="#005700"],
+    span[style*="color:#005757"], span[style*="color: #005757"], span[style*="color: rgb(0, 87, 87)"], font[color="#005757"],
+    span[style*="color:#002c57"], span[style*="color: #002c57"], span[style*="color: rgb(0, 44, 87)"], font[color="#002c57"],
+    span[style*="color:#000057"], span[style*="color: #000057"], span[style*="color: rgb(0, 0, 87)"], font[color="#000057"],
+    span[style*="color:#2c0057"], span[style*="color: #2c0057"], span[style*="color: rgb(44, 0, 87)"], font[color="#2c0057"],
+    span[style*="color:#57002c"], span[style*="color: #57002c"], span[style*="color: rgb(87, 0, 44)"], font[color="#57002c"]) {
+    background: transparent;
+}
+/* text without its own colour on a marker colour: dark on the light colours, light on the dark ones (readable, as in Word) */
+:is(.rich-editor, .cb-text) :is(
+    [style*="background-color:#f5f5f5"], [style*="background-color: rgb(245, 245, 245)"], [style*="background-color:#ffa8a8"], [style*="background-color: rgb(255, 168, 168)"],
+    [style*="background-color:#ffd3a8"], [style*="background-color: rgb(255, 211, 168)"], [style*="background-color:#ffffa8"], [style*="background-color: rgb(255, 255, 168)"],
+    [style*="background-color:#e9ffa8"], [style*="background-color: rgb(233, 255, 168)"], [style*="background-color:#a8ffa8"], [style*="background-color: rgb(168, 255, 168)"],
+    [style*="background-color:#a8ffe9"], [style*="background-color: rgb(168, 255, 233)"], [style*="background-color:#a8ffff"], [style*="background-color: rgb(168, 255, 255)"],
+    [style*="background-color:#a8d3ff"], [style*="background-color: rgb(168, 211, 255)"], [style*="background-color:#a8a8ff"], [style*="background-color: rgb(168, 168, 255)"],
+    [style*="background-color:#d3a8ff"], [style*="background-color: rgb(211, 168, 255)"], [style*="background-color:#ffa8ff"], [style*="background-color: rgb(255, 168, 255)"],
+    [style*="background-color:#ffa8d3"], [style*="background-color: rgb(255, 168, 211)"], [style*="background-color:#ababab"], [style*="background-color: rgb(171, 171, 171)"],
+    [style*="background-color:#ff8000"], [style*="background-color: rgb(255, 128, 0)"], [style*="background-color:#ffff00"], [style*="background-color: rgb(255, 255, 0)"],
+    [style*="background-color:#bfff00"], [style*="background-color: rgb(191, 255, 0)"], [style*="background-color:#00ff00"], [style*="background-color: rgb(0, 255, 0)"],
+    [style*="background-color:#00ffbf"], [style*="background-color: rgb(0, 255, 191)"], [style*="background-color:#00ffff"], [style*="background-color: rgb(0, 255, 255)"]) { color: #111111; }
+:is(.rich-editor, .cb-text) :is(
+    [style*="background-color:#ff0000"], [style*="background-color: rgb(255, 0, 0)"], [style*="background-color:#0080ff"], [style*="background-color: rgb(0, 128, 255)"],
+    [style*="background-color:#0000ff"], [style*="background-color: rgb(0, 0, 255)"], [style*="background-color:#8000ff"], [style*="background-color: rgb(128, 0, 255)"],
+    [style*="background-color:#ff00ff"], [style*="background-color: rgb(255, 0, 255)"], [style*="background-color:#ff0080"], [style*="background-color: rgb(255, 0, 128)"],
+    [style*="background-color:#545454"], [style*="background-color: rgb(84, 84, 84)"], [style*="background-color:#570000"], [style*="background-color: rgb(87, 0, 0)"],
+    [style*="background-color:#572c00"], [style*="background-color: rgb(87, 44, 0)"], [style*="background-color:#575700"], [style*="background-color: rgb(87, 87, 0)"],
+    [style*="background-color:#415700"], [style*="background-color: rgb(65, 87, 0)"], [style*="background-color:#005700"], [style*="background-color: rgb(0, 87, 0)"],
+    [style*="background-color:#005741"], [style*="background-color: rgb(0, 87, 65)"], [style*="background-color:#005757"], [style*="background-color: rgb(0, 87, 87)"],
+    [style*="background-color:#002c57"], [style*="background-color: rgb(0, 44, 87)"], [style*="background-color:#000057"], [style*="background-color: rgb(0, 0, 87)"],
+    [style*="background-color:#2c0057"], [style*="background-color: rgb(44, 0, 87)"], [style*="background-color:#570057"], [style*="background-color: rgb(87, 0, 87)"],
+    [style*="background-color:#57002c"], [style*="background-color: rgb(87, 0, 44)"], [style*="background-color:#050505"], [style*="background-color: rgb(5, 5, 5)"],
+    [style*="background-color:#290000"], [style*="background-color: rgb(41, 0, 0)"], [style*="background-color:#291500"], [style*="background-color: rgb(41, 21, 0)"],
+    [style*="background-color:#292900"], [style*="background-color: rgb(41, 41, 0)"], [style*="background-color:#1f2900"], [style*="background-color: rgb(31, 41, 0)"],
+    [style*="background-color:#002900"], [style*="background-color: rgb(0, 41, 0)"], [style*="background-color:#00291f"], [style*="background-color: rgb(0, 41, 31)"],
+    [style*="background-color:#002929"], [style*="background-color: rgb(0, 41, 41)"], [style*="background-color:#001529"], [style*="background-color: rgb(0, 21, 41)"],
+    [style*="background-color:#000029"], [style*="background-color: rgb(0, 0, 41)"], [style*="background-color:#150029"], [style*="background-color: rgb(21, 0, 41)"],
+    [style*="background-color:#290029"], [style*="background-color: rgb(41, 0, 41)"], [style*="background-color:#290015"], [style*="background-color: rgb(41, 0, 21)"]) { color: #f5f5f5; }
+/* 🖍 text background (marker) button and the Marker: "ab" on the chosen colour */
+.hilite-btn { display: inline-flex; align-items: center; gap: 3px; padding: 0 7px; }
+.hilite-ico {
+    display: inline-block; min-width: 18px; padding: 0 3px; border-radius: 3px; line-height: 17px; font-weight: 600; font-size: 12px;
+    background: var(--hl, #ffff00); color: #111; box-shadow: inset 0 0 0 1px rgba(255,255,255,.25);
+}
+.hilite-btn[style*="--hl: transparent"] .hilite-ico, .hilite-btn[style*="--hl:transparent"] .hilite-ico { background: transparent; color: var(--text); text-decoration: line-through; }
+.hilite-caret { font-size: 10px; opacity: .75; }
+.marker-btn { box-shadow: inset 0 -3px 0 var(--hl, #ffff00); white-space: nowrap; }
+.pal-hilite .text-color.reset { background: #808080; color: #bfbfbf; }
+/* the Marker cursor: over the text you can mark */
+.rich-editor.marker-mode, .collage-board[data-tool="marker"] .cb-sticky, .collage-board[data-tool="marker"] .cb-textbox {
+    cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26'%3E%3Ctext x='0' y='22' font-size='20'%3E%F0%9F%96%8D%3C/text%3E%3C/svg%3E") 2 22, text;
 }
 
 /* toolbars stay at the top while you scroll through a long note */

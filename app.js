@@ -365,6 +365,10 @@ RemminStore.ready.then(async () => {
         ...[...PAL_FOLDER[0].slice(2), ...PAL_FOLDER[1].slice(2)].map((c, i) => [c, HUES[i]]),
         ...PAL_TEXT[0].slice(2).map((c, i) => [c, `Light ${['red', 'orange', 'yellow', 'green', 'cyan', 'azure', 'blue', 'violet', 'rose'][i]}`])
     ]);
+    // text background (marker / highlight) colours in Text and Collage: ∅ = no background, then the drawing colours
+    const PAL_HILITE = PAL_DRAW.map((row, r) => [r ? null : '', ...row]);
+    const DEFAULT_HILITE = '#ffff00'; // yellow, like the highlighter in Word
+    const HILITE_SET = new Set(PAL_DRAW.flat());
     const colorName = (c, none = 'No colour') => (c ? COLOR_NAMES.get(String(c).toLowerCase()) || c : none);
     // [color, name] of the drawing colours, row by row
     const PALETTE_NAMED = PAL_DRAW.flat().map((c) => [c, colorName(c)]);
@@ -374,7 +378,7 @@ RemminStore.ready.then(async () => {
     const NEW_BRIGHT_RED = '#e11d1d';
     const PALETTE = PALETTE_NAMED.map(([c]) => c);
     const DEFAULT_PEN_COLOR = '#f5f5f5';   // white (of the drawing colours)
-    const DEFAULT_CANVAS_BG = '#000029';   // very dark blue (of the drawing colours)
+    const DEFAULT_CANVAS_BG = '#050505';   // black (of the drawing colours)
 
     const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June',
         'July', 'August', 'September', 'October', 'November', 'December'];
@@ -4106,14 +4110,21 @@ RemminStore.ready.then(async () => {
                     child.textContent = `🎤 ${name}`;
                     return;
                 }
-                // <font color> / <span style="color"> → <span style="color:#..."> (text colour)
+                // <font color> / <span style="color; background-color"> → <span style="color:#...;background-color:#...">
+                // (text colour and the marker / highlight colour behind the text)
                 if (child.tagName === 'FONT' || child.tagName === 'SPAN') {
-                    const styleColor = /(?:^|;)\s*color\s*:\s*([^;]+)/i.exec(child.getAttribute('style') || '');
-                    const color = cssColorToHex(child.tagName === 'FONT' ? child.getAttribute('color') : (styleColor && styleColor[1]));
+                    const st = child.getAttribute('style') || '';
+                    const styleColor = /(?:^|;)\s*color\s*:\s*([^;]+)/i.exec(st);
+                    const styleBg = /(?:^|;)\s*background(?:-color)?\s*:\s*([^;]+)/i.exec(st);
+                    let color = cssColorToHex(child.tagName === 'FONT' ? child.getAttribute('color') : (styleColor && styleColor[1]));
+                    // only the marker colours of the app (pasted web pages often have white or grey backgrounds)
+                    const bg = styleBg && !/transparent|rgba\([^)]*,\s*0(?:\.0*)?\s*\)/i.test(styleBg[1]) && cssColorToHex(styleBg[1]);
+                    const bgOk = bg && HILITE_SET.has(bg) ? bg : '';
                     // the normal text colour (or the old "back to normal" marker) needs no colour tag
-                    if (!color || color === COLOR_MARK || color === plainTextHex()) { child.replaceWith(...child.childNodes); return; }
+                    if (color === COLOR_MARK || color === plainTextHex()) color = '';
+                    if (!color && !bgOk) { child.replaceWith(...child.childNodes); return; }
                     const span = doc.createElement('span');
-                    span.setAttribute('style', `color:${color}`);
+                    span.setAttribute('style', [color && `color:${color}`, bgOk && `background-color:${bgOk}`].filter(Boolean).join(';'));
                     span.append(...child.childNodes);
                     child.replaceWith(span);
                     return;
@@ -4486,11 +4497,16 @@ RemminStore.ready.then(async () => {
             editorEl.querySelectorAll('font[color], span[style*="color"]').forEach((el) => {
                 const c = el.tagName === 'FONT' ? el.getAttribute('color') : cssColorToHex(el.style.color);
                 if (cssColorToHex(c) !== MARK) return;
-                el.querySelectorAll('font[color], span[style*="color"]').forEach((inner) => inner.replaceWith(...inner.childNodes));
-                el.replaceWith(...el.childNodes);
+                el.querySelectorAll('font[color], span[style*="color"]').forEach(dropColor);
+                dropColor(el);
             });
         }
         markTextChanged();
+    }
+    // take the text colour off an element; a marker colour behind the text stays
+    function dropColor(el) {
+        if (el.style && el.style.backgroundColor) { el.style.removeProperty('color'); el.removeAttribute('color'); return; }
+        el.replaceWith(...el.childNodes);
     }
 
     /* ---- heading (subkopje) ---- */
@@ -4552,6 +4568,82 @@ RemminStore.ready.then(async () => {
     $('textColors').addEventListener('click', (e) => {
         const btn = e.target.closest('[data-text-color]');
         if (btn) applyTextColor(btn.dataset.textColor);
+    });
+
+    /* ---- 🖍 text background (Text and Collage), like the highlighter in Word ----
+     * "ab ▾": select text, pick a colour → the text gets that background (∅ takes it away); it is also the Marker colour.
+     * 🖍 Marker: drag over text, and when you let go it gets the marker colour. */
+    let hiliteColor = (() => {
+        try { const c = localStorage.getItem('remmin-hilite'); return c === '' || HILITE_SET.has(c) ? c : DEFAULT_HILITE; } catch (_) { return DEFAULT_HILITE; }
+    })();
+    function showHiliteColor() {
+        document.querySelectorAll('.hilite-btn, .marker-btn').forEach((b) => b.style.setProperty('--hl', hiliteColor || 'transparent'));
+    }
+    showHiliteColor();
+    function setHiliteColor(c) {
+        hiliteColor = c || '';
+        try { localStorage.setItem('remmin-hilite', hiliteColor); } catch (_) { /* ignore */ }
+        showHiliteColor();
+    }
+    // the selected text (in root) gets this background; '' = no background
+    function hiliteRange(color) {
+        try { document.execCommand('styleWithCSS', false, true); } catch (_) { /* ignore */ }
+        document.execCommand('hiliteColor', false, color || 'transparent');
+        try { document.execCommand('styleWithCSS', false, false); } catch (_) { /* ignore */ }
+    }
+    // the selected text inside root (a copy of the range), or null when nothing is selected there
+    function selRangeIn(root) {
+        const s = window.getSelection();
+        if (!s.rangeCount || s.isCollapsed) return null;
+        const r = s.getRangeAt(0);
+        return root && root.contains(r.commonAncestorContainer) ? r.cloneRange() : null;
+    }
+    function restoreRange(r) {
+        const s = window.getSelection();
+        s.removeAllRanges();
+        s.addRange(r);
+    }
+    function pickHilite(anchor, onPick) {
+        pickColor(anchor, 'Text background (marker)', PAL_HILITE, 'pal-draw pal-hilite', hiliteColor, (c) => { setHiliteColor(c); if (onPick) onPick(c); });
+    }
+    // picking a colour keeps the text selected (the menu does not take the focus)
+    menuEl.addEventListener('mousedown', (e) => { if (e.target.closest('[data-bg]')) e.preventDefault(); });
+
+    $('textHiliteBtn').addEventListener('click', () => {
+        if (!noteById(state.currentNoteId) || editorEl.contentEditable === 'false') return;
+        const saved = selRangeIn(editorEl);
+        pickHilite($('textHiliteBtn'), (c) => {
+            if (!saved) { toast(c ? 'Marker colour chosen: select text (or use 🖍 Marker) to give it this background' : 'Select text to take its background away'); return; }
+            editorEl.focus();
+            restoreRange(saved);
+            recordText();
+            hiliteRange(c);
+            markTextChanged();
+        });
+    });
+    let textMarker = false, textMarkerDown = false;
+    function setTextMarker(on) {
+        textMarker = !!on;
+        $('textMarkerBtn').classList.toggle('active', textMarker);
+        $('textMarkerBtn').setAttribute('aria-pressed', String(textMarker));
+        editorEl.classList.toggle('marker-mode', textMarker);
+    }
+    $('textMarkerBtn').addEventListener('click', () => setTextMarker(!textMarker));
+    editorEl.addEventListener('pointerdown', (e) => { textMarkerDown = textMarker && e.button === 0; });
+    document.addEventListener('pointerup', () => {
+        if (!textMarkerDown) return;
+        textMarkerDown = false;
+        setTimeout(() => {
+            if (!textMarker || editorEl.contentEditable === 'false' || !selRangeIn(editorEl)) return;
+            recordText();
+            hiliteRange(hiliteColor);
+            markTextChanged();
+            window.getSelection().collapseToEnd();
+        }, 0);
+    });
+    editorEl.addEventListener('keydown', (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.altKey && e.key.toLowerCase() === 'm') { e.preventDefault(); setTextMarker(!textMarker); }
+        else if (e.key === 'Escape' && textMarker) setTextMarker(false);
     });
     editorEl.addEventListener('keydown', (e) => {
         if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'x') {
@@ -5537,7 +5629,7 @@ RemminStore.ready.then(async () => {
 
         const runXml = (text, f) => {
             const rp = [f.b && '<w:b/>', f.i && '<w:i/>', f.u && '<w:u w:val="single"/>', f.s && '<w:strike/>',
-                f.color && `<w:color w:val="${f.color}"/>`, f.size && `<w:sz w:val="${f.size}"/><w:szCs w:val="${f.size}"/>`].filter(Boolean).join('');
+                f.color && `<w:color w:val="${f.color}"/>`, f.bg && `<w:shd w:val="clear" w:color="auto" w:fill="${f.bg}"/>`, f.size && `<w:sz w:val="${f.size}"/><w:szCs w:val="${f.size}"/>`].filter(Boolean).join('');
             return `<w:r>${rp ? `<w:rPr>${rp}</w:rPr>` : ''}<w:t xml:space="preserve">${xmlEsc(text)}</w:t></w:r>`;
         };
         const flushPara = (pPr = '') => {
@@ -5568,6 +5660,8 @@ RemminStore.ready.then(async () => {
             if (tag === 'A') { nf.u = true; nf.color = '2563EB'; }
             const col = cssColorHex(node.style && node.style.color) || (tag === 'FONT' && cssColorHex(node.getAttribute('color')));
             if (col) nf.color = col;
+            const bgc = node.style && node.style.backgroundColor;
+            if (bgc && !/transparent|rgba\([^)]*,\s*0\)/i.test(bgc)) { const h = cssColorHex(bgc); if (h) nf.bg = h; }
             if (tag === 'BR') { pending.push('<w:r><w:br/></w:r>'); return; }
             if (tag === 'IMG') {
                 const png = await imagePng(node);
@@ -17372,7 +17466,7 @@ RemminStore.ready.then(async () => {
         const plain = cssColorToHex(getComputedStyle(el).color);
         t.querySelectorAll('font[color], span[style*="color"]').forEach((c) => {
             const v = cssColorToHex(c.tagName === 'FONT' ? c.getAttribute('color') : c.style.color);
-            if (v && (v === plain || v === COLOR_MARK)) c.replaceWith(...c.childNodes);
+            if (v && (v === plain || v === COLOR_MARK)) dropColor(c);
         });
     }
     function cbTextColor(t, color) {
@@ -17389,8 +17483,8 @@ RemminStore.ready.then(async () => {
         t.querySelectorAll('font[color], span[style*="color"]').forEach((el) => {
             const c = el.tagName === 'FONT' ? el.getAttribute('color') : cssColorToHex(el.style.color);
             if (cssColorToHex(c) !== MARK) return;
-            el.querySelectorAll('font[color], span[style*="color"]').forEach((inner) => inner.replaceWith(...inner.childNodes));
-            el.replaceWith(...el.childNodes);
+            el.querySelectorAll('font[color], span[style*="color"]').forEach(dropColor);
+            dropColor(el);
         });
     }
     $('cbTextColors').innerHTML = swatchGridHtml(PAL_TEXT, 'data-cb-text-color', { cls: 'pal-text' });
@@ -17451,6 +17545,19 @@ RemminStore.ready.then(async () => {
                 updateCbHeadingBtn();
                 break;
             }
+            case 'cbHiliteBtn': {
+                // typing in a sticky note / text: the selected text; selected notes / texts: all of their text
+                const t = cb.editing && cbEls.get(cb.editing) && cbEls.get(cb.editing).querySelector('.cb-text');
+                const saved = t ? selRangeIn(t) : null;
+                const whole = !cb.editing && [...cb.sel].some((id) => { const it = cbById(id); return it && (it.type === 'sticky' || it.type === 'text'); });
+                pickHilite(btn, (c) => {
+                    if (saved) cbFormat(() => { restoreRange(saved); hiliteRange(c); });
+                    else if (whole) cbFormat(() => hiliteRange(c));
+                    else toast(c ? 'Marker colour chosen: select text (or use 🖍 Marker) to give it this background' : 'Select text to take its background away');
+                });
+                break;
+            }
+            case 'cbMarkerColorBtn': pickHilite(btn); break;
             case 'cbImageBtn': $('cbImageFile').click(); break;
             case 'cbGifBtn': {
                 const at = cbViewCenter();
@@ -17633,6 +17740,18 @@ RemminStore.ready.then(async () => {
         cbBoard.classList.add('panning');
     }
 
+    let cbMarkerDown = false;
+    document.addEventListener('pointerup', () => {
+        if (!cbMarkerDown) return;
+        cbMarkerDown = false;
+        setTimeout(() => {
+            const el = cb.editing && cbEls.get(cb.editing);
+            const t = el && el.querySelector('.cb-text');
+            if (cb.tool !== 'marker' || !t || !selRangeIn(t)) return;
+            cbFormat(() => hiliteRange(hiliteColor));
+            window.getSelection().collapseToEnd();
+        }, 0);
+    });
     cbBoard.addEventListener('pointerdown', (e) => {
         if (!cbActive()) return;
         // a link in a sticky note / text: a click opens it, dragging it takes it to another browser window
@@ -17693,7 +17812,16 @@ RemminStore.ready.then(async () => {
                 return;
             }
         }
-        if (cb.editing && e.target.closest('.cb-editing') && e.button === 0) return; // place the text cursor
+        if (cb.editing && e.target.closest('.cb-editing') && e.button === 0) { cbMarkerDown = cb.tool === 'marker'; return; } // place the text cursor
+        // 🖍 Marker on a sticky note / text: type in it; the drag selects text, which gets the marker colour on release
+        if (cb.tool === 'marker' && e.button === 0 && !cbSpace) {
+            const tEl = e.target.closest('.cb-sticky, .cb-textbox');
+            if (tEl && cbById(tEl.dataset.id)) {
+                cbStartEdit(tEl.dataset.id);
+                cbMarkerDown = true;
+                return; // (the browser puts the cursor where you click and selects while you drag)
+            }
+        }
         cbPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
         try { cbBoard.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
         if (cbPointers.size === 2) {
@@ -17718,6 +17846,7 @@ RemminStore.ready.then(async () => {
         if (e.button !== 0) return;
         const tool = cb.tool;
         if (tool === 'pen') { cbInkStart(p); return; }
+        if (tool === 'marker') { if (cb.sel.size) { cb.sel = new Set(); cbRender(); } return; } // (only on text)
         if (tool === 'eraser') { cbAct = { type: 'erase', recorded: false }; cbEraseAt(e); return; }
         if (tool === 'fill') { cbBucket(e, p); return; }
         if (tool === 'sticky') { cbSetTool('select'); cbNewSticky(p); return; }
@@ -18044,7 +18173,7 @@ RemminStore.ready.then(async () => {
         if (mod && (e.key === '=' || e.key === '+')) { e.preventDefault(); cbZoomAt(cbBoard.clientWidth / 2, cbBoard.clientHeight / 2, 1.25); return; }
         if (mod && e.key === '-') { e.preventDefault(); cbZoomAt(cbBoard.clientWidth / 2, cbBoard.clientHeight / 2, 0.8); return; }
         if (mod || e.altKey) return;
-        const tools = { v: 'select', h: 'hand', n: 'sticky', t: 'text', f: 'frame', a: 'arrow', l: 'arrow', p: 'pen', e: 'eraser', b: 'fill' };
+        const tools = { v: 'select', h: 'hand', n: 'sticky', t: 'text', f: 'frame', a: 'arrow', l: 'arrow', p: 'pen', e: 'eraser', b: 'fill', m: 'marker' };
         if (tools[k]) {
             e.preventDefault();
             if (k === 'f' && cbFrameSelection()) return;

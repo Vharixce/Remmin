@@ -2004,6 +2004,7 @@ RemminStore.ready.then(async () => {
         state.draw.current = null;
         state.prefs.mode = 'text';
         const note = blankNote({ scheduledAt: opts.scheduledAt, folderId });
+        if (opts.calendarOnly) note.calendarOnly = true; // made in the Calendar: "Show ONLY in Calendar" on
         state.notes.push(note);
         saveNotes();
         state.currentNoteId = note.id;
@@ -8741,7 +8742,7 @@ RemminStore.ready.then(async () => {
      * then often doesn't come, and phones never send one). */
     let ctLastClick = null; // { t, x, y, key }
     function ctNewNoteAt(at, timed) {
-        newNote({ scheduledAt: toLocalIso(at) });
+        newNote({ scheduledAt: toLocalIso(at), calendarOnly: true });
         const id = state.currentNoteId;
         // show its date and time right away (the Scheduled card unfolded)
         scheduleNoteShown = id;
@@ -10110,7 +10111,7 @@ RemminStore.ready.then(async () => {
         if (e.target.closest('#calendarAddNote')) {
             const d = state.calendarDay;
             if (!d) return;
-            newNote({ scheduledAt: toLocalIso(new Date(d.getFullYear(), d.getMonth(), d.getDate(), 9, 0, 0)) });
+            newNote({ scheduledAt: toLocalIso(new Date(d.getFullYear(), d.getMonth(), d.getDate(), 9, 0, 0)), calendarOnly: true });
             toast(`New note on ${d.getDate()} ${MONTHS[d.getMonth()]} – give it a title`);
             return;
         }

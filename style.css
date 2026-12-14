@@ -2503,7 +2503,7 @@ video.draw-video-full { position: fixed; left: -10000px; top: 0; width: 10px; he
 }
 
 /* the + to add windows to a note, and the empty note */
-.add-window-btn { font-weight: 700; font-size: 16px; padding-left: 12px; padding-right: 12px; }
+.add-window-btn { font-weight: 700; padding-left: 12px; padding-right: 12px; white-space: nowrap; }
 .add-window-btn.big { background: var(--primary); color: #fff; }
 .toggle-btn[hidden] { display: none; }
 /* the window tabs (Text, Collage, Draw, Project): a folder colour each (set in --tab-bg); the Workspace has none */
@@ -2733,7 +2733,7 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
 }
 
 /* ---------- Week / Day view: times on the left, a column per day ---------- */
-.cal-time { --ct-axis: 64px; --ct-hour: 48px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); overflow: hidden; }
+.cal-time { --ct-axis: 84px; --ct-hour: 48px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); overflow: hidden; }
 .ct-scroll { overflow-y: auto; max-height: max(320px, calc(100dvh - 230px)); position: relative; }
 .ct-row { display: grid; grid-template-columns: var(--ct-axis) repeat(var(--ct-cols, 7), minmax(0, 1fr)); }
 .ct-sticky { position: sticky; top: 0; z-index: 3; background: var(--card); border-bottom: 1px solid var(--border); }
@@ -2815,7 +2815,7 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
 .ct-range-pop select { background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px; font: inherit; }
 .ct-range-reset { align-self: flex-start; font-size: 12px; }
 @media (max-width: 760px) {
-    .cal-time { --ct-axis: 44px; --ct-hour: 48px; }
+    .cal-time { --ct-axis: 50px; --ct-hour: 48px; }
     .ct-hour { right: 10px; font-size: 10px; }
     .ct-range-btn { font-size: 10px; padding: 2px 3px; }
     .ct-min { display: none; }

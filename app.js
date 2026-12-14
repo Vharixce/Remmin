@@ -8519,10 +8519,11 @@ RemminStore.ready.then(async () => {
         return new Date(d.getFullYear(), d.getMonth(), d.getDate());
     }
     // the hours a day shows: start → end (end at or before start = the next day; 6 → 6 = 24 hours)
+    const CT_DEFAULT_START = 7, CT_DEFAULT_END = 22; // the standard: 7:00 – 22:00
     function ctRange() {
         const hour = (v, def) => (Number.isInteger(v) && v >= 0 && v <= 23 ? v : def);
-        const start = hour(state.prefs.calendarDayStart, 6);
-        const end = hour(state.prefs.calendarDayEnd, 6);
+        const start = hour(state.prefs.calendarDayStart, CT_DEFAULT_START);
+        const end = hour(state.prefs.calendarDayEnd, CT_DEFAULT_END);
         return { start, end, span: ((end - start) % 24 + 24) % 24 || 24 };
     }
     function ctColumns(view) {
@@ -8697,7 +8698,7 @@ RemminStore.ready.then(async () => {
         ctRangePop.innerHTML = '<div class="ct-range-title">Times of a day</div>' +
             `<label>Start <select id="ctStart">${opts(start, false)}</select></label>` +
             `<label>End <select id="ctEnd">${opts(end, true)}</select></label>` +
-            '<button type="button" class="ghost-btn ct-range-reset">Standard (6:00 – 6:00)</button>';
+            `<button type="button" class="ghost-btn ct-range-reset">Standard (${CT_DEFAULT_START}:00 – ${CT_DEFAULT_END}:00)</button>`;
         ctRangePop.hidden = false;
         const r = btn.getBoundingClientRect();
         ctRangePop.style.left = `${Math.max(8, Math.min(window.innerWidth - ctRangePop.offsetWidth - 8, r.left))}px`;
@@ -8713,8 +8714,8 @@ RemminStore.ready.then(async () => {
     });
     ctRangePop.addEventListener('click', (e) => {
         if (!e.target.closest('.ct-range-reset')) return;
-        state.prefs.calendarDayStart = 6;
-        state.prefs.calendarDayEnd = 6;
+        state.prefs.calendarDayStart = CT_DEFAULT_START;
+        state.prefs.calendarDayEnd = CT_DEFAULT_END;
         savePrefs();
         renderCalendar();
         ctRangePop.hidden = true;
@@ -12155,11 +12156,14 @@ RemminStore.ready.then(async () => {
             { label: 'Delete this window', icon: '🗑', danger: true, run: () => removeWindow(id) }
         ];
     }
-    $('addWindowBtn').addEventListener('click', () => {
+    // "+ Add Tab": next to the Workspace tab, and in the Workspace next to "+ Add"
+    function openAddTabMenu(anchor) {
         const note = noteById(state.currentNoteId);
         if (!note) return;
-        showMenu($('addWindowBtn'), 'Add a window', ALL_WINDOWS.map((w) => ({ label: WINDOW_INFO[w][0], icon: WINDOW_INFO[w][1], bg: WINDOW_COLORS[w], run: () => addWindow(w) })));
-    });
+        showMenu(anchor, 'Add a tab', ALL_WINDOWS.map((w) => ({ label: WINDOW_INFO[w][0], icon: WINDOW_INFO[w][1], bg: WINDOW_COLORS[w], run: () => addWindow(w) })));
+    }
+    $('addWindowBtn').addEventListener('click', () => openAddTabMenu($('addWindowBtn')));
+    $('driveAddTabBtn').addEventListener('click', () => openAddTabMenu($('driveAddTabBtn')));
     // the tabs of the windows: click shows it, × (or the middle mouse button) closes it, right-click: its menu
     const modeBar = document.querySelector('#viewNote .mode-toggle');
     modeBar.addEventListener('click', (e) => {

@@ -6911,7 +6911,7 @@ RemminStore.ready.then(async () => {
         swSave();
         swChanged();
     }
-    const TM_PRESETS = [[1, '1 min'], [3, '3 min'], [5, '5 min'], [10, '10 min'], [15, '15 min'], [30, '30 min'], [60, '1 hour']];
+    const TM_PRESETS = [[1, '1 min'], [3, '3 min'], [5, '5 min'], [10, '10 min'], [15, '15 min'], [30, '30 min'], [45, '45 min'], [60, '1 hour']];
     function swBuild() {
         const el = document.createElement('div');
         el.className = 'sw';

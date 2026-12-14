@@ -1503,6 +1503,8 @@ RemminStore.ready.then(async () => {
     $('treeSearchClear').addEventListener('click', () => { searchInput.value = ''; $('treeSearchClear').hidden = true; renderTree(); searchInput.focus(); });
 
     function renderTree() {
+        // the 📆 button follows the setting (also right after loading: the line under its click handler runs before load())
+        updateShowHiddenBtn();
         ensureNoteOrder();
         if (searchInput.value.trim()) { renderSearch(searchInput.value); return; }
         treeEl.innerHTML = '';

@@ -3470,7 +3470,10 @@ button.dictate-agenda:hover { border-color: var(--primary); }
 .cb-ink-line { pointer-events: none; }
 .cb-ink-live { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; z-index: 5; }
 .cb-ink-live path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
-#cbInkSize { width: 72px; }
+#cbInkSize { width: 60px; }
+#collageToolbar .draw-tools { gap: 6px; }
+#gridLineSize { width: 72px; }
+.pj-bar .tool-btn { flex-shrink: 0; white-space: nowrap; width: auto; }
 
 /* Collage: 🪣 and filled shapes */
 .collage-board[data-tool="fill"], .collage-board[data-tool="fill"] * { cursor: var(--bucket-cursor, copy) !important; }
@@ -3508,6 +3511,11 @@ button.dictate-agenda:hover { border-color: var(--primary); }
 .mtg-rec-btn.recording { background: #7f1d1d; box-shadow: 0 0 0 0 rgba(239, 68, 68, .6); animation: mtg-pulse 1.6s infinite; }
 @keyframes mtg-pulse { 70% { box-shadow: 0 0 0 10px rgba(239, 68, 68, 0); } 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); } }
 .mtg-status { font-size: 13px; color: var(--text-dim); line-height: 1.45; flex: 1 1 240px; }
+/* ↶ ↷ ⧉ 📋 of Transcribe: on the right of the bar */
+.mtg-tools { display: flex; gap: 6px; margin-left: auto; }
+.mtg-tools .tool-btn { font-size: 13px; font-weight: 600; width: auto; min-width: 34px; padding: 0 9px; }
+.mtg-tools .tool-btn:disabled, .drive-btns .tool-btn:disabled { opacity: .4; cursor: default; }
+.grid-dots { width: auto; padding: 0 9px; white-space: nowrap; }
 .mtg-stime { display: inline-flex; align-items: center; gap: 7px; color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
 .mtg-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #ef4444; flex: 0 0 auto; animation: mtg-blink 1.2s infinite; }
 @keyframes mtg-blink { 50% { opacity: .25; } }

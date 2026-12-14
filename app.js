@@ -3592,6 +3592,25 @@ RemminStore.ready.then(async () => {
         }
         return null;
     }
+    /* ⧉ Copy in the toolbars of every window: the same as Ctrl+C (what is selected in that window).
+     * The window's own copy handlers do the work; hint: what to do when nothing is selected. */
+    var toastSeq = 0;
+    function copyButton(hint) {
+        let handled = false;
+        const watch = (e) => { handled = e.defaultPrevented; };
+        document.addEventListener('copy', watch); // added last: it runs after the window's own handlers
+        const sel = window.getSelection();
+        const node = sel && !sel.isCollapsed && sel.anchorNode;
+        const el = node && (node.nodeType === 1 ? node : node.parentElement);
+        const text = el && el.offsetParent !== null ? String(sel).trim() : ''; // selected text that can be seen
+        const t0 = toastSeq;
+        let ok = false;
+        try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+        document.removeEventListener('copy', watch);
+        if (handled || (ok && text)) { if (toastSeq === t0) toast('Copied: paste it with 📋 Paste or Ctrl+V'); return true; }
+        toast(hint || 'Select something first, then ⧉ Copy');
+        return false;
+    }
     function pasteButton() {
         const note = noteById(state.currentNoteId);
         if (!note || isPrivateLocked(note)) return;
@@ -7797,6 +7816,19 @@ RemminStore.ready.then(async () => {
         b.addEventListener('mousedown', (e) => e.preventDefault());
         b.addEventListener('click', pasteButton);
     });
+    // ⧉ Copy: also without taking the focus (the selection stays)
+    [['textCopyBtn', 'Select text, a picture, video or audio first, then ⧉ Copy'],
+        ['cbCopyBtn', 'Select something on the board first (or text in a sticky note), then ⧉ Copy'],
+        ['drawCopyBtn', 'Select parts of the drawing with ⬚ first (or click a picture), then ⧉ Copy'],
+        ['gridCopyBtn', 'Select cells with ⬚ first, then ⧉ Copy']].forEach(([id, hint]) => {
+        const b = $(id);
+        b.addEventListener('mousedown', (e) => e.preventDefault());
+        b.addEventListener('click', () => {
+            const note = noteById(state.currentNoteId);
+            if (!note || isPrivateLocked(note)) return;
+            copyButton(hint);
+        });
+    });
     addMenu($('textAddBtn'), {
         ok: () => !!noteById(state.currentNoteId),
         at: () => caretPoint(),
@@ -10846,11 +10878,6 @@ RemminStore.ready.then(async () => {
         toast(drawCopyBg() ? 'Copies get the background of the drawing' : 'Copies get a transparent background');
     });
     // 📋 Copy: the same as Ctrl+C
-    $('pickClip').addEventListener('click', () => {
-        let ok = false;
-        try { ok = document.execCommand('copy'); } catch (_) { /* not allowed */ }
-        if (!ok) toast('Press Ctrl+C to copy the selection');
-    });
     function updatePickBar() {
         const show = state.draw.tool === 'select' && drawPick.length > 0;
         $('pickActions').hidden = !show;
@@ -11992,7 +12019,7 @@ RemminStore.ready.then(async () => {
     const WIN_FIELDS = {
         text: ['html', 'content'],
         collage: ['collage'],
-        draw: ['strokes', 'canvasBackground', 'drawSize', 'grids', 'gridBgs', 'gridType', 'gridRotation'],
+        draw: ['strokes', 'canvasBackground', 'drawSize', 'grids', 'gridBgs', 'gridType', 'gridRotation', 'gridEdges', 'gridDots'],
         project: ['project'],
         meeting: ['meeting']
     };
@@ -12346,6 +12373,51 @@ RemminStore.ready.then(async () => {
      *   parent: the folder it is in (null = the top). A file is stored once in the media store (like a video),
      *   so it is saved and synced with the note. Upload with the button, by dropping files or folders on the
      *   window, or with Ctrl+V; drag an item onto a folder (or a folder in the path above) to move it. */
+    /* ---- ↶ ↷ in the Workspace and Transcribe: a copy of the window's data (note.drive / note.meeting)
+     * from just before each change you make there; per note, while the app is open ---- */
+    const snapHist = new Map(); // "field:noteId" → { undo: [json], redo: [json] }
+    function snapStack(field, note) {
+        const k = `${field}:${note.id}`;
+        let h = snapHist.get(k);
+        if (!h) snapHist.set(k, (h = { undo: [], redo: [] }));
+        return h;
+    }
+    const snapOf = (note, field) => JSON.stringify(note[field] === undefined ? null : note[field]);
+    function snapRecord(field, note) {
+        if (!note) return;
+        const h = snapStack(field, note);
+        const now = snapOf(note, field);
+        if (h.undo[h.undo.length - 1] === now) return;
+        h.undo.push(now);
+        if (h.undo.length > 60) h.undo.shift();
+        h.redo = [];
+        updateSnapButtons();
+    }
+    // merge: (restored, current) → restored, for what must not go back (text that arrived meanwhile)
+    function snapUndoRedo(field, note, undo, merge) {
+        if (!note || isPrivateLocked(note)) return false;
+        const h = snapStack(field, note);
+        const from = undo ? h.undo : h.redo, to = undo ? h.redo : h.undo;
+        const now = snapOf(note, field);
+        while (from.length && from[from.length - 1] === now) from.pop(); // (a change that was not made after all)
+        if (!from.length) { updateSnapButtons(); toast(undo ? 'Nothing to undo' : 'Nothing to redo'); return false; }
+        to.push(now);
+        let v = JSON.parse(from.pop());
+        if (merge && v) v = merge(v, note[field]);
+        if (v === null) delete note[field]; else note[field] = v;
+        touch(note);
+        updateSnapButtons();
+        return true;
+    }
+    function updateSnapButtons() {
+        const note = noteById(state.currentNoteId);
+        [['drive', 'driveUndo', 'driveRedo'], ['meeting', 'mtgUndo', 'mtgRedo']].forEach(([field, u, r]) => {
+            const h = note && snapHist.get(`${field}:${note.id}`);
+            $(u).disabled = !(h && h.undo.length);
+            $(r).disabled = !(h && h.redo.length);
+        });
+    }
+
     // the most for one file (GitHub Sync stores a big file in parts, see GH_PART_CHARS)
     const FILE_MAX_MB = 95;
     // sel: the selected items (click; Shift+click: everything from anchor up to there; Ctrl+click: one more / less)
@@ -12540,6 +12612,7 @@ RemminStore.ready.then(async () => {
     }
 
     function renderDrive() {
+        updateSnapButtons();
         const note = noteById(drv.noteId);
         const d = driveRead(note);
         if (drv.cwd && !drvFolder(d, drv.cwd)) drv.cwd = null;
@@ -12690,6 +12763,7 @@ RemminStore.ready.then(async () => {
         if (!note || !items.length) return;
         if (drvBusy) { toast('Still uploading… try again in a moment'); return; }
         drvBusy = true;
+        snapRecord('drive', note);
         const d = driveOf(note);
         if (parent && !drvFolder(d, parent)) parent = null;
         const ensure = (dirs) => {
@@ -12768,6 +12842,7 @@ RemminStore.ready.then(async () => {
         if (!note) return;
         const name = drvCleanName(await askText('New folder', 'New folder', 'Make'));
         if (!name) return;
+        snapRecord('drive', note);
         const d = driveOf(note);
         d.folders.push({ id: uid(), name: drvUniqueName(d, drv.cwd, name), parent: drv.cwd, at: new Date().toISOString() });
         touch(note);
@@ -12781,6 +12856,7 @@ RemminStore.ready.then(async () => {
         if (!item) return;
         const name = drvCleanName(await askText(kind === 'folder' ? 'Rename folder' : 'Rename file', item.name, 'Rename'));
         if (!name || name === item.name) return;
+        snapRecord('drive', note);
         item.name = drvUniqueName(d, item.parent || null, name, item.id);
         touch(note);
         renderDrive();
@@ -12800,6 +12876,7 @@ RemminStore.ready.then(async () => {
             okLabel: 'Delete', danger: true
         });
         if (!ok) return;
+        snapRecord('drive', note);
         if (kind === 'folder') {
             const gone = new Set([id, ...t.folders.map((f) => f.id)]);
             d.folders = d.folders.filter((f) => !gone.has(f.id));
@@ -12829,6 +12906,7 @@ RemminStore.ready.then(async () => {
     }
     // delete these files and folders (list: [{ kind, id }]; asks nothing)
     function drvDeleteNow(note, list) {
+        snapRecord('drive', note);
         const d = driveOf(note);
         const folders = list.filter((x) => x.kind === 'folder'), files = list.filter((x) => x.kind === 'file');
         const gone = new Set();
@@ -12862,6 +12940,7 @@ RemminStore.ready.then(async () => {
     function driveMoveMany(list, target) {
         const note = drvNote();
         if (!note) return;
+        snapRecord('drive', note);
         const d = driveOf(note);
         target = target || null;
         let moved = 0, blocked = false;
@@ -13015,6 +13094,7 @@ RemminStore.ready.then(async () => {
         const d = driveOf(note);
         const f = drvFile(d, id);
         if (!f) return;
+        snapRecord('drive', note);
         const mime = (/^data:([^;,]+)/.exec(out) || [])[1] || '';
         const ext = { 'video/mp4': 'mp4', 'video/webm': 'webm', 'audio/mpeg': 'mp3', 'audio/aac': 'aac', 'audio/ogg': 'ogg', 'audio/wav': 'wav', 'audio/mp4': 'm4a', 'audio/webm': 'weba',
             'image/webp': 'webp', 'image/jpeg': 'jpg', 'image/png': 'png' }[mime];
@@ -13614,10 +13694,84 @@ RemminStore.ready.then(async () => {
         if (state.prefs.mode !== 'files' || state.prefs.activeTab === 'calendar' || !drvNote() || document.querySelector('.modal.active')) return;
         const typing = e.target.closest && e.target.closest('input, textarea, [contenteditable="true"], [contenteditable=""]');
         if (typing && typing.offsetParent !== null) return;
+        if (e.clipboardData && e.clipboardData.getData('text/plain') === DRV_MARK && drvClip) { e.preventDefault(); drvPasteClip(); return; }
         const files = [...((e.clipboardData && e.clipboardData.files) || [])];
         if (!files.length) return;
         e.preventDefault();
         driveUpload(files.map((file) => ({ file, dirs: [] })));
+    });
+    /* ⧉ Copy / 📋 Paste of files and folders (also to the Workspace of another note): the copies use the same
+     * stored files, so copying costs no space */
+    const DRV_MARK = '[Remmin workspace items]';
+    let drvClip = null; // { top: [{ kind, id }], folders, files } (copies of the items and everything in the folders)
+    function drvCopySelection() {
+        const note = drvNote();
+        const items = note ? drvSelItems() : [];
+        if (!items.length) return null;
+        const d = driveOf(note);
+        const folders = [], files = [];
+        items.forEach(({ kind, id, item }) => {
+            if (kind === 'file') { files.push(item); return; }
+            const t = drvTree(d, id);
+            folders.push(item, ...t.folders);
+            files.push(...t.files);
+        });
+        drvClip = { top: items.map(({ kind, id }) => ({ kind, id })), folders: JSON.parse(JSON.stringify(folders)), files: JSON.parse(JSON.stringify(files)) };
+        return items;
+    }
+    function drvPasteClip() {
+        const note = drvNote();
+        if (!note || !drvClip) return;
+        snapRecord('drive', note);
+        const d = driveOf(note);
+        const at = drv.cwd && drvFolder(d, drv.cwd) ? drv.cwd : null;
+        const top = new Set(drvClip.top.map((x) => x.id));
+        const newId = new Map(drvClip.folders.map((f) => [f.id, uid()]));
+        const now = new Date().toISOString();
+        const placed = [];
+        // folders first (parents before children: the order of drvTree), then the files
+        drvClip.folders.forEach((f) => {
+            const parent = top.has(f.id) ? at : (newId.get(f.parent) || at);
+            const nf = { id: newId.get(f.id), name: drvUniqueName(d, parent, f.name), parent, at: now };
+            d.folders.push(nf);
+            if (top.has(f.id)) placed.push(nf.id);
+        });
+        drvClip.files.forEach((f) => {
+            const parent = top.has(f.id) ? at : (newId.get(f.parent) || at);
+            const nf = { ...f, id: uid(), name: drvUniqueName(d, parent, f.name), parent, at: now };
+            d.files.push(nf);
+            if (top.has(f.id)) placed.push(nf.id);
+        });
+        drv.sel = new Set(placed);
+        touch(note);
+        renderDrive();
+        toast(`${placed.length === 1 ? 'Pasted' : `${placed.length} items pasted`}`);
+    }
+    document.addEventListener('copy', (e) => {
+        if (state.prefs.mode !== 'files' || state.prefs.activeTab === 'calendar' || !drvNote() || document.querySelector('.modal.active')) return;
+        const typing = e.target.closest && e.target.closest('input, textarea, [contenteditable="true"], [contenteditable=""]');
+        if (typing && typing.offsetParent !== null) return;
+        const sel = window.getSelection();
+        if (sel && !sel.isCollapsed && String(sel).trim()) return; // copying text
+        const items = drvCopySelection();
+        if (!items) return;
+        e.preventDefault();
+        if (e.clipboardData) e.clipboardData.setData('text/plain', DRV_MARK);
+        toast(`${items.length === 1 ? `"${items[0].item.name}" copied` : `${items.length} items copied`}: 📋 Paste puts a copy in the open folder (also in another note)`);
+    });
+    $('driveUndo').addEventListener('click', () => { if (snapUndoRedo('drive', drvNote(), true)) renderDrive(); });
+    $('driveRedo').addEventListener('click', () => { if (snapUndoRedo('drive', drvNote(), false)) renderDrive(); });
+    $('driveCopy').addEventListener('click', () => { if (drvNote()) copyButton('Select files or folders first (click, Ctrl+click or Shift+click), then ⧉ Copy'); });
+    $('drivePaste').addEventListener('click', () => {
+        const note = drvNote();
+        if (!note) return;
+        clipboardAsTransfer().then((dt) => {
+            const text = dt ? dt.getData('text/plain') : '';
+            const files = dt ? [...dt.files] : [];
+            if (drvClip && (text === DRV_MARK || (!files.length && !text))) { drvPasteClip(); return; }
+            if (files.length) { driveUpload(files.map((file) => ({ file, dirs: [] }))); return; }
+            toast(text ? 'Text can be saved as a file with + Add → Paste text file' : 'Nothing to paste: copy files or folders first (⧉ Copy), or a file / picture in another app');
+        });
     });
 
 
@@ -14044,6 +14198,7 @@ RemminStore.ready.then(async () => {
     }
     function renderMeeting() {
         renderMeetingBar();
+        updateSnapButtons();
         const list = $('mtgList');
         if ($('meetingBoard').style.display === 'none') return;
         const note = noteById(state.currentNoteId);
@@ -14189,6 +14344,7 @@ RemminStore.ready.then(async () => {
                     const g = mtgFind(noteId, sessionId, recId);
                     if (!g || !g.rec) throw new Error('gone');
                     if (mtgPlay.recId === recId) mtgStopLine();
+                    snapRecord('meeting', g.note);
                     g.rec.src = mediaIdFor(out);
                     if (info && Number.isFinite(info.dur)) g.rec.dur = Math.round(info.dur * 100) / 100;
                     // the old text no longer fits the audio: made again
@@ -14211,6 +14367,81 @@ RemminStore.ready.then(async () => {
     });
 
     $('mtgRecBtn').addEventListener('click', () => { if (mtg.stream) stopMeeting(); else startMeeting(); });
+    // ↶ ↷: the text that came in meanwhile is kept (a piece that got its text after the change keeps it)
+    function mtgKeepText(restored, current) {
+        const have = new Map();
+        ((current && current.sessions) || []).forEach((s) => (s && s.recs || []).forEach((r) => { if (r && r.id) have.set(r.id, r); }));
+        (restored.sessions || []).forEach((s) => (s && s.recs || []).forEach((r) => {
+            const c = r && have.get(r.id);
+            if (c && c.src === r.src && c.ts && !r.ts) ['segs', 'text', 'ts', 'err'].forEach((k) => { if (c[k] !== undefined) r[k] = c[k]; else delete r[k]; });
+        }));
+        return restored;
+    }
+    function mtgUndoRedo(undo) {
+        const note = noteById(state.currentNoteId);
+        if (!note) return;
+        if (mtg.stream && mtg.noteId === note.id) { toast('Stop the recording first'); return; }
+        mtgStopLine();
+        if (snapUndoRedo('meeting', note, undo, mtgKeepText)) renderMeeting();
+    }
+    $('mtgUndo').addEventListener('click', () => mtgUndoRedo(true));
+    $('mtgRedo').addEventListener('click', () => mtgUndoRedo(false));
+    // ⧉ Copy: all the text of the recordings of this note
+    $('mtgCopyBtn').addEventListener('click', () => {
+        const note = noteById(state.currentNoteId);
+        const sessions = note && !isPrivateLocked(note) ? meetingRead(note) : [];
+        const text = sessions.map((s) => {
+            const lines = mtgRecs(s).map((r) => mtgPlain(s, r)).filter(Boolean);
+            return lines.length ? `Meeting ${mtgDay(s.start)}\n\n${lines.join('\n')}` : '';
+        }).filter(Boolean).join('\n\n');
+        if (!text) { toast('No text yet: record a meeting (or paste audio) and let it be turned into text'); return; }
+        mtgCopy(text);
+    });
+    /* 📋 Paste (or Ctrl+V): audio files, or audio copied in Remmin, become a new recording that is turned into text */
+    async function mtgPasteAudio(list) {
+        const note = noteById(state.currentNoteId);
+        if (!note || isPrivateLocked(note) || !list.length) return;
+        const session = { id: uid(), start: Date.now(), recs: [] };
+        const blobs = new Map();
+        let off = 0;
+        for (const a of list) {
+            try {
+                let src = a.src, dur = +a.duration || 0;
+                if (a.file) {
+                    src = await mediaIdForFile(a.file, (a.file.type || 'audio/webm').replace(/;\s*codecs=.*$/i, ''));
+                    const url = URL.createObjectURL(a.file);
+                    dur = await audioDuration(url);
+                    URL.revokeObjectURL(url);
+                }
+                if (!src) continue;
+                const rec = { id: uid(), off: Math.round(off * 100) / 100, dur: Math.round(dur * 100) / 100, src, text: '' };
+                if (a.file) blobs.set(rec.id, a.file);
+                session.recs.push(rec);
+                off += dur || 0;
+            } catch (_) { toast(`Could not add ${a.file ? a.file.name : 'the audio'}`); }
+        }
+        if (!session.recs.length) return;
+        snapRecord('meeting', note);
+        meetingOf(note).push(session);
+        touch(note);
+        renderMeeting();
+        toast(`${session.recs.length === 1 ? 'Audio' : `${session.recs.length} audio files`} pasted${dictateService() ? ': turning it into text…' : ''}`);
+        if (dictateService()) session.recs.forEach((r) => mtgTranscribe(note.id, session.id, r.id, blobs.get(r.id)));
+    }
+    document.addEventListener('paste', (e) => {
+        if (state.prefs.mode !== 'meeting' || state.prefs.activeTab === 'calendar' || !e.clipboardData || document.querySelector('.modal.active')) return;
+        const typing = e.target.closest && e.target.closest('input, textarea, [contenteditable="true"], [contenteditable=""]');
+        if (typing && typing.offsetParent !== null) return;
+        const files = [...(e.clipboardData.files || [])].filter((f) => /^(audio|video)\//.test(f.type));
+        const own = readClipItems(e, true).filter((x) => x.kind === 'audio' && x.src);
+        if (!files.length && !own.length) {
+            if (e.target === document.body) toast('Nothing to paste here: copy a recording or an audio file first');
+            return;
+        }
+        e.preventDefault();
+        mtgPasteAudio([...files.map((file) => ({ file })), ...own.map((x) => ({ src: x.src, duration: x.duration }))]);
+    });
+    $('mtgPasteBtn').addEventListener('click', pasteButton);
     $('mtgStatus').addEventListener('click', (e) => { if (e.target.closest('[data-act="settings"]')) openSettings('dictate'); });
     const mtgCopy = (text) => {
         if (!navigator.clipboard || !navigator.clipboard.writeText) { toast('Could not copy'); return; }
@@ -14237,6 +14468,7 @@ RemminStore.ready.then(async () => {
             if (!f) return;
             if (!f.session.names || typeof f.session.names !== 'object') f.session.names = {};
             const v = String(name).trim().slice(0, 60);
+            snapRecord('meeting', f.note);
             if (v && v !== `Speaker ${sp}`) f.session.names[sp] = v; else delete f.session.names[sp];
             touch(f.note);
             renderMeeting();
@@ -14246,6 +14478,7 @@ RemminStore.ready.then(async () => {
             f = mtgFind(note.id, sessionId);
             if (!f) return;
             if (mtgPlay.sessionId === sessionId) mtgStopLine();
+            snapRecord('meeting', f.note);
             f.note.meeting.sessions = f.note.meeting.sessions.filter((s) => !s || s.id !== sessionId);
             touch(f.note);
             renderMeeting();
@@ -14270,6 +14503,7 @@ RemminStore.ready.then(async () => {
             f = mtgFind(note.id, sessionId, recId);
             if (!f || !f.rec) return;
             if (mtgPlay.recId === recId) mtgStopLine();
+            snapRecord('meeting', f.note);
             f.session.recs = f.session.recs.filter((r) => !r || r.id !== recId);
             touch(f.note);
             renderMeeting();
@@ -16079,6 +16313,7 @@ RemminStore.ready.then(async () => {
         if (t.closest('#pjUndo')) { pjUndoRedo(true); return; }
         if (t.closest('#pjRedo')) { pjUndoRedo(false); return; }
         if (t.closest('#pjPaste')) { pjPasteButton(); return; }
+        if (t.closest('#pjCopy')) { copyButton('Select items first (drag a box around them, or Shift + click), then ⧉ Copy'); return; }
         const inCol = t.closest('.pj-col');
         if (inCol) pj.lastCol = inCol.dataset.col;
         if (t.closest('#pjAddCol')) {
@@ -18493,6 +18728,71 @@ RemminStore.ready.then(async () => {
 
     const gridHit = (grid, x, y) => grid.hit(x, y);
 
+    /* ---- 🖊 Pen in the grid: lines between the points (along the edges of the cells) ----
+     * note.gridEdges[gridKey] = { "x1,y1|x2,y2": "#colour/width" }: the two points in millionths of a unit,
+     * the width in px at 100%. Drag like the pencil: every edge you pass close to gets the colour.
+     * note.gridDots: the grid is shown as dots (its points) instead of lines. */
+    const GRID_PT = 1e6;
+    let gridLineW = (() => { let v = 4; try { v = Math.round(+localStorage.getItem('remmin-grid-line')) || 4; } catch (_) { /* default */ } return Math.min(20, Math.max(1, v)); })();
+    const gridPtKey = ([x, y]) => `${Math.round(x * GRID_PT)},${Math.round(y * GRID_PT)}`;
+    function gridEdgeKey(a, b) { const ka = gridPtKey(a), kb = gridPtKey(b); return ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`; }
+    const gridEdgePts = (key) => key.split('|').map((p) => p.split(',').map((n) => +n / GRID_PT));
+    function gridEdgeVal(v) {
+        const i = String(v).lastIndexOf('/');
+        return i > 0 ? { color: v.slice(0, i), w: Math.min(20, Math.max(1, +v.slice(i + 1) || 4)) } : { color: String(v), w: 4 };
+    }
+    const gridEdgesRead = (note, key) => (note && note.gridEdges && note.gridEdges[key || gridKey(note)]) || {};
+    function gridEdgesOf(note, key = gridKey(note)) {
+        if (!note.gridEdges || typeof note.gridEdges !== 'object') note.gridEdges = {};
+        if (!note.gridEdges[key] || typeof note.gridEdges[key] !== 'object') note.gridEdges[key] = {};
+        return note.gridEdges[key];
+    }
+    function segDist(p, a, b) {
+        const dx = b[0] - a[0], dy = b[1] - a[1];
+        const t = Math.max(0, Math.min(1, ((p.x - a[0]) * dx + (p.y - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+        return Math.hypot(p.x - (a[0] + t * dx), p.y - (a[1] + t * dy));
+    }
+    // the edge of the cell under this spot that is closest to it, when it is close enough (slack × its length)
+    function gridEdgeAt(grid, pos, slack = 0.3) {
+        const c = grid.hit(pos.x, pos.y);
+        if (!c) return null;
+        let best = null, bd = Infinity;
+        c.pts.forEach((a, i) => {
+            const b = c.pts[(i + 1) % c.pts.length];
+            const d = segDist(pos, a, b);
+            if (d < bd && d <= Math.hypot(b[0] - a[0], b[1] - a[1]) * slack) { bd = d; best = [a, b]; }
+        });
+        return best ? { key: gridEdgeKey(best[0], best[1]), a: best[0], b: best[1] } : null;
+    }
+    // the pen lines (round ends), one path per colour + width
+    function drawGridEdges(v, note, box) {
+        const edges = gridEdgesRead(note);
+        const keys = Object.keys(edges);
+        if (!keys.length) return;
+        const { g, sx, sy, ox, oy } = v;
+        const groups = new Map();
+        keys.forEach((k) => {
+            const [a, b] = gridEdgePts(k);
+            if (box && (Math.max(a[0], b[0]) < box.x0 || Math.min(a[0], b[0]) > box.x1 || Math.max(a[1], b[1]) < box.y0 || Math.min(a[1], b[1]) > box.y1)) return;
+            let list = groups.get(edges[k]);
+            if (!list) groups.set(edges[k], (list = []));
+            list.push([a, b]);
+        });
+        g.save();
+        g.lineCap = 'round';
+        groups.forEach((list, val) => {
+            const { color, w } = gridEdgeVal(val);
+            g.strokeStyle = color;
+            g.lineWidth = Math.max(1, w * sx / GRID_UNIT);
+            g.beginPath();
+            list.forEach(([a, b]) => { g.moveTo(ox + a[0] * sx, oy + a[1] * sy); g.lineTo(ox + b[0] * sx, oy + b[1] * sy); });
+            g.stroke();
+        });
+        g.restore();
+    }
+    const gridDotsOn = (note) => !!(note && note.gridDots);
+    const gridDotR = (v, cellPx) => Math.max(1.1, Math.min(3, cellPx * 0.07)) * (v.px || 1);
+
     function currentGridType(note) {
         return GRID_TYPES.includes(note && note.gridType) ? note.gridType : 'square';
     }
@@ -18589,18 +18889,36 @@ RemminStore.ready.then(async () => {
             lg.setTransform(1, 0, 0, 1, 0, 0);
             lg.clearRect(0, 0, L.width, L.height);
             lg.strokeStyle = `rgb(${ink.rgb})`;
+            lg.fillStyle = `rgb(${ink.rgb})`;
             lg.lineWidth = gridLineWidth(v);
             const lv = { ...v, g: lg };
-            for (let i = 0; i < list.length; i += 300) {
+            const dots = gridDotsOn(note);
+            if (dots) {
+                // ⁘ only the points (the corners of the cells), each once
+                const seen = new Set(), r = gridDotR(v, cellPx);
                 lg.beginPath();
-                for (let j = i; j < Math.min(i + 300, list.length); j++) tracePoly(list[j], lv);
-                lg.stroke();
+                list.forEach((c) => c.pts.forEach((pt) => {
+                    const k = gridPtKey(pt);
+                    if (seen.has(k)) return;
+                    seen.add(k);
+                    const x = v.ox + pt[0] * v.sx, y = v.oy + pt[1] * v.sy;
+                    lg.moveTo(x + r, y);
+                    lg.arc(x, y, r, 0, Math.PI * 2);
+                }));
+                lg.fill();
+            } else {
+                for (let i = 0; i < list.length; i += 300) {
+                    lg.beginPath();
+                    for (let j = i; j < Math.min(i + 300, list.length); j++) tracePoly(list[j], lv);
+                    lg.stroke();
+                }
             }
             g.save();
-            g.globalAlpha = ink.a * gridLineAlpha(cellPx);
+            g.globalAlpha = Math.min(0.6, ink.a * (dots ? 2.4 : 1)) * gridLineAlpha(cellPx);
             g.drawImage(L, 0, 0);
             g.restore();
         }
+        drawGridEdges(v, note, { x0, y0, x1, y1 });
         drawGridPickOverlay(v);
     }
 
@@ -18612,18 +18930,31 @@ RemminStore.ready.then(async () => {
 
     function paintGridCell(c, color, bg) {
         const v = mainGridView();
+        const note = noteById(state.currentNoteId);
         v.g.beginPath();
         tracePoly(c, v);
         v.g.fillStyle = color || bg;
         v.g.fill();
         const cellPx = GRID_D * GRID_UNIT * gv.s;
-        if (cellPx < GRID_LINES_MIN_PX) return;
-        v.g.save();
-        v.g.globalAlpha = gridLineAlpha(cellPx);
-        v.g.strokeStyle = gridLineColor(bg);
-        v.g.lineWidth = gridLineWidth(v);
-        v.g.stroke();
-        v.g.restore();
+        if (cellPx >= GRID_LINES_MIN_PX) {
+            v.g.save();
+            if (gridDotsOn(note)) {
+                const ink = gridLineInk(bg), r = gridDotR(v, cellPx);
+                v.g.globalAlpha = Math.min(0.6, ink.a * 2.4) * gridLineAlpha(cellPx);
+                v.g.fillStyle = `rgb(${ink.rgb})`;
+                v.g.beginPath();
+                c.pts.forEach((pt) => { const x = v.ox + pt[0] * v.sx, y = v.oy + pt[1] * v.sy; v.g.moveTo(x + r, y); v.g.arc(x, y, r, 0, Math.PI * 2); });
+                v.g.fill();
+            } else {
+                v.g.globalAlpha = gridLineAlpha(cellPx);
+                v.g.strokeStyle = gridLineColor(bg);
+                v.g.lineWidth = gridLineWidth(v);
+                v.g.stroke();
+            }
+            v.g.restore();
+        }
+        // the pen lines on its edges stay on top
+        drawGridEdges(v, note, { x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1 });
     }
 
     // the canvas is as big as the window on the grid (never stretched)
@@ -18667,6 +18998,9 @@ RemminStore.ready.then(async () => {
                 b = b ? { x0: Math.min(b.x0, c.x0), y0: Math.min(b.y0, c.y0), x1: Math.max(b.x1, c.x1), y1: Math.max(b.y1, c.y1) }
                     : { x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1 };
             });
+            Object.keys(gridEdgesRead(note)).forEach((k) => gridEdgePts(k).forEach(([x, y]) => {
+                b = b ? { x0: Math.min(b.x0, x), y0: Math.min(b.y0, y), x1: Math.max(b.x1, x), y1: Math.max(b.y1, y) } : { x0: x, y0: y, x1: x, y1: y };
+            }));
         }
         if (!b) { gv.s = 1; gv.x = 0; gv.y = 0; }
         else {
@@ -18688,6 +19022,22 @@ RemminStore.ready.then(async () => {
 
     function gridPaintAt(note, pos) {
         const grid = gridOf(note);
+        const erase = gridTool === 'eraser' || (gridStroke && gridStroke.erase);
+        // 🖊 the pen (and the eraser on a line): the edge you are on
+        if (gridTool === 'line' || gridTool === 'eraser') {
+            const edges = gridEdgesOf(note);
+            const ed = gridEdgeAt(grid, pos, gridTool === 'line' ? 0.3 : 0.2);
+            if (gridTool === 'line' || (ed && edges[ed.key])) {
+                if (!ed) return;
+                const prev = edges[ed.key];
+                const next = erase ? undefined : `${state.draw.color}/${gridLineW}`;
+                if (prev === next) return;
+                if (!gridStroke.edgeChanges.has(ed.key)) gridStroke.edgeChanges.set(ed.key, prev);
+                if (next) edges[ed.key] = next; else delete edges[ed.key];
+                applyGridView(false); // (drawn again in the next frame)
+                return;
+            }
+        }
         const c = gridHit(grid, pos.x, pos.y);
         if (!c) return;
         const cells = gridCellsOf(note);
@@ -18831,7 +19181,7 @@ RemminStore.ready.then(async () => {
         if (erase && (gridStroke || gridPickDrag || gridMarquee)) return;
         if (gridTool === 'hand' && !erase) return;
         if (gridTool === 'select' && !erase) { startGridPick(note, pos, e.altKey, e.shiftKey); return; }
-        gridStroke = { changes: new Map(), last: pos, type: gridKey(note), erase };
+        gridStroke = { changes: new Map(), edgeChanges: new Map(), last: pos, type: gridKey(note), erase };
         gridPaintAt(note, pos);
     });
     gridCanvas.addEventListener('contextmenu', (e) => e.preventDefault()); // right button = eraser
@@ -18858,7 +19208,7 @@ RemminStore.ready.then(async () => {
         const stroke = gridStroke;
         gridStroke = null;
         const note = noteById(state.currentNoteId);
-        if (!note || !stroke.changes.size) return;
+        if (!note || (!stroke.changes.size && !stroke.edgeChanges.size)) return;
         gridHistory.push(stroke);
         gridRedo = [];
         if (gridHistory.length > 100) gridHistory.shift();
@@ -18873,6 +19223,13 @@ RemminStore.ready.then(async () => {
         stroke.changes.forEach((prev, id) => {
             stroke.after.set(id, cells[id]);
             if (prev) cells[id] = prev; else delete cells[id];
+        });
+        if (!stroke.edgeChanges || !stroke.edgeChanges.size) return;
+        const edges = gridEdgesOf(note, stroke.type);
+        stroke.edgeAfter = new Map();
+        stroke.edgeChanges.forEach((prev, k) => {
+            stroke.edgeAfter.set(k, edges[k]);
+            if (prev) edges[k] = prev; else delete edges[k];
         });
     }
 
@@ -18894,6 +19251,7 @@ RemminStore.ready.then(async () => {
         gridTool = tool;
         if (tool !== 'select' && (gridPick.length || gridCopyMode)) { gridPick = []; gridCopyMode = false; renderGrid(); }
         $('gridPen').classList.toggle('active', tool === 'pen');
+        $('gridLinePen').classList.toggle('active', tool === 'line');
         $('gridEraser').classList.toggle('active', tool === 'eraser');
         $('gridSelect').classList.toggle('active', tool === 'select');
         $('gridHand').classList.toggle('active', tool === 'hand');
@@ -19292,6 +19650,9 @@ RemminStore.ready.then(async () => {
         const note = noteById(state.currentNoteId);
         if (!note || isPrivateLocked(note)) return;
         e.preventDefault();
+        gridPasteClip(note);
+    });
+    function gridPasteClip(note) {
         // put the copied colours on the cells, selected and ready to be dragged away;
         // copied from another size / shape / angle: draw it again on this grid's cells
         const key = gridKey(note);
@@ -19308,9 +19669,35 @@ RemminStore.ready.then(async () => {
         renderGrid();
         updateGridPickBar();
         toast('Pasted — drag it to where you want it');
-    });
+    }
 
     $('gridPen').addEventListener('click', () => setGridTool('pen'));
+    $('gridLinePen').addEventListener('click', () => setGridTool('line'));
+    $('gridLineSize').value = String(gridLineW);
+    $('gridLineSizeLabel').textContent = String(gridLineW);
+    $('gridLineSize').addEventListener('input', () => {
+        gridLineW = Math.min(20, Math.max(1, Math.round(+$('gridLineSize').value) || 4));
+        $('gridLineSizeLabel').textContent = String(gridLineW);
+        try { localStorage.setItem('remmin-grid-line', String(gridLineW)); } catch (_) { /* ignore */ }
+        if (gridTool !== 'line') setGridTool('line');
+    });
+    // ⁘ dots instead of lines (per note)
+    $('gridDots').addEventListener('click', () => {
+        const note = noteById(state.currentNoteId);
+        if (!note || isPrivateLocked(note)) return;
+        if (note.gridDots) delete note.gridDots; else note.gridDots = true;
+        updateGridControls(note);
+        touch(note);
+        renderGrid();
+    });
+    $('gridRedo').addEventListener('click', () => redoGrid());
+    $('gridPasteBtn').addEventListener('mousedown', (e) => e.preventDefault());
+    $('gridPasteBtn').addEventListener('click', () => {
+        const note = noteById(state.currentNoteId);
+        if (!note || isPrivateLocked(note)) return;
+        if (!gridClipboard) { toast('Nothing copied in the grid yet: select cells with ⬚, then ⧉ Copy'); return; }
+        gridPasteClip(note);
+    });
     $('gridSelect').addEventListener('click', () => setGridTool('select'));
     $('gridPickCopy').addEventListener('click', copyGridPick);
     $('gridPickDelete').addEventListener('click', deleteGridPick);
@@ -19332,6 +19719,10 @@ RemminStore.ready.then(async () => {
     });
 
     function updateGridControls(note) {
+        const dots = gridDotsOn(note);
+        $('gridDots').classList.toggle('active', dots);
+        $('gridDots').setAttribute('aria-pressed', String(dots));
+        $('gridDots').title = dots ? 'Show the grid as lines again' : 'Show the grid as dots (the points) instead of lines';
         const g = gridSettings(note);
         $('gridRotate').textContent = `⟳ ${g.rot}°`;
         $('gridRotate').title = `Turn the grid ${GRID_STEP[g.type]}° (now ${g.rot}°)`;
@@ -19370,6 +19761,10 @@ RemminStore.ready.then(async () => {
         stroke.after.forEach((value, id) => {
             if (value) cells[id] = value; else delete cells[id];
         });
+        if (stroke.edgeAfter) {
+            const edges = gridEdgesOf(note, stroke.type);
+            stroke.edgeAfter.forEach((value, k) => { if (value) edges[k] = value; else delete edges[k]; });
+        }
         gridHistory.push(stroke);
         touch(note);
         renderGrid();
@@ -19377,9 +19772,10 @@ RemminStore.ready.then(async () => {
 
     $('gridClear').addEventListener('click', async () => {
         const note = noteById(state.currentNoteId);
-        if (!note || !Object.keys(gridCellsOf(note)).length) return;
-        if (!(await askConfirm('Clear grid', 'Clear all filled cells of this grid?', 'Clear'))) return;
+        if (!note || (!Object.keys(gridCellsOf(note)).length && !Object.keys(gridEdgesRead(note)).length)) return;
+        if (!(await askConfirm('Clear grid', 'Clear all filled cells and lines of this grid?', 'Clear'))) return;
         note.grids[gridKey(note)] = {};
+        if (note.gridEdges) delete note.gridEdges[gridKey(note)];
         gridHistory = [];
         gridRedo = [];
         touch(note);
@@ -21862,9 +22258,9 @@ RemminStore.ready.then(async () => {
     // An alarm only rings if its time was at most this long ago. Older (missed)
     // alarms, e.g. when the app was closed or after a sync, are skipped silently.
     const ALARM_GRACE_MS = 10 * 60000;
-    const ALARM_MAX_SOUND_MS = 20000;
-    const ALARM_REPEAT_MS = 60 * 1000;          // ring again every minute…
-    const ALARM_GIVE_UP_MS = 2 * 60 * 60 * 1000; // …until stopped, or for at most 2 hours
+    const ALARM_MAX_SOUND_MS = 20000;            // the timer and "Test sound"
+    const ALARM_RING_MS = 60 * 1000;             // an alarm rings at most 1 minute; then, without Stop / Snooze, it snoozes by itself
+    const ALARM_GIVE_UP_MS = 2 * 60 * 60 * 1000; // a ring more than 2 hours after the alarm's time is the last one (no auto-snooze)
     const ALARM_MAX_SNOOZES = 5;                 // after the 5th snooze the alarm comes back once more: the Final Alarm (no snooze)
 
     // Mark the most recent (already passed) occurrence as handled, so changing a
@@ -21906,13 +22302,37 @@ RemminStore.ready.then(async () => {
 
             if (runtime.nextAt === null || runtime.nextAt > now) return;
 
-            // ring now, and again every minute until "Stop alarm" (or snooze) is pressed
+            // rang a minute without Stop / Snooze: it snoozes by itself (the Final Alarm and the last ring just end)
+            if (runtime.ringing) {
+                delete runtime.ringing;
+                changed = true;
+                stopAlarmSound();
+                const final = (runtime.snoozes || 0) >= ALARM_MAX_SNOOZES;
+                const title = note.title.trim() || 'Untitled';
+                if (now - runtime.nextAt > ALARM_GRACE_MS) {
+                    runtime.nextAt = null; // (the app was closed meanwhile: no late snooze)
+                } else if (final || runtime.lastRing) {
+                    runtime.nextAt = null;
+                    toast(`⏰ ${title}: the alarm stopped (not answered)`, { key: 'alarm-' + note.id });
+                } else {
+                    const minutes = Math.max(1, Number(runtime.snoozePick) || Number(note.alarmSnoozeMinutes) || 10);
+                    runtime.nextAt = now + minutes * 60000;
+                    runtime.snoozes = (runtime.snoozes || 0) + 1;
+                    const last = runtime.snoozes >= ALARM_MAX_SNOOZES;
+                    toast(`⏰ ${title}: snoozed by itself until ${formatTime(toLocalIso(new Date(runtime.nextAt)))}${last ? ' – then the Final Alarm' : ''}`, { key: 'alarm-' + note.id });
+                }
+                saveAlarms();
+                return;
+            }
+
+            // ring now, for at most a minute (Stop or Snooze ends it sooner)
             runtime.rings = (runtime.rings || 0) + 1;
-            const stillGoing = now - runtime.dueTime < ALARM_GIVE_UP_MS;
-            runtime.nextAt = stillGoing ? now + ALARM_REPEAT_MS : null;
+            runtime.lastRing = now - runtime.dueTime >= ALARM_GIVE_UP_MS;
+            runtime.ringing = true;
+            runtime.nextAt = now + ALARM_RING_MS;
             changed = true;
             saveAlarms();
-            showAlarm(note, dueTime, runtime.rings, !stillGoing, (runtime.snoozes || 0) >= ALARM_MAX_SNOOZES);
+            showAlarm(note, dueTime, runtime.rings, runtime.lastRing, (runtime.snoozes || 0) >= ALARM_MAX_SNOOZES);
         });
 
         if (changed) saveAlarms();
@@ -21923,7 +22343,7 @@ RemminStore.ready.then(async () => {
         const title = note.title.trim() || 'Untitled';
         const body = note.private ? 'Private note' : (note.content.trim().slice(0, 120) || 'Scheduled note');
         notify(`⏰ ${final ? 'Final Alarm: ' : ''}${title}`, body, 'remmin-alarm-' + note.id);
-        playAlarmSound(note, { final });
+        playAlarmSound(note, { final, ms: ALARM_RING_MS });
         const snooze = Math.max(1, Number(note.alarmSnoozeMinutes) || 10);
         // "snooze for [X ▾]": defaults to the note's snooze setting, can be changed right here
         const choices = [180, 60, 45, 30, 15, 10, 5];
@@ -21939,17 +22359,19 @@ RemminStore.ready.then(async () => {
         const runtimeNow = (readJSON(STORAGE.alarms, {}) || {})[note.id];
         const snoozesLeft = ALARM_MAX_SNOOZES - ((runtimeNow && runtimeNow.dueTime === dueTime && runtimeNow.snoozes) || 0);
         snoozeBox.append(` (${snoozesLeft} left)`);
-        snoozeBox.title = `You can snooze ${ALARM_MAX_SNOOZES} times; after that comes the Final Alarm`;
+        snoozeBox.title = `You can snooze ${ALARM_MAX_SNOOZES} times; after that comes the Final Alarm. Without Stop or Snooze it snoozes by itself after a minute`;
         const runtimeFor = () => {
             state.alarms = readJSON(STORAGE.alarms, {}) || {};
             const r = state.alarms[note.id];
             return r && r.dueTime === dueTime ? r : null;
         };
+        // the time picked here is also used when it snoozes by itself
+        snoozeSelect.addEventListener('change', () => { const r = runtimeFor(); if (r) { r.snoozePick = Number(snoozeSelect.value) || snooze; saveAlarms(); } });
         toast(`⏰ ${final ? 'Final Alarm · ' : ''}${title} – ${formatTime(toLocalIso(new Date(dueTime)))}${ring > 1 ? ` (${ring}×)` : ''}${lastRing ? ' · last reminder' : ''}`, {
             persistent: true,
             key: 'alarm-' + note.id,
             extra: final ? null : snoozeBox,
-            // × only hides it and silences this ring; the alarm comes back next minute until Stop / Snooze
+            // × only hides it and silences this ring; without Stop / Snooze it still snoozes by itself after the minute
             onClose: stopAlarmSound,
             buttons: [
                 ...(final ? [] : [{
@@ -21960,7 +22382,7 @@ RemminStore.ready.then(async () => {
                         const r = runtimeFor();
                         const minutes = Number(snoozeSelect.value) || snooze;
                         const until = Date.now() + minutes * 60000;
-                        if (r) { r.nextAt = until; r.snoozes = (r.snoozes || 0) + 1; saveAlarms(); }
+                        if (r) { r.nextAt = until; r.snoozes = (r.snoozes || 0) + 1; delete r.ringing; delete r.snoozePick; saveAlarms(); }
                         const last = r && r.snoozes >= ALARM_MAX_SNOOZES;
                         toast(`Snoozed until ${formatTime(toLocalIso(new Date(until)))}${last ? ' – then the Final Alarm' : ''}`);
                     }
@@ -21970,7 +22392,7 @@ RemminStore.ready.then(async () => {
                     onClick: () => {
                         stopAlarmSound();
                         const r = runtimeFor();
-                        if (r) { r.nextAt = null; saveAlarms(); }
+                        if (r) { r.nextAt = null; delete r.ringing; saveAlarms(); }
                     }
                 }
             ]
@@ -22030,35 +22452,36 @@ RemminStore.ready.then(async () => {
     // o.final: the Final Alarm (the title voice then says "Final Alarm" before the title)
     function playAlarmSound(note, o = {}) {
         stopAlarmSound();
-        alarmStopTimer = setTimeout(stopAlarmSound, ALARM_MAX_SOUND_MS);
+        const ms = o.ms || ALARM_MAX_SOUND_MS;
+        alarmStopTimer = setTimeout(stopAlarmSound, ms);
         let saved = RemminStore.get(ALARM_SOUND_KEY);
         // a note can have its own alarm sound (one of its audio files, or its title said aloud)
         if (note && note.alarmSound) {
             if (noteOwnSound(note)) saved = note.alarmSound;
         }
         if (saved === ALARM_TTS) {
-            speakAlarmTitle(note, 0, { intro: true, final: !!o.final, onFail: () => { if (!alarmMaster) playBeepPattern(); } });
+            speakAlarmTitle(note, 0, { intro: true, final: !!o.final, onFail: () => { if (!alarmMaster) playBeepPattern(ms); } });
             return;
         }
         if (saved) {
             const audio = alarmAudio = new Audio();
             audio.loop = true;
             setAudioSrc(audio, saved).then(() => (alarmAudio === audio ? audio.play() : null)).catch(() => {
-                if (alarmAudio === audio) { alarmAudio = null; playBeepPattern(); }
+                if (alarmAudio === audio) { alarmAudio = null; playBeepPattern(ms); }
             });
             return;
         }
-        playBeepPattern();
+        playBeepPattern(ms);
     }
 
-    function playBeepPattern() {
+    function playBeepPattern(ms = ALARM_MAX_SOUND_MS) {
         const ctx = getAudioContext();
         if (!ctx) return;
         alarmMaster = ctx.createGain();
         alarmMaster.gain.value = 0.16;
         alarmMaster.connect(ctx.destination);
         const start = ctx.currentTime + 0.05;
-        const maxSec = ALARM_MAX_SOUND_MS / 1000;
+        const maxSec = ms / 1000;
         for (let t = 0; t + ALARM_TUNE_LENGTH <= maxSec + 0.5; t += ALARM_TUNE_LENGTH) {
             ALARM_TUNE.forEach(([freq, offset, dur]) => {
                 if (t + offset + dur <= maxSec) beep(ctx, alarmMaster, freq, start + t + offset, dur);
@@ -22354,6 +22777,7 @@ RemminStore.ready.then(async () => {
     let toastTimer = null;
 
     function toast(message, action) {
+        toastSeq++;
         let host = $('toastHost');
         if (!host) {
             host = document.createElement('div');
@@ -22646,6 +23070,11 @@ RemminStore.ready.then(async () => {
                 else if (mode === 'draw') redoDraw();
                 else redoGrid();
             }
+            if ((mode === 'files' || mode === 'meeting') && state.prefs.activeTab !== 'calendar' && !modalOpen
+                && !(typing && typing.offsetParent !== null) && state.currentNoteId) {
+                e.preventDefault();
+                $(mode === 'files' ? (isUndo ? 'driveUndo' : 'driveRedo') : (isUndo ? 'mtgUndo' : 'mtgRedo')).click();
+            }
         }
         if (gridTool === 'select' && (gridPick.length || gridCopyMode) && gridPickActive()) {
             if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteGridPick(); return; }
@@ -22767,7 +23196,7 @@ RemminStore.ready.then(async () => {
         picIdsIn(note).forEach((id) => { if (state.pics[id]) pictures += sizeOfData(state.pics[id]); });
         const parts = {
             Text: len(note.html),
-            Draw: [note.strokes, note.grids, note.gridBgs, note.drawing].reduce((t, v) => t + len(v), 0),
+            Draw: [note.strokes, note.grids, note.gridBgs, note.gridEdges, note.drawing].reduce((t, v) => t + len(v), 0),
             Collage: len(note.collage),
             Project: len(note.project),
             Pictures: pictures

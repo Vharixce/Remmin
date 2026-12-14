@@ -198,6 +198,8 @@
 
                     <div class="card draw-toolbar" id="drawToolbar" style="display:none;">
                         <div class="draw-tools">
+                            <button class="tool-btn" id="toolUndo" type="button" title="Undo (Ctrl+Z)">↶</button>
+                            <button class="tool-btn" id="toolRedo" type="button" title="Redo (Ctrl+Y)">↷</button>
                             <button class="swatch" id="colorSwatch" title="Text color"></button>
                             <input type="range" id="brushSize" min="1" max="40" value="6" title="Thickness">
                             <span class="step-value" id="brushSizeLabel">6</span>
@@ -208,11 +210,10 @@
                             <button class="tool-btn" id="toolFill" title="Bucket: click an area to fill it with the current colour">🪣</button>
                             <button class="tool-btn" id="toolClear" title="Clear all">✕</button>
                             <button class="tool-btn" id="toolCanvasBg" title="Canvas background">◧</button>
-                            <button class="tool-btn" id="toolUndo" title="Undo (Ctrl+Z)">↶</button>
-                            <button class="tool-btn" id="toolRedo" type="button" title="Redo (Ctrl+Y)">↷</button>
                             <button class="tool-btn cb-zoom" type="button" id="drawZoomBtn" title="Back to 100%">100%</button>
                             <button class="tool-btn" type="button" id="drawFit" title="Show everything">⛶</button>
                             <button class="tool-btn add-btn" id="drawAddBtn" type="button" title="Add a picture or GIF (or paste / drop one)">+ Add</button>
+                            <button class="tool-btn add-btn copy-btn" type="button" id="drawCopyBtn" title="Copy what is selected (Ctrl+C): select parts with ⬚ first, or click a picture">⧉ Copy</button>
                             <button class="tool-btn add-btn paste-btn" id="drawPasteBtn" type="button" title="Paste (Ctrl+V)">📋 Paste</button>
                             <button class="tool-btn add-src" id="toolImage" title="Add a picture or GIF (or paste one with Ctrl+V)" hidden>🖼</button>
                             <button class="tool-btn add-src" id="toolGif" type="button" title="Search GIFs on KLIPY" hidden>GIF</button>
@@ -220,8 +221,7 @@
                             <button class="tool-btn mode-grid-btn" id="modeGrid" type="button" title="Grid: colour in cells on a grid (triangles, squares, hexagons, octagons)">▦ Grid</button>
                             <span class="pick-actions" id="pickActions" hidden>
                                 <span class="pick-count" id="pickCount"></span>
-                                <button class="tool-btn pick-btn" id="pickCopy" type="button" title="Make a copy (Ctrl+D)" hidden>⧉ Copy</button>
-                                <button class="tool-btn pick-btn" id="pickClip" type="button" title="Copy the selection as a picture (Ctrl+C): paste it in Text, Collage or Draw">📋 Copy</button>
+                                <button class="tool-btn pick-btn" id="pickCopy" type="button" title="Make a copy right here, then drag it (Ctrl+D)" hidden>⧉ Duplicate</button>
                                 <button class="tool-btn pick-btn pick-bg" id="pickCopyBg" type="button" aria-pressed="true" title="Copy with the background of the drawing, or without it (transparent)">▦ With background</button>
                                 <button class="tool-btn pick-btn danger" id="pickDelete" type="button" title="Delete (Delete key)">🗑 Delete</button>
                             </span>
@@ -243,6 +243,7 @@
                             <button class="tool-btn" data-cmd="insertUnorderedList" title="Bullet list (or type “- ” at the start of a line)">&bull; List</button>
                             <button class="tool-btn" data-cmd="insertOrderedList" title="Numbered list (or type “1. ” at the start of a line)">1. List</button>
                             <button class="tool-btn add-btn" id="textAddBtn" type="button" title="Add a picture, GIF, video or audio (you can also paste or drag them in)">+ Add</button>
+                            <button class="tool-btn add-btn copy-btn" type="button" id="textCopyBtn" title="Copy what is selected (Ctrl+C): text, pictures, videos or audio">⧉ Copy</button>
                             <button class="tool-btn add-btn paste-btn" id="textPasteBtn" type="button" title="Paste (Ctrl+V)">📋 Paste</button>
                             <button class="tool-btn add-src" id="insertImageBtn" title="Insert image or GIF (you can also paste or drag images in)" hidden>🖼 Image</button>
                             <button class="tool-btn add-src" id="insertGifBtn" type="button" title="Search GIFs on KLIPY" hidden>GIF</button>
@@ -266,6 +267,8 @@
 
                     <div class="card draw-toolbar text-toolbar collage-toolbar" id="collageToolbar" style="display:none;">
                         <div class="draw-tools">
+                            <button class="tool-btn" type="button" id="cbUndo" title="Undo (Ctrl+Z)" disabled>↶</button>
+                            <button class="tool-btn" type="button" id="cbRedo" title="Redo (Ctrl+Y)" disabled>↷</button>
                             <button class="tool-btn active" type="button" data-cb-tool="select" title="Select and move (V) – drag on the board to select several things">↖</button>
                             <button class="tool-btn" type="button" data-cb-tool="hand" title="Move the board (H) – or drag with the middle mouse button / hold Space">✋</button>
                             <button class="tool-btn" type="button" data-cb-tool="sticky" title="Sticky note (N) – or double-click on the board">🗒 Sticky</button>
@@ -273,6 +276,7 @@
                             <button class="tool-btn" type="button" data-cb-tool="frame" title="Frame (F) – click, or drag to choose its size. Things inside move with it">▭ Frame</button>
                             <button class="tool-btn" type="button" data-cb-tool="arrow" title="Arrow (A) – drag from one thing to another">↗ Arrow</button>
                             <button class="tool-btn add-btn" type="button" id="cbAddBtn" title="Add a picture, GIF, video or audio (you can also paste or drop them on the board)">+ Add</button>
+                            <button class="tool-btn add-btn copy-btn" type="button" id="cbCopyBtn" title="Copy what is selected (Ctrl+C): sticky notes, texts, pictures… or the text you selected">⧉ Copy</button>
                             <button class="tool-btn add-btn paste-btn" type="button" id="cbPasteBtn" title="Paste (Ctrl+V)">📋 Paste</button>
                             <button class="tool-btn add-src" type="button" id="cbImageBtn" title="Add pictures or GIFs (you can also paste or drop them on the board)" hidden>🖼 Image</button>
                             <button class="tool-btn add-src" type="button" id="cbGifBtn" title="Search GIFs on KLIPY" hidden>GIF</button>
@@ -296,18 +300,14 @@
                             <button class="tool-btn" type="button" id="cbBack" title="Send to back" disabled>⤓</button>
                             <button class="tool-btn danger" type="button" id="cbDelete" title="Delete (Delete key)" disabled>🗑</button>
                             </span>
-                            <button class="tool-btn" type="button" id="cbUndo" title="Undo (Ctrl+Z)" disabled>↶</button>
-                            <button class="tool-btn" type="button" id="cbRedo" title="Redo (Ctrl+Y)" disabled>↷</button>
                             <button class="tool-btn cb-zoom" type="button" id="cbZoom" title="Back to 100%">100%</button>
                             <button class="tool-btn" type="button" id="cbFit" title="Show everything">⛶</button>
-                            <span class="tool-divider" aria-hidden="true">|</span>
                             <button class="swatch" type="button" id="cbInkColor" title="Pen colour"></button>
                             <input type="range" id="cbInkSize" min="1" max="40" value="6" title="Thickness of the pen and eraser">
                             <span class="step-value" id="cbInkSizeLabel">6</span>
                             <button class="tool-btn" type="button" data-cb-tool="pen" title="Pen (P) – draw on the board; lines move and zoom with it">✎</button>
                             <button class="tool-btn" type="button" data-cb-tool="eraser" title="Eraser (E) – takes away drawn lines you touch">⌫</button>
                             <button class="tool-btn" type="button" data-cb-tool="fill" title="Bucket (B) – click inside a drawn shape to fill it with the pen colour, or on a line, sticky note, frame, text or arrow to colour it">🪣</button>
-                            <span class="tool-divider" aria-hidden="true">|</span>
                             <button class="tool-btn marker-btn" type="button" data-cb-tool="marker" title="Marker (M) – drag over the text of a sticky note or text to give it the marker colour (the colour: the button next to it)">🖍</button>
                             <button class="tool-btn hilite-btn" type="button" id="cbMarkerColorBtn" title="Colour of the marker"><span class="hilite-ico">ab</span><span class="hilite-caret">▾</span></button>
                         </div>
@@ -315,11 +315,16 @@
 
                     <div class="card draw-toolbar" id="gridToolbar" style="display:none;">
                         <div class="draw-tools">
+                            <button class="tool-btn" type="button" id="gridUndo" title="Undo (Ctrl+Z)">↶</button>
+                            <button class="tool-btn" type="button" id="gridRedo" title="Redo (Ctrl+Y)">↷</button>
                             <button class="swatch" id="gridColorSwatch" title="Color"></button>
-                            <button class="tool-btn" id="gridSelect" title="Select: drag a box around coloured cells, then move, copy (Ctrl+D or Alt+drag) or delete them">⬚</button>
+                            <button class="tool-btn" id="gridSelect" title="Select: drag a box around coloured cells, then move, copy (Ctrl+C / Ctrl+D or Alt+drag) or delete them">⬚</button>
                             <button class="tool-btn" id="gridHand" type="button" title="Move the grid – or drag with the middle mouse button / hold Space">✋</button>
-                            <button class="tool-btn active" id="gridPen" title="Fill cells">✎</button>
-                            <button class="tool-btn" id="gridEraser" title="Erase cells">⌫</button>
+                            <button class="tool-btn active" id="gridPen" title="Pencil: fill cells">✏️</button>
+                            <button class="tool-btn" id="gridLinePen" type="button" title="Pen: draw lines between the points (along the edges of the cells) – the thickness: the slider next to it">🖊</button>
+                            <input type="range" id="gridLineSize" min="1" max="20" value="4" title="Thickness of the pen lines">
+                            <span class="step-value" id="gridLineSizeLabel">4</span>
+                            <button class="tool-btn" id="gridEraser" title="Eraser: erase cells – on a line it erases the line (the right mouse button erases too)">⌫</button>
                             <select id="gridType" class="folder-select grid-type" title="Grid shape">
                                 <option value="triangle">Triangles</option>
                                 <option value="square">Squares</option>
@@ -327,15 +332,17 @@
                                 <option value="octagon">Octagons</option>
                             </select>
                             <button class="tool-btn grid-rotate" id="gridRotate" type="button" title="Turn the grid 45°">⟳ 0°</button>
-                            <button class="tool-btn" id="gridUndo" title="Undo">↶</button>
+                            <button class="tool-btn grid-dots" id="gridDots" type="button" aria-pressed="false" title="Show the grid as dots (the points) instead of lines">⁘ Dots</button>
                             <button class="tool-btn" id="gridClear" title="Clear grid">✕</button>
                             <button class="tool-btn" id="gridBg" title="Background">◧</button>
                             <button class="tool-btn cb-zoom" type="button" id="gridZoomBtn" title="Back to 100%">100%</button>
                             <button class="tool-btn" type="button" id="gridFit" title="Show everything">⛶</button>
+                            <button class="tool-btn add-btn copy-btn" type="button" id="gridCopyBtn" title="Copy the selected cells (Ctrl+C): select them with ⬚ first">⧉ Copy</button>
+                            <button class="tool-btn add-btn paste-btn" type="button" id="gridPasteBtn" title="Paste the copied cells (Ctrl+V), then drag them">📋 Paste</button>
                             <button class="tool-btn mode-grid-btn" id="gridBack" type="button" title="Back to Draw">✎ Draw</button>
                             <span class="pick-actions" id="gridPickActions" hidden>
                                 <span class="pick-count" id="gridPickCount"></span>
-                                <button class="tool-btn pick-btn" id="gridPickCopy" type="button" title="Make a copy, then drag it (Ctrl+D)" hidden>⧉ Copy</button>
+                                <button class="tool-btn pick-btn" id="gridPickCopy" type="button" title="Make a copy right here, then drag it (Ctrl+D)" hidden>⧉ Duplicate</button>
                                 <button class="tool-btn pick-btn danger" id="gridPickDelete" type="button" title="Delete (Delete key)">🗑 Delete</button>
                             </span>
                         </div>
@@ -348,6 +355,10 @@
                                 <div class="drive-path" id="drivePath"></div>
                                 <span class="drive-info" id="driveInfo"></span>
                                 <span class="drive-btns">
+                                    <button class="tool-btn" type="button" id="driveUndo" title="Undo (Ctrl+Z)" disabled>↶</button>
+                                    <button class="tool-btn" type="button" id="driveRedo" title="Redo (Ctrl+Y)" disabled>↷</button>
+                                    <button class="tool-btn" type="button" id="driveCopy" title="Copy the selected files and folders (Ctrl+C)">⧉ Copy</button>
+                                    <button class="tool-btn" type="button" id="drivePaste" title="Paste (Ctrl+V): files and folders you copied, or files / pictures from the clipboard">📋 Paste</button>
                                     <button class="tool-btn add-btn" type="button" id="driveAddBtn" title="Add a picture, GIF, video, audio or text file – or film a video right away">+ Add</button>
                                     <button class="tool-btn add-btn" type="button" id="driveAddTabBtn" title="Add a tab to this note: Text, Collage, Draw, Project or Transcribe (it is saved in the Workspace)">+ Add Tab</button>
                                     <button class="tool-btn" type="button" id="driveNewFolder" title="Make a folder here">📁 New folder</button>
@@ -363,6 +374,12 @@
                             <div class="mtg-bar">
                                 <button class="mtg-rec-btn" type="button" id="mtgRecBtn">● Start Meeting Recording</button>
                                 <span class="mtg-status" id="mtgStatus"></span>
+                                <span class="mtg-tools">
+                                    <button class="tool-btn" type="button" id="mtgUndo" title="Undo (Ctrl+Z)" disabled>↶</button>
+                                    <button class="tool-btn" type="button" id="mtgRedo" title="Redo (Ctrl+Y)" disabled>↷</button>
+                                    <button class="tool-btn" type="button" id="mtgCopyBtn" title="Copy all the text of the recordings (Ctrl+C)">⧉ Copy</button>
+                                    <button class="tool-btn" type="button" id="mtgPasteBtn" title="Paste audio (Ctrl+V): a recording or audio file, which is then turned into text">📋 Paste</button>
+                                </span>
                             </div>
                             <div class="mtg-list" id="mtgList"></div>
                         </div>
@@ -370,6 +387,7 @@
                             <div class="pj-bar">
                                 <button class="tool-btn" type="button" id="pjUndo" title="Undo (Ctrl+Z)" disabled>↶</button>
                                 <button class="tool-btn" type="button" id="pjRedo" title="Redo (Ctrl+Y)" disabled>↷</button>
+                                <button class="tool-btn" type="button" id="pjCopy" title="Copy the selected items (Ctrl+C)">⧉ Copy</button>
                                 <button class="tool-btn" type="button" id="pjPaste" title="Paste items (Ctrl+V): after the selected item, or in the column you clicked last">📋 Paste</button>
                                 <span class="pj-sel-count" id="pjSelCount"></span>
                                 <span class="pj-tip">Click an item to edit it · drag a box around items (or Shift + click) to select them: Copy / Cut show above them · right-click a dropdown option, tag or person to copy it · 🏷 / 👤 / ▾ on an item (or drag from the boxes on the right): give it a tag, person or dropdown · drag items between columns (on a phone: drag the ⠿ grip) · double-click a name to rename it</span>

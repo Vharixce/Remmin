@@ -365,10 +365,12 @@ RemminStore.ready.then(async () => {
         ...[...PAL_FOLDER[0].slice(2), ...PAL_FOLDER[1].slice(2)].map((c, i) => [c, HUES[i]]),
         ...PAL_TEXT[0].slice(2).map((c, i) => [c, `Light ${['red', 'orange', 'yellow', 'green', 'cyan', 'azure', 'blue', 'violet', 'rose'][i]}`])
     ]);
-    // text background (marker / highlight) colours in Text and Collage: ∅ = no background, then the drawing colours
-    const PAL_HILITE = PAL_DRAW.map((row, r) => [r ? null : '', ...row]);
-    const DEFAULT_HILITE = '#ffff00'; // yellow, like the highlighter in Word
-    const HILITE_SET = new Set(PAL_DRAW.flat());
+    // text background (marker / highlight) colours in Text and Collage: the same set as the text colours (∅ = no background)
+    const PAL_HILITE = PAL_TEXT;
+    const DEFAULT_HILITE = '#ffff66'; // light yellow, like the highlighter in Word
+    const HILITE_PICK = new Set(PAL_TEXT.flat().filter(Boolean));
+    // backgrounds that are kept in the text: these, and the drawing colours the first marker version used
+    const HILITE_SET = new Set([...HILITE_PICK, ...PAL_DRAW.flat()]);
     const colorName = (c, none = 'No colour') => (c ? COLOR_NAMES.get(String(c).toLowerCase()) || c : none);
     // [color, name] of the drawing colours, row by row
     const PALETTE_NAMED = PAL_DRAW.flat().map((c) => [c, colorName(c)]);
@@ -4593,7 +4595,7 @@ RemminStore.ready.then(async () => {
      * "ab ▾": select text, pick a colour → the text gets that background (∅ takes it away); it is also the Marker colour.
      * 🖍 Marker: drag over text, and when you let go it gets the marker colour. */
     let hiliteColor = (() => {
-        try { const c = localStorage.getItem('remmin-hilite'); return c === '' || HILITE_SET.has(c) ? c : DEFAULT_HILITE; } catch (_) { return DEFAULT_HILITE; }
+        try { const c = localStorage.getItem('remmin-hilite'); return c === '' || HILITE_PICK.has(c) ? c : DEFAULT_HILITE; } catch (_) { return DEFAULT_HILITE; }
     })();
     function showHiliteColor() {
         document.querySelectorAll('.hilite-btn, .marker-btn').forEach((b) => b.style.setProperty('--hl', hiliteColor || 'transparent'));
@@ -4623,7 +4625,7 @@ RemminStore.ready.then(async () => {
         s.addRange(r);
     }
     function pickHilite(anchor, onPick) {
-        pickColor(anchor, 'Text background (marker)', PAL_HILITE, 'pal-draw pal-hilite', hiliteColor, (c) => { setHiliteColor(c); if (onPick) onPick(c); });
+        pickColor(anchor, 'Text background (marker)', PAL_HILITE, 'pal-hilite', hiliteColor, (c) => { setHiliteColor(c); if (onPick) onPick(c); });
     }
     // picking a colour keeps the text selected (the menu does not take the focus)
     menuEl.addEventListener('mousedown', (e) => { if (e.target.closest('[data-bg]')) e.preventDefault(); });

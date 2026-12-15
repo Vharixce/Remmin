@@ -8645,10 +8645,10 @@ RemminStore.ready.then(async () => {
               `<button type="button" class="cal-panel-btn${monthQuick() ? '' : ' active'}" data-panel="day" aria-pressed="${!monthQuick()}">Day overview</button>` +
               `<button type="button" class="cal-panel-btn${monthQuick() ? ' active' : ''}" data-panel="quick" aria-pressed="${monthQuick()}">Quick overview</button></div>`
             : '';
-        const head = `<div class="calendar-day-head"><div class="calendar-day-label"><div class="calendar-day-title">${label}</div>${toggle}</div>` +
+        const head = `<div class="calendar-day-head"><div class="calendar-day-label"><div class="calendar-day-title">${label}</div></div>` +
             `<div class="calendar-day-buttons">` +
             `<button class="btn calendar-pick-note" id="calendarPickNote" type="button" title="Put an existing note on this day">Add existing</button>` +
-            `<button class="btn btn-primary calendar-add-note" id="calendarAddNote" type="button" title="New note on this day">+ Note</button></div></div>`;
+            `<button class="btn btn-primary calendar-add-note" id="calendarAddNote" type="button" title="New note on this day">+ Note</button></div>${toggle}</div>`;
         host.innerHTML = head;
         const holidayHtml = holidays.map((h) => `<div class="holiday-item">
                     <div class="holiday-name">${escapeHtml(h.name)}${h.locals.length ? ` <span class="holiday-local">${escapeHtml(h.locals.join(' / '))}</span>` : ''}</div>

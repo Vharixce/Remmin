@@ -12074,6 +12074,31 @@ RemminStore.ready.then(async () => {
         const id = note && note.winActive && note.winActive[type];
         return wins.find((w) => w.id === id) || wins[0] || null;
     }
+    /* the Workspace folder a window is in (null: the top): note.drive.winIn = { window id: folder id }. It is kept with
+     * the folders, so ↶ ↷ in the Workspace also put moved windows back */
+    function winParent(note, id) {
+        const p = note && note.drive && note.drive.winIn && typeof note.drive.winIn === 'object' ? note.drive.winIn[id] : null;
+        return p && drvFolder(driveRead(note), p) ? p : null;
+    }
+    function winSetParent(note, id, folder) {
+        const d = driveOf(note);
+        if (!d.winIn || typeof d.winIn !== 'object') d.winIn = {};
+        if (folder) d.winIn[id] = folder; else delete d.winIn[id];
+    }
+    // the windows in this folder and in its sub-folders
+    function winsInFolder(note, folder) {
+        const d = driveRead(note);
+        const ids = new Set([folder, ...drvTree(d, folder).folders.map((f) => f.id)]);
+        return winsOf(note).filter((w) => ids.has(winParent(note, w.id)));
+    }
+    /* for ↶ ↷ in the Workspace (while the app is open), "note id:window id" → …
+     * winGone: the deleted windows with their content; winPlaced: a mark of the content of windows that were pasted or
+     * brought back: only those can be taken away again by ↶ ↷, and only when nothing was changed in them since */
+    const winGone = new Map(), winPlaced = new Map();
+    const winMark = (note, win) => {
+        const act = activeWin(note, win.type);
+        return mediaHash(JSON.stringify(picsOut(act && act.id === win.id ? winTake(note, win.type) : (win.data || {}))));
+    };
     function syncWindowKinds(note) {
         note.windows = ALL_WINDOWS.filter((t) => note.wins.some((w) => w.type === t));
     }
@@ -12232,11 +12257,14 @@ RemminStore.ready.then(async () => {
         const hadKind = winsOf(note).some((w) => w.type === type);
         const wins = winsFor(note);
         const win = { id: uid(), type, name, at: new Date().toISOString() };
+        // made in the Workspace: in the folder that is open there
+        const folder = state.prefs.mode === 'files' && drv.noteId === note.id ? drv.cwd : null;
         // the first of its kind uses what is in the note (also what an earlier removed window left there);
         // another one starts empty
         if (hadKind) win.data = {};
         wins.push(win);
         if (!hadKind) note.winActive[type] = win.id;
+        if (folder) winSetParent(note, win.id, folder);
         syncWindowKinds(note);
         touch(note);
         openWin(win.id);
@@ -12247,6 +12275,7 @@ RemminStore.ready.then(async () => {
         if (!win || isPrivateLocked(note)) return;
         const name = await askWinName(`Rename ${WINDOW_INFO[win.type][0]} window`, win.name, 'Rename');
         if (!name || name === win.name) return;
+        snapRecord('drive', note);
         const w = winsFor(note).find((x) => x.id === id);
         if (!w) return;
         w.name = name;
@@ -12270,6 +12299,9 @@ RemminStore.ready.then(async () => {
             const wins = winsFor(note);
             if (!wins.some((w) => w.id === win.id)) return;
             const isActive = activeWin(note, win.type).id === win.id;
+            const { id, type, name, at } = win;
+            winGone.set(`${note.id}:${id}`, { id, type, name, at, data: isActive ? winTake(note, type) : ((wins.find((w) => w.id === id) || {}).data || {}) });
+            if (note.drive && note.drive.winIn) delete note.drive.winIn[id];
             note.wins = wins.filter((w) => w.id !== win.id);
             if (isActive) {
                 // the content in the note goes; another window of this kind (if any) takes its place
@@ -12295,39 +12327,70 @@ RemminStore.ready.then(async () => {
             return { type: w.type, name: w.name, data: winCopy(act && act.id === w.id ? winTake(note, w.type) : (w.data || {})) };
         });
     }
-    /* put copied windows in this note as new windows → { ids, anyActive } (anyActive: content in the note itself
-     * changed, so the editor must be shown again) */
+    /* put this window ({ id, type, name, at }) with its content in the note → true when content in the note itself
+     * changed, so the editor must be shown again */
+    function winPlace(note, win, data) {
+        const { type } = win;
+        const wins = winsFor(note);
+        const first = !wins.some((w) => w.type === type);
+        wins.push(win);
+        if (!first) win.data = data;
+        else {
+            // the first of its kind: its content is in the note itself
+            note.winActive[type] = win.id;
+            // (what an earlier version left in the note without a window is kept, in a window of its own)
+            if (!winIsEmpty(note, win)) wins.push({ id: uid(), type, name: WINDOW_INFO[type][0], at: win.at, data: winTake(note, type) });
+            winPut(note, type, data);
+            if (type === 'collage') cbViews.delete(note.id);
+            if (type === 'draw') { drawViews.delete(note.id); gridViews.delete(note.id); }
+            if (type === 'meeting') snapHist.delete(`meeting:${note.id}`);
+        }
+        winPlaced.set(`${note.id}:${win.id}`, winMark(note, win));
+        return first;
+    }
+    /* put copied windows in this note as new windows (list: [{ type, name, data, to: folder id }]) → { ids, anyActive } */
     function winsPasteNow(note, list) {
         const res = { ids: [], anyActive: false };
         flushEditor();
         const now = new Date().toISOString();
-        list.forEach(({ type, name, data }) => {
-            const wins = winsFor(note);
-            const taken = new Set(wins.map((w) => w.name.toLowerCase()));
+        list.forEach(({ type, name, data, to }) => {
+            const taken = new Set(winsFor(note).map((w) => w.name.toLowerCase()));
             let free = name;
             for (let i = 2; taken.has(free.toLowerCase()); i++) free = `${name} (${i})`;
-            const win = { id: uid(), type, name: free, at: now };
             const copy = winCopy(data);
-            // a recording keeps its own ids: both copies can be in the same note
+            // a recording gets its own ids: both copies can be in the same note
             if (type === 'meeting' && copy.meeting && Array.isArray(copy.meeting.sessions)) {
                 copy.meeting.sessions.forEach((s) => { if (s) { s.id = uid(); (Array.isArray(s.recs) ? s.recs : []).forEach((r) => { if (r) r.id = uid(); }); } });
             }
-            const first = !wins.some((w) => w.type === type);
-            wins.push(win);
+            const win = { id: uid(), type, name: free, at: now };
+            if (winPlace(note, win, copy)) res.anyActive = true;
+            if (to) winSetParent(note, win.id, to);
             res.ids.push(win.id);
-            if (!first) { win.data = copy; return; }
-            // the first of its kind: its content is in the note itself
-            note.winActive[type] = win.id;
-            // (what an earlier version left in the note without a window is kept, in a window of its own)
-            if (!winIsEmpty(note, win)) wins.push({ id: uid(), type, name: WINDOW_INFO[type][0], at: now, data: winTake(note, type) });
-            winPut(note, type, copy);
-            if (type === 'collage') cbViews.delete(note.id);
-            if (type === 'draw') { drawViews.delete(note.id); gridViews.delete(note.id); }
-            if (type === 'meeting') snapHist.delete(`meeting:${note.id}`);
-            res.anyActive = true;
         });
         syncWindowKinds(note);
         return res;
+    }
+    /* ↶ ↷ in the Workspace: the windows as they were then (list: [[id, name]]); the folders are back already */
+    function winsRestore(note, list) {
+        const then = new Map(list);
+        const extra = winsOf(note).filter((w) => !then.has(w.id) && winPlaced.has(`${note.id}:${w.id}`));
+        const same = extra.filter((w) => winPlaced.get(`${note.id}:${w.id}`) === winMark(note, w));
+        const places = note.drive && note.drive.winIn ? { ...note.drive.winIn } : {};
+        const res = winsDeleteNow(note, same.map((w) => w.id));
+        let changed = same.length > 0;
+        then.forEach((name, id) => {
+            const gone = winById(note, id) ? null : winGone.get(`${note.id}:${id}`);
+            if (gone) {
+                if (winPlace(note, { id, type: gone.type, name, at: gone.at }, gone.data)) res.anyActive = true;
+                if (places[id]) winSetParent(note, id, places[id]);
+                changed = true;
+            }
+            const w = winById(note, id);
+            if (w && w.name !== name) { winsFor(note).find((x) => x.id === id).name = name; changed = true; }
+        });
+        if (changed) { syncWindowKinds(note); afterRemoveWins(res); }
+        const kept = extra.filter((w) => !same.includes(w));
+        if (kept.length) toast(`${kept.map((w) => `"${w.name}"`).join(', ')} ${kept.length === 1 ? 'stays' : 'stay'}: changed after pasting`);
     }
     function afterRemoveWins({ wasShown, anyActive }) {
         if (wasShown) state.prefs.mode = 'files';
@@ -12341,6 +12404,7 @@ RemminStore.ready.then(async () => {
         if (!win || isPrivateLocked(note)) return;
         const ok = await askDialog({ title: `Delete the window "${win.name}"?`, message: `This ${WINDOW_INFO[win.type][0]} window and everything in it is deleted from this note.`, okLabel: 'Delete', danger: true });
         if (!ok || noteById(state.currentNoteId) !== note) return;
+        snapRecord('drive', note);
         afterRemoveWins(winsDeleteNow(note, [id]));
         toast(`"${win.name}" deleted`);
     }
@@ -12353,6 +12417,7 @@ RemminStore.ready.then(async () => {
             ...(openTabs(note).includes(id) ? [{ label: 'Close the tab (stays in the Workspace)', icon: '▭', run: () => closeTab(id) }] : []),
             { label: 'Copy (paste it in any Workspace)', icon: '⧉', run: () => drvCopyNow([win], []) },
             { label: 'Rename', icon: '✎', run: () => renameWindow(id) },
+            ...drvMoveAction('Move to…', [drvWinItem(note, win)]),
             { label: 'Delete this window', icon: '🗑', danger: true, run: () => removeWindow(id) }
         ];
     }
@@ -12445,7 +12510,8 @@ RemminStore.ready.then(async () => {
     $('modeMeeting').addEventListener('click', () => setMode('meeting'));
 
     /* ---------------- 🗂 Workspace: folders and files of any kind in a note ----------------
-     * note.drive = { folders: [{ id, name, parent, at }], files: [{ id, name, parent, src: 'media:…', size, type, at }] }
+     * note.drive = { folders: [{ id, name, parent, at }], files: [{ id, name, parent, src: 'media:…', size, type, at }],
+     *                winIn: { window id: folder id } } (the windows that are in a folder, see winParent)
      *   parent: the folder it is in (null = the top). A file is stored once in the media store (like a video),
      *   so it is saved and synced with the note. Upload with the button, by dropping files or folders on the
      *   window, or with Ctrl+V; drag an item onto a folder (or a folder in the path above) to move it. */
@@ -12458,7 +12524,11 @@ RemminStore.ready.then(async () => {
         if (!h) snapHist.set(k, (h = { undo: [], redo: [] }));
         return h;
     }
-    const snapOf = (note, field) => JSON.stringify(note[field] === undefined ? null : note[field]);
+    // (the Workspace: also which windows there are, see winsRestore)
+    const snapOf = (note, field) => {
+        const v = note[field] === undefined ? null : note[field];
+        return JSON.stringify(field === 'drive' ? { drive: v, wins: winsOf(note).map((w) => [w.id, w.name]) } : v);
+    };
     function snapRecord(field, note) {
         if (!note) return;
         const h = snapStack(field, note);
@@ -12479,8 +12549,11 @@ RemminStore.ready.then(async () => {
         if (!from.length) { updateSnapButtons(); toast(undo ? 'Nothing to undo' : 'Nothing to redo'); return false; }
         to.push(now);
         let v = JSON.parse(from.pop());
+        const wins = field === 'drive' ? v.wins : null;
+        if (wins) v = v.drive;
         if (merge && v) v = merge(v, note[field]);
         if (v === null) delete note[field]; else note[field] = v;
+        if (wins) winsRestore(note, wins);
         touch(note);
         updateSnapButtons();
         return true;
@@ -12569,6 +12642,13 @@ RemminStore.ready.then(async () => {
     }
     // the size of a folder: everything in it
     const drvFolderSize = (d, id) => drvTree(d, id).files.reduce((t, x) => t + drvSize(x), 0);
+    // the windows have no size: sorted by size they go per kind
+    function drvSortedWins(list) {
+        const { key, dir } = drvSort();
+        const by = key === 'added' ? (a, b) => (new Date(a.at) - new Date(b.at)) || 0
+            : key === 'size' ? (a, b) => ALL_WINDOWS.indexOf(a.type) - ALL_WINDOWS.indexOf(b.type) : drvByName;
+        return list.slice().sort((a, b) => dir * by(a, b) || drvByName(a, b));
+    }
     function drvSorted(list, d, kind) {
         const { key, dir } = drvSort();
         const val = (x) => (key === 'size' ? (kind === 'folder' ? drvFolderSize(d, x.id) : drvSize(x))
@@ -12704,14 +12784,14 @@ RemminStore.ready.then(async () => {
             '<button type="button" class="drive-act danger" data-act="delete" title="Delete" aria-label="Delete">🗑</button>' +
             '<button type="button" class="drive-act" data-act="more" title="More" aria-label="More">⋯</button></span>';
         // (only what is in this folder stays selected)
-        const shown = new Set([...folders, ...files, ...(drv.cwd ? [] : winsOf(note))].map((x) => x.id));
+        const shown = new Set([...folders, ...files, ...winsOf(note).filter((w) => winParent(note, w.id) === drv.cwd)].map((x) => x.id));
         drv.sel.forEach((id) => { if (!shown.has(id)) drv.sel.delete(id); });
         const sel = (id) => (drv.sel.has(id) ? ' selected' : '');
-        // the windows of the note: at the top of the Workspace, in their colour
+        // the windows in this folder: above the folders and files, in their colour
         const tabIds = openTabs(note);
-        const winRows = drv.cwd ? [] : winsOf(note).map((w) => {
+        const winRows = drvSortedWins(winsOf(note).filter((w) => winParent(note, w.id) === drv.cwd)).map((w) => {
             const state2 = [tabIds.includes(w.id) && 'open', winIsEmpty(note, w) && 'Empty'].filter(Boolean).join(', ');
-            return `<div class="drive-item is-win${sel(w.id)}" data-kind="win" data-id="${w.id}" style="--win-bg:${WINDOW_COLORS[w.type]}" title="${openTip} as a tab – right-click for more">` +
+            return `<div class="drive-item is-win${sel(w.id)}" draggable="true" data-kind="win" data-id="${w.id}" style="--win-bg:${WINDOW_COLORS[w.type]}" title="${openTip} as a tab – drag to move – right-click for more">` +
                 `<span class="drive-icon">${WINDOW_INFO[w.type][1]}</span>` +
                 `<span class="drive-name"><span class="drive-fname">${escapeHtml(w.name)}</span>${state2 ? ` <span class="drive-dim">(${state2})</span>` : ''}</span>` +
                 `<span class="drive-size">${WINDOW_INFO[w.type][0]} window</span><span class="drive-date">${drvDate(w.at)}</span>` +
@@ -12723,7 +12803,8 @@ RemminStore.ready.then(async () => {
             ...winRows,
             ...folders.map((f) => {
                 const t = drvTree(d, f.id);
-                const n = d.folders.filter((x) => x.parent === f.id).length + d.files.filter((x) => x.parent === f.id).length;
+                const n = d.folders.filter((x) => x.parent === f.id).length + d.files.filter((x) => x.parent === f.id).length
+                    + winsOf(note).filter((w) => winParent(note, w.id) === f.id).length;
                 return `<div class="drive-item is-folder${sel(f.id)}" draggable="true" data-kind="folder" data-id="${f.id}" title="${openTip} – drag to move">` +
                     `<span class="drive-icon">📁</span><span class="drive-name">${escapeHtml(f.name)}</span>` +
                     `<span class="drive-size">${n === 1 ? '1 item' : `${n} items`}${t.files.length ? ` · ${fmtSize(t.files.reduce((s, x) => s + drvSize(x), 0))}` : ''}</span>` +
@@ -12944,22 +13025,17 @@ RemminStore.ready.then(async () => {
         const item = kind === 'folder' ? drvFolder(d, id) : drvFile(d, id);
         if (!item) return;
         const t = kind === 'folder' ? drvTree(d, id) : null;
+        const inside = t ? [[winsInFolder(note, id).length, 'window'], [t.files.length, 'file'], [t.folders.length, 'folder']]
+            .filter(([n]) => n).map(([n, word]) => `${n} ${word}${n === 1 ? '' : 's'}`).join(', ') : '';
         const ok = await askDialog({
             title: `Delete "${item.name}"?`,
             message: kind === 'folder'
-                ? (t.files.length || t.folders.length ? `The folder and everything in it (${t.files.length} file${t.files.length === 1 ? '' : 's'}${t.folders.length ? `, ${t.folders.length} folder${t.folders.length === 1 ? '' : 's'}` : ''}) is deleted.` : 'The empty folder is deleted.')
+                ? (inside ? `The folder and everything in it (${inside}) is deleted.` : 'The empty folder is deleted.')
                 : 'The file is deleted from this note.',
             okLabel: 'Delete', danger: true
         });
-        if (!ok) return;
-        snapRecord('drive', note);
-        if (kind === 'folder') {
-            const gone = new Set([id, ...t.folders.map((f) => f.id)]);
-            d.folders = d.folders.filter((f) => !gone.has(f.id));
-            d.files = d.files.filter((f) => !gone.has(f.parent || null));
-        } else d.files = d.files.filter((f) => f.id !== id);
-        touch(note);
-        renderDrive();
+        if (!ok || drvNote() !== note) return;
+        drvDeleteNow(note, [{ kind, id }]);
         toast(`"${item.name}" deleted`);
     }
     // several selected items at once (one question)
@@ -12967,29 +13043,36 @@ RemminStore.ready.then(async () => {
         if (list.length === 1) { driveDelete(list[0].kind, list[0].id); return; }
         const note = drvNote();
         if (!note || !list.length) return;
-        const d = driveOf(note);
         const folders = list.filter((x) => x.kind === 'folder'), files = list.filter((x) => x.kind === 'file');
-        const full = folders.some((x) => { const t = drvTree(d, x.id); return t.files.length || t.folders.length; });
+        const full = folders.some((x) => drvHasInside(note, x.id));
         const what = [files.length && `${files.length} file${files.length === 1 ? '' : 's'}`,
             folders.length && `${folders.length} folder${folders.length === 1 ? '' : 's'}${full ? ' (with everything in them)' : ''}`].filter(Boolean).join(' and ');
         const ok = await askDialog({ title: `Delete ${list.length} items?`, message: `${what} will be deleted from this note.`, okLabel: 'Delete', danger: true });
-        if (!ok) return;
-        drvDeleteNow(note, list);
+        if (!ok || drvNote() !== note) return;
         drv.sel.clear();
-        touch(note);
-        renderDrive();
+        drvDeleteNow(note, list);
         toast(`${list.length} items deleted`);
     }
-    // delete these files and folders (list: [{ kind, id }]; asks nothing)
+    // is there anything in this folder?
+    function drvHasInside(note, folder) {
+        const t = drvTree(driveRead(note), folder);
+        return !!(t.files.length || t.folders.length || winsInFolder(note, folder).length);
+    }
+    // delete these windows, files and folders with everything in them (list: [{ kind, id }]; asks nothing)
     function drvDeleteNow(note, list) {
+        flushEditor();
         snapRecord('drive', note);
         const d = driveOf(note);
         const folders = list.filter((x) => x.kind === 'folder'), files = list.filter((x) => x.kind === 'file');
         const gone = new Set();
         folders.forEach((x) => { gone.add(x.id); drvTree(d, x.id).folders.forEach((f) => gone.add(f.id)); });
         const fileIds = new Set(files.map((x) => x.id));
+        const winIds = new Set(list.filter((x) => x.kind === 'win').map((x) => x.id));
+        folders.forEach((x) => winsInFolder(note, x.id).forEach((w) => winIds.add(w.id))); // (before the folders go)
         d.folders = d.folders.filter((f) => !gone.has(f.id));
         d.files = d.files.filter((f) => !fileIds.has(f.id) && !gone.has(f.parent || null));
+        touch(note);
+        if (winIds.size) afterRemoveWins(winsDeleteNow(note, [...winIds])); else renderDrive();
     }
     /* delete everything selected in the Workspace: windows, files and folders, with one question */
     async function drvDeleteSelection() {
@@ -12998,21 +13081,19 @@ RemminStore.ready.then(async () => {
         const wins = drvSelWins(), items = drvSelItems();
         if (!wins.length) { if (items.length) driveDeleteMany(items); return; }
         if (wins.length === 1 && !items.length) { removeWindow(wins[0].id); return; }
-        const d = driveOf(note);
         const folders = items.filter((x) => x.kind === 'folder'), files = items.filter((x) => x.kind === 'file');
-        const full = folders.some((x) => { const t = drvTree(d, x.id); return t.files.length || t.folders.length; });
+        const full = folders.some((x) => drvHasInside(note, x.id));
         const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
         const what = [plural(wins.length, 'window') + ' (with everything in them)', files.length && plural(files.length, 'file'),
             folders.length && plural(folders.length, 'folder') + (full ? ' (with everything in them)' : '')].filter(Boolean);
         const n = wins.length + items.length;
         const ok = await askDialog({ title: `Delete ${n} items?`, message: `${what.length > 1 ? `${what.slice(0, -1).join(', ')} and ${what[what.length - 1]}` : what[0]} will be deleted from this note.`, okLabel: 'Delete', danger: true });
         if (!ok || drvNote() !== note) return;
-        if (items.length) drvDeleteNow(note, items);
         drv.sel.clear();
-        afterRemoveWins(winsDeleteNow(note, wins.map((w) => w.id)));
+        drvDeleteNow(note, [...items, ...wins.map((w) => ({ kind: 'win', id: w.id }))]);
         toast(`${n} items deleted`);
     }
-    // list: [{ kind, id }]
+    // list: [{ kind: 'win' | 'folder' | 'file', id }]
     function driveMoveMany(list, target) {
         const note = drvNote();
         if (!note) return;
@@ -13021,6 +13102,12 @@ RemminStore.ready.then(async () => {
         target = target || null;
         let moved = 0, blocked = false;
         list.forEach(({ kind, id }) => {
+            if (kind === 'win') {
+                if (!winById(note, id) || winParent(note, id) === target) return;
+                winSetParent(note, id, target);
+                moved++;
+                return;
+            }
             const item = kind === 'folder' ? drvFolder(d, id) : drvFile(d, id);
             if (!item || (item.parent || null) === target) return;
             if (kind === 'folder' && target && drvWithin(d, target, id)) { blocked = true; return; }
@@ -13033,7 +13120,15 @@ RemminStore.ready.then(async () => {
         renderDrive();
         toast(`${moved === 1 ? 'Moved' : `${moved} items moved`} to ${target ? `"${drvFolder(d, target).name}"` : 'the top of the Workspace'}${blocked ? ' (a folder cannot go into itself)' : ''}`);
     }
-    function driveMove(kind, id, target) { driveMoveMany([{ kind, id }], target); }
+    // a window as an item of the Workspace, like drvSelItems gives files and folders
+    const drvWinItem = (note, w) => ({ kind: 'win', id: w.id, item: { name: w.name, parent: winParent(note, w.id) } });
+    // the menu line "Move to…" for these items (all in one folder); none when there is no other place
+    function drvMoveAction(label, items) {
+        const targets = drvMoveTargets(driveRead(noteById(drv.noteId)), items);
+        const list = items.map(({ kind, id }) => ({ kind, id }));
+        return targets.length ? [{ label, icon: '➜', run: () => setTimeout(() => menuAt(parseFloat(pointAnchor.style.left) || 200, parseFloat(pointAnchor.style.top) || 200, 'Move to',
+            targets.map((x) => ({ label: x.name, run: () => driveMoveMany(list, x.id) }))), 0) }] : [];
+    }
     // the folders the items (all in one folder) can move to
     function drvMoveTargets(d, items) {
         const parent = items.length ? (items[0].item.parent || null) : null;
@@ -13126,25 +13221,29 @@ RemminStore.ready.then(async () => {
     async function driveZip(top, name) {
         const d = driveRead(noteById(drv.noteId));
         const t = top ? drvTree(d, top) : { folders: d.folders, files: d.files };
-        return drvZipWrite(d, top, t, name);
+        const note = noteById(drv.noteId);
+        return drvZipWrite(d, top, t, name, (top ? winsInFolder(note, top) : winsOf(note)).length);
     }
     // the selected items (files, and folders with everything in them) in one .zip
     function drvZipItems(list) {
         const note = noteById(drv.noteId);
         const d = driveRead(note);
         const t = { folders: [], files: [] };
+        let wins = 0;
         list.forEach(({ kind, item }) => {
             if (kind === 'file') { t.files.push(item); return; }
             const inside = drvTree(d, item.id);
+            wins += winsInFolder(note, item.id).length;
             t.folders.push(item, ...inside.folders);
             t.files.push(...inside.files);
         });
         const here = (drvFolder(d, drv.cwd) || {}).name || `${(note && note.title.trim()) || 'Note'} - Workspace`;
-        return drvZipWrite(d, drv.cwd, t, `${here} (${list.length} items)`);
+        return drvZipWrite(d, drv.cwd, t, `${here} (${list.length} items)`, wins);
     }
     // t: { folders, files }; their paths in the .zip start in folder top (null: the top of the Workspace)
-    async function drvZipWrite(d, top, t, name) {
-        if (!t.files.length && !t.folders.length) { toast('Nothing to download yet'); return; }
+    // wins: how many windows are in there (they are not files: the message says that they are not in the .zip)
+    async function drvZipWrite(d, top, t, name, wins = 0) {
+        if (!t.files.length && !t.folders.length) { toast(wins ? 'Only windows here: they cannot be downloaded as files' : 'Nothing to download yet'); return; }
         const rel = (parent) => drvPath(d, parent).filter((f) => !top || (f.id !== top && drvWithin(d, f.id, top))).map((f) => f.name);
         const entries = t.folders.map((f) => ({ path: [...rel(f.parent), f.name].join('/'), data: null, date: new Date(f.at) }));
         let missing = 0;
@@ -13156,7 +13255,7 @@ RemminStore.ready.then(async () => {
             entries.push({ path: [...rel(f.parent), f.name].join('/'), data, crc: crc32(new Uint8Array(await data.arrayBuffer())), date: new Date(f.at) });
         }
         drvSaveBlob(drvZipBlob(entries), `${drvCleanName(name) || 'Workspace'}.zip`);
-        toast(missing ? `Downloaded · ${missing} file${missing === 1 ? ' is' : 's are'} not on this device yet (sync to get ${missing === 1 ? 'it' : 'them'})` : 'Downloaded');
+        toast(missing ? `Downloaded · ${missing} file${missing === 1 ? ' is' : 's are'} not on this device yet (sync to get ${missing === 1 ? 'it' : 'them'})` : wins ? `Downloaded, without the ${wins === 1 ? 'window' : `${wins} windows`} (only files go in a .zip)` : 'Downloaded');
     }
     function driveDownloadAll() {
         const note = noteById(drv.noteId);
@@ -13212,7 +13311,6 @@ RemminStore.ready.then(async () => {
         const d = driveRead(noteById(drv.noteId));
         const item = kind === 'folder' ? drvFolder(d, id) : drvFile(d, id);
         if (!item) return [];
-        const moveTargets = drvMoveTargets(d, [{ kind, id, item }]);
         return [
             kind === 'folder'
                 ? { label: 'Open', icon: '📂', run: () => { drv.cwd = id; renderDrive(); } }
@@ -13225,22 +13323,17 @@ RemminStore.ready.then(async () => {
             ...(kind === 'file' ? drvFileExtras(item, picData) : []),
             { label: 'Copy', icon: '⧉', run: () => drvCopyNow([], [{ kind, id, item }]) },
             { label: 'Rename', icon: '✎', run: () => driveRename(kind, id) },
-            ...(moveTargets.length ? [{ label: 'Move to…', icon: '➜', run: () => setTimeout(() => menuAt(parseFloat(pointAnchor.style.left) || 200, parseFloat(pointAnchor.style.top) || 200, 'Move to',
-                moveTargets.map((x) => ({ label: x.name, run: () => driveMove(kind, id, x.id) }))), 0) }] : []),
+            ...drvMoveAction('Move to…', [{ kind, id, item }]),
             { label: 'Delete', icon: '🗑', danger: true, run: () => driveDelete(kind, id) }
         ];
     }
     // the menu for several selected items: download, convert, move, delete them all
     function drvManyActions(items) {
         const n = items.length;
-        const d = driveRead(noteById(drv.noteId));
-        const moveTargets = drvMoveTargets(d, items);
-        const list = items.map(({ kind, id }) => ({ kind, id }));
         return [
             { label: `Copy ${n} items`, icon: '⧉', run: () => drvCopyNow([], items) },
             { label: `Download ${n} items (.zip)`, icon: '⬇', run: () => drvZipItems(items) },
-            ...(moveTargets.length ? [{ label: `Move ${n} items to…`, icon: '➜', run: () => setTimeout(() => menuAt(parseFloat(pointAnchor.style.left) || 200, parseFloat(pointAnchor.style.top) || 200, 'Move to',
-                moveTargets.map((x) => ({ label: x.name, run: () => driveMoveMany(list, x.id) }))), 0) }] : []),
+            ...drvMoveAction(`Move ${n} items to…`, items),
             { label: `Delete ${n} items`, icon: '🗑', danger: true, run: () => driveDeleteMany(items) }
         ];
     }
@@ -13618,13 +13711,14 @@ RemminStore.ready.then(async () => {
         drv.last = to;
     }
     // the selected windows, in the order they are shown
-    const drvSelWins = () => (drv.cwd ? [] : winsOf(drvNote()).filter((w) => drv.sel.has(w.id)));
+    const drvSelWins = () => { const note = drvNote(); return drvRowIds().filter((id) => drv.sel.has(id)).map((id) => winById(note, id)).filter(Boolean); };
     // the menu for several selected items when windows are among them
     function drvWinSelMenu() {
         const wins = drvSelWins(), n = wins.length + drvSelItems().length;
         return { title: `${n} items selected`, actions: [
             ...(n === wins.length ? [{ label: `Open ${n} windows as tabs`, icon: '▭', run: () => wins.forEach((w) => openWin(w.id)) }] : []),
             { label: `Copy ${n} items`, icon: '⧉', run: () => drvCopyNow(drvSelWins(), drvSelItems()) },
+            ...drvMoveAction(`Move ${n} items to…`, [...wins.map((w) => drvWinItem(noteById(drv.noteId), w)), ...drvSelItems()]),
             { label: `Delete ${n} items`, icon: '🗑', danger: true, run: drvDeleteSelection }
         ] };
     }
@@ -13719,10 +13813,9 @@ RemminStore.ready.then(async () => {
     $('driveList').addEventListener('dragstart', (e) => {
         const row = e.target.closest('.drive-item');
         if (!row) return;
-        if (row.dataset.kind === 'win') { e.preventDefault(); return; }
         // a selected item: all selected items go along; another one: only that one
         if (!drv.sel.has(row.dataset.id)) drvSelect([row.dataset.id], row.dataset.id);
-        const items = drvSelItems().map(({ kind, id }) => ({ kind, id }));
+        const items = [...drvSelWins().map((w) => ({ kind: 'win', id: w.id })), ...drvSelItems().map(({ kind, id }) => ({ kind, id }))];
         drv.drag = { items, ids: new Set(items.map((x) => x.id)) };
         e.dataTransfer.effectAllowed = 'move';
         try { e.dataTransfer.setData(DRV_TYPE, row.dataset.id); } catch (_) { /* touch drag */ }
@@ -13784,20 +13877,21 @@ RemminStore.ready.then(async () => {
     /* ⧉ Copy / 📋 Paste of windows, files and folders (also to the Workspace of another note): the copies use the same
      * stored files, so copying costs no space. Pictures, videos and audio can also be pasted in Text, Collage and Draw */
     const DRV_MARK = '[Remmin workspace items]';
-    let drvClip = null; // { wins: [{ type, name, data }], top: [{ kind, id }], folders, files } (copies of the items and everything in the folders)
+    let drvClip = null; // { wins: [{ type, name, data, top or parent }], top: [{ kind, id }], folders, files } (copies of the items and everything in the folders)
     // → the names of what was copied (null: nothing)
     function drvCopyItems(wins, items) {
         const note = drvNote();
         if (!note || (!wins.length && !items.length)) return null;
         const d = driveOf(note);
-        const folders = [], files = [];
+        const folders = [], files = [], inside = [];
         items.forEach(({ kind, id, item }) => {
             if (kind === 'file') { files.push(item); return; }
             const t = drvTree(d, id);
+            inside.push(...winsInFolder(note, id));
             folders.push(item, ...t.folders);
             files.push(...t.files);
         });
-        drvClip = { wins: winsCopy(note, wins), top: items.map(({ kind, id }) => ({ kind, id })), folders: JSON.parse(JSON.stringify(folders)), files: JSON.parse(JSON.stringify(files)) };
+        drvClip = { wins: [...winsCopy(note, wins).map((w) => ({ ...w, top: true })), ...winsCopy(note, inside).map((w, i) => ({ ...w, parent: winParent(note, inside[i].id) }))], top: items.map(({ kind, id }) => ({ kind, id })), folders: JSON.parse(JSON.stringify(folders)), files: JSON.parse(JSON.stringify(files)) };
         return [...wins.map((w) => w.name), ...items.map((x) => x.item.name)];
     }
     function drvCopied(e, names) {
@@ -13819,14 +13913,14 @@ RemminStore.ready.then(async () => {
     function drvPasteClip() {
         const note = drvNote();
         if (!note || !drvClip) return;
-        const pasted = drvClip.wins.length ? winsPasteNow(note, drvClip.wins) : { ids: [], anyActive: false };
-        if (drvClip.top.length) snapRecord('drive', note);
+        flushEditor();
+        snapRecord('drive', note);
         const d = driveOf(note);
         const at = drv.cwd && drvFolder(d, drv.cwd) ? drv.cwd : null;
         const top = new Set(drvClip.top.map((x) => x.id));
         const newId = new Map(drvClip.folders.map((f) => [f.id, uid()]));
         const now = new Date().toISOString();
-        const placed = [...pasted.ids];
+        const placed = [];
         // folders first (parents before children: the order of drvTree), then the files
         drvClip.folders.forEach((f) => {
             const parent = top.has(f.id) ? at : (newId.get(f.parent) || at);
@@ -13834,6 +13928,8 @@ RemminStore.ready.then(async () => {
             d.folders.push(nf);
             if (top.has(f.id)) placed.push(nf.id);
         });
+        const pasted = winsPasteNow(note, drvClip.wins.map((w) => ({ ...w, to: w.top ? at : (newId.get(w.parent) || at) })));
+        drvClip.wins.forEach((w, i) => { if (w.top) placed.push(pasted.ids[i]); });
         drvClip.files.forEach((f) => {
             const parent = top.has(f.id) ? at : (newId.get(f.parent) || at);
             const nf = { ...f, id: uid(), name: drvUniqueName(d, parent, f.name), parent, at: now };
@@ -13843,7 +13939,7 @@ RemminStore.ready.then(async () => {
         drv.sel = new Set(placed);
         touch(note);
         if (pasted.anyActive) renderEditor(); else renderDrive();
-        toast(`${placed.length === 1 ? 'Pasted' : `${placed.length} items pasted`}${at && pasted.ids.length ? ' (windows are always at the top of the Workspace)' : ''}`);
+        toast(`${placed.length === 1 ? 'Pasted' : `${placed.length} items pasted`}`);
     }
     /* what was copied in the Workspace, pasted in Text, Collage or Draw: the pictures, videos (also links) and audio;
      * windows and other files can only go in a Workspace */

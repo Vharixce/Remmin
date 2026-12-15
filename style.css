@@ -3264,7 +3264,7 @@ body:has(> .med) .dialog-modal { z-index: 160; }
     font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; color: var(--text-dim);
 }
 @media (max-width: 760px) { .ct-label { font-size: 10px; left: calc(var(--ct-axis) + 6px); } }
-/* Month: the "Day overview / Quick overview" toggle to the left of the date */
+/* Month: the "Day overview / Quick overview" toggle after the date (in the narrow column: below it) */
 .calendar-day-label { display: flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap; }
 .cal-panel-toggle { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; flex: none; }
 .cal-panel-btn {

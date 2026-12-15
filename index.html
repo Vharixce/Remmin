@@ -140,6 +140,11 @@
                                 <span class="schedule-dash" aria-hidden="true">⏱</span>
                                 <select id="scheduleDuration" class="duration-input" aria-label="Duration" title="Duration (standard: 1 hour), in steps of 15 minutes"></select>
                             </div>
+                            <div class="early-row" title="Let the alarm ring before the start time (it then only rings early)">
+                                <span>Play alarm early</span>
+                                <select id="alarmEarlyAmount" class="early-select" aria-label="How much earlier" hidden></select>
+                                <select id="alarmEarlyUnit" class="early-select" aria-label="Play alarm early: on time, min, hours, days or weeks"></select>
+                            </div>
                             <div class="step-row">
                                 <span title="How long “Snooze” waits before the alarm rings again">Snooze (min)</span>
                                 <input type="range" id="snoozeMinutes" min="5" max="60" step="5" value="10">
@@ -525,6 +530,11 @@
             <div class="note-color-row">
                 <span class="advanced-label">Colour in calendar</span>
                 <div class="note-colors" id="planNoteColors"></div>
+            </div>
+            <div class="early-row" title="Let the alarm ring before the start time (it then only rings early)">
+                <span>Play alarm early</span>
+                <select id="planEarlyAmount" class="early-select" aria-label="How much earlier" hidden></select>
+                <select id="planEarlyUnit" class="early-select" aria-label="Play alarm early: on time, min, hours, days or weeks"></select>
             </div>
             <div class="step-row">
                 <span title="How long “Snooze” waits before the alarm rings again">Snooze (min)</span>

@@ -1118,6 +1118,7 @@ RemminStore.ready.then(async () => {
         note.color = /^#[0-9a-f]{6}$/i.test(note.color || '') ? note.color : '';
         note.alarmRepeatCount = Number(note.alarmRepeatCount) || 0;
         note.alarmSnoozeMinutes = Number(note.alarmSnoozeMinutes) || 10;
+        if (note.alarmEarlyMin != null && !(Number.isInteger(note.alarmEarlyMin) && note.alarmEarlyMin >= 0 && note.alarmEarlyMin <= 60480)) delete note.alarmEarlyMin;
         if (note.durationMin != null && !(Number.isInteger(note.durationMin) && note.durationMin > 0 && note.durationMin <= 1440)) delete note.durationMin;
         note.repeatWeekdays = Array.isArray(note.repeatWeekdays) ? note.repeatWeekdays : [];
         if (!REPEAT_MODES.includes(note.repeatMode)) note.repeatMode = note.repeatWeekdays.length ? 'weekly' : 'none';
@@ -8023,6 +8024,8 @@ RemminStore.ready.then(async () => {
             setDurationSelect($('scheduleDuration'), 60);
             $('scheduleDuration').disabled = true;
             $('alarmEnabled').checked = false;
+            setEarlySelects($('alarmEarlyAmount'), $('alarmEarlyUnit'), null);
+            $('alarmEarlyUnit').disabled = true;
             $('snoozeMinutes').value = 10;
             $('snoozeMinutesLabel').textContent = '10';
             $('scheduleDate').disabled = true;
@@ -8054,6 +8057,8 @@ RemminStore.ready.then(async () => {
         $('emailEnabled').disabled = false;
         $('emailEnabled').checked = note.emailEnabled;
         $('emailToLabel').textContent = note.emailEnabled && note.emailTo ? `→ ${note.emailTo}` : '';
+        setEarlySelects($('alarmEarlyAmount'), $('alarmEarlyUnit'), note.alarmEarlyMin);
+        $('alarmEarlyUnit').disabled = false;
         $('snoozeMinutes').value = note.alarmSnoozeMinutes; // in steps of 5 (5 – 60): the slider rounds older values
         $('snoozeMinutesLabel').textContent = $('snoozeMinutes').value;
         updateEditorRepeatUi(note);
@@ -8193,6 +8198,53 @@ RemminStore.ready.then(async () => {
         sel.innerHTML = vals.map((v) => `<option value="${v}">${durText(v)}</option>`).join('');
         sel.value = String(min || 60);
     }
+    /* "Play alarm early": how much [amount ▾] [on time / min / hours / days / weeks ▾].
+     * note.alarmEarlyMin is the total in minutes (not there = on time); every choice is another number of minutes */
+    const EARLY_UNITS = {
+        min: { size: 1, amounts: [0, 5, 15, 30, 45], first: 5 },
+        hours: { size: 60, amounts: [1, 1.5, 2, 2.5, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], first: 1 },
+        days: { size: 1440, amounts: [1, 2, 3, 4, 5, 6], first: 1 },
+        weeks: { size: 10080, amounts: [1, 2, 3, 4, 5, 6], first: 1 }
+    };
+    const earlyUnitOf = (min) => (min == null ? 'on time' : min >= 10080 ? 'weeks' : min >= 1440 ? 'days' : min >= 60 ? 'hours' : 'min');
+    function setEarlySelects(amountSel, unitSel, min) {
+        const unit = earlyUnitOf(min), u = EARLY_UNITS[unit];
+        unitSel.innerHTML = ['on time', ...Object.keys(EARLY_UNITS)].map((k) => `<option value="${k}">${k}</option>`).join('');
+        unitSel.value = unit;
+        amountSel.hidden = !u;
+        amountSel.innerHTML = u ? u.amounts.map((n) => `<option value="${n}">${n}</option>`).join('') : '';
+        if (u) amountSel.value = String(min / u.size);
+    }
+    // what is picked, in minutes (null = on time); another unit keeps the number when it has it too (3 hours → 3 days)
+    function readEarlySelects(amountSel, unitSel) {
+        const u = EARLY_UNITS[unitSel.value];
+        if (!u) return null;
+        const n = amountSel.value === '' ? NaN : Number(amountSel.value);
+        return Math.round((u.amounts.includes(n) ? n : u.first) * u.size);
+    }
+    function setNoteEarly(note, min) { if (min == null) delete note.alarmEarlyMin; else note.alarmEarlyMin = min; }
+    // "30 min", "1 hour", "2 days" ('' = on time)
+    function earlyText(note) {
+        const min = note.alarmEarlyMin;
+        if (!min) return '';
+        const unit = earlyUnitOf(min), n = min / EARLY_UNITS[unit].size;
+        return `${n} ${n === 1 ? unit.replace(/s$/, '') : unit}`;
+    }
+    // the moment `min` minutes before (dir -1) or after (dir 1) a time; whole days keep the same clock time (summer / winter time)
+    function shiftEarly(time, min, dir) {
+        const d = new Date(time);
+        if (!min) return d;
+        if (min % 1440) return new Date(d.getTime() + dir * min * 60000);
+        d.setDate(d.getDate() + dir * (min / 1440));
+        return d;
+    }
+    // the alarm is early and its moment is already over, while the note itself still has to start: say so
+    function warnEarlyPassed(note) {
+        if (!note.alarmEnabled || !note.alarmEarlyMin || !note.scheduledAt) return;
+        const occ = nextOccurrence(note, Date.now());
+        const at = occ && shiftEarly(occ, note.alarmEarlyMin, -1);
+        if (at && at.getTime() <= Date.now()) toast(`${earlyText(note)} before ${formatOccurrence(occ)} has already passed: no alarm for that time`, { key: 'early-passed' });
+    }
     const noteEnd = (note, start) => new Date(start.getTime() + noteDurationMin(note) * 60000);
     // "09:00" → "–10:00" (or "–01:00 (next day)")
     function endText(note, start) {
@@ -8205,7 +8257,7 @@ RemminStore.ready.then(async () => {
     function scheduleLine(note) {
         const base = note && parseDate(note.scheduledAt);
         if (!base) return '';
-        const alarm = (note.alarmEnabled ? '🔔 Alarm on' : '🔕 No alarm') + (note.emailEnabled && note.emailTo ? ` · ✉️ Email to ${note.emailTo}` : '');
+        const alarm = (note.alarmEnabled ? (earlyText(note) ? `🔔 Alarm ${earlyText(note)} early` : '🔔 Alarm on') : '🔕 No alarm') + (note.emailEnabled && note.emailTo ? ` · ✉️ Email to ${note.emailTo}` : '');
         if (!isRecurring(note)) return `📅 ${formatOccurrence(base, true)}${endText(note, base)}${base.getTime() < Date.now() ? ' (passed)' : ''} · ${alarm}`;
         const next = [];
         let t = Date.now();
@@ -8252,6 +8304,7 @@ RemminStore.ready.then(async () => {
 
         note.alarmEnabled = $('alarmEnabled').checked;
         note.alarmSnoozeMinutes = Number($('snoozeMinutes').value);
+        setNoteEarly(note, readEarlySelects($('alarmEarlyAmount'), $('alarmEarlyUnit')));
 
         const base = parseDate(note.scheduledAt);
         let mode = base ? ($('edRepeatMode').value || 'none') : 'none';
@@ -8269,6 +8322,7 @@ RemminStore.ready.then(async () => {
         note.repeatEndDate = end;
 
         resetAlarmRuntime(note);
+        warnEarlyPassed(note);
         touch(note);
         updateScheduleUi(note);
         renderTree();
@@ -8483,6 +8537,8 @@ RemminStore.ready.then(async () => {
         $('snoozeMinutesLabel').textContent = $('snoozeMinutes').value;
     });
     $('snoozeMinutes').addEventListener('change', scheduleChanged);
+    $('alarmEarlyAmount').addEventListener('change', scheduleChanged);
+    $('alarmEarlyUnit').addEventListener('change', scheduleChanged);
 
     $('unscheduleBtn').addEventListener('click', () => {
         const note = noteById(state.currentNoteId);
@@ -10370,6 +10426,7 @@ RemminStore.ready.then(async () => {
         pendingPlan.dur = noteDurationMin(note);
         setDurationSelect($('planFromTreeDuration'), pendingPlan.dur);
         $('planFromTreeAlarm').checked = note.alarmEnabled;
+        setEarlySelects($('planEarlyAmount'), $('planEarlyUnit'), note.alarmEarlyMin);
         $('planFromTreeSnooze').value = note.alarmSnoozeMinutes || 10;
         $('planFromTreeSnoozeLabel').textContent = $('planFromTreeSnooze').value;
         $('advancedSettings').hidden = !isRecurring(note);
@@ -10439,6 +10496,10 @@ RemminStore.ready.then(async () => {
     planClose.addEventListener('click', closePlanFromTreeModal);
     planCancel.addEventListener('click', closePlanFromTreeModal);
 
+    // another unit: fill the amounts that go with it
+    $('planEarlyUnit').addEventListener('change', () => {
+        setEarlySelects($('planEarlyAmount'), $('planEarlyUnit'), readEarlySelects($('planEarlyAmount'), $('planEarlyUnit')));
+    });
     $('planFromTreeSnooze').addEventListener('input', () => {
         $('planFromTreeSnoozeLabel').textContent = $('planFromTreeSnooze').value;
     });
@@ -10463,6 +10524,7 @@ RemminStore.ready.then(async () => {
         }
         note.alarmEnabled = $('planFromTreeAlarm').checked;
         note.alarmSnoozeMinutes = Number($('planFromTreeSnooze').value);
+        setNoteEarly(note, readEarlySelects($('planEarlyAmount'), $('planEarlyUnit')));
         if (pendingPlan.dur === 60) delete note.durationMin; else note.durationMin = pendingPlan.dur;
         const mode = $('repeatMode').value;
         const weekdays = [...$('weekdayOptions').querySelectorAll('input:checked')].map((el) => Number(el.value));
@@ -10486,6 +10548,7 @@ RemminStore.ready.then(async () => {
         closePlanFromTreeModal();
         if (note.id === state.currentNoteId) updateScheduleUi(note);
         toast(isRecurring(note) ? `Scheduled · ${repeatSummary(note)}` : 'Note scheduled');
+        warnEarlyPassed(note);
     });
 
     // ‹ / ›: a month, a week or a day back / further (depends on the view)
@@ -22514,12 +22577,19 @@ RemminStore.ready.then(async () => {
     const ALARM_GIVE_UP_MS = 2 * 60 * 60 * 1000; // a ring more than 2 hours after the alarm's time is the last one (no auto-snooze)
     const ALARM_MAX_SNOOZES = 5;                 // after the 5th snooze the alarm comes back once more: the Final Alarm (no snooze)
 
+    // the last time of the note whose alarm moment has come: its start, and when it rings ("Play alarm early")
+    function latestAlarm(note, now) {
+        const early = note.alarmEarlyMin || 0;
+        const occ = latestOccurrence(note, shiftEarly(now, early, 1).getTime());
+        return occ ? { occ, at: shiftEarly(occ, early, -1).getTime() } : null;
+    }
+
     // Mark the most recent (already passed) occurrence as handled, so changing a
     // note's schedule never makes it ring immediately for a time in the past.
     function resetAlarmRuntime(note) {
         delete state.alarms[note.id];
-        const occ = note.alarmEnabled ? latestOccurrence(note, Date.now()) : null;
-        if (occ) state.alarms[note.id] = { dueTime: occ.getTime(), repeatsLeft: 0, snoozeMinutes: note.alarmSnoozeMinutes, nextAt: null };
+        const last = note.alarmEnabled ? latestAlarm(note, Date.now()) : null;
+        if (last) state.alarms[note.id] = { dueTime: last.at, repeatsLeft: 0, snoozeMinutes: note.alarmSnoozeMinutes, nextAt: null };
         saveAlarms();
     }
 
@@ -22536,9 +22606,9 @@ RemminStore.ready.then(async () => {
 
         state.notes.forEach((note) => {
             if (!note.alarmEnabled || !note.scheduledAt) return;
-            const occ = latestOccurrence(note, now);
-            if (!occ) return;
-            const dueTime = occ.getTime();
+            const last = latestAlarm(note, now);
+            if (!last) return;
+            const dueTime = last.at; // (when it rings: the start of the note, or earlier)
 
             let runtime = state.alarms[note.id];
             if (!runtime || runtime.dueTime !== dueTime) {
@@ -22583,17 +22653,20 @@ RemminStore.ready.then(async () => {
             runtime.nextAt = now + ALARM_RING_MS;
             changed = true;
             saveAlarms();
-            showAlarm(note, dueTime, runtime.rings, runtime.lastRing, (runtime.snoozes || 0) >= ALARM_MAX_SNOOZES);
+            showAlarm(note, dueTime, last.occ, runtime.rings, runtime.lastRing, (runtime.snoozes || 0) >= ALARM_MAX_SNOOZES);
         });
 
         if (changed) saveAlarms();
     }
 
     // final: snoozed ALARM_MAX_SNOOZES times already, so this is the Final Alarm (it can only be stopped)
-    function showAlarm(note, dueTime, ring = 1, lastRing = false, final = false) {
+    // dueTime: when the alarm was set to ring, start: when the note starts (the same, unless it plays early)
+    function showAlarm(note, dueTime, start, ring = 1, lastRing = false, final = false) {
         const title = note.title.trim() || 'Untitled';
+        const early = earlyText(note);
+        const when = early ? `${formatOccurrence(start)} (${early} early)` : formatTime(toLocalIso(start));
         const body = note.private ? 'Private note' : (note.content.trim().slice(0, 120) || 'Scheduled note');
-        notify(`⏰ ${final ? 'Final Alarm: ' : ''}${title}`, body, 'remmin-alarm-' + note.id);
+        notify(`⏰ ${final ? 'Final Alarm: ' : ''}${title}${early ? ` – ${when}` : ''}`, body, 'remmin-alarm-' + note.id);
         playAlarmSound(note, { final, ms: ALARM_RING_MS });
         const snooze = Math.max(1, Number(note.alarmSnoozeMinutes) || 10);
         // "snooze for [X ▾]": defaults to the note's snooze setting, can be changed right here
@@ -22618,7 +22691,7 @@ RemminStore.ready.then(async () => {
         };
         // the time picked here is also used when it snoozes by itself
         snoozeSelect.addEventListener('change', () => { const r = runtimeFor(); if (r) { r.snoozePick = Number(snoozeSelect.value) || snooze; saveAlarms(); } });
-        toast(`⏰ ${final ? 'Final Alarm · ' : ''}${title} – ${formatTime(toLocalIso(new Date(dueTime)))}${ring > 1 ? ` (${ring}×)` : ''}${lastRing ? ' · last reminder' : ''}`, {
+        toast(`⏰ ${final ? 'Final Alarm · ' : ''}${title} – ${when}${ring > 1 ? ` (${ring}×)` : ''}${lastRing ? ' · last reminder' : ''}`, {
             persistent: true,
             key: 'alarm-' + note.id,
             extra: final ? null : snoozeBox,

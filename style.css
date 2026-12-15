@@ -3050,14 +3050,14 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
 .schedule-line2 { display: contents; }
 .schedule-body > .schedule-row { order: 1; }
 .schedule-line2 > .check-row-group { order: 2; }
-.schedule-body > .step-row { order: 3; }
+.schedule-body > .early-row, .schedule-body > .step-row { order: 3; }
 .schedule-line2 > .schedule-section { order: 4; }
 .schedule-body > .note-color-row { order: 5; }
 @container (min-width: 700px) {
     .schedule-body {
         display: grid;
         grid-template-columns: max-content minmax(0, 1fr);
-        grid-template-areas: "times snooze" "line2 line2" "colour colour";
+        grid-template-areas: "times early" "snooze snooze" "line2 line2" "colour colour";
         column-gap: 18px; row-gap: 4px; align-items: center;
     }
     .schedule-body > .schedule-row { grid-area: times; }
@@ -3066,6 +3066,7 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
     .schedule-body .schedule-row input[type="time"], .schedule-body .schedule-row select.duration-input { flex: none; width: 122px; box-sizing: border-box; }
     .schedule-body > .step-row input[type="range"] { flex: none; width: 160px; min-width: 0; }
     .schedule-body > .step-row { grid-area: snooze; }
+    .schedule-body > .early-row { grid-area: early; }
     .schedule-body > .note-color-row { grid-area: colour; }
     /* Repeat, then its settings to the right of it, then Alarm / email */
     .schedule-line2 { grid-area: line2; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 4px 22px; }
@@ -3073,10 +3074,16 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
     .schedule-line2 > .check-row-group { order: 2; gap: 4px 16px; min-height: 28px; }
     .schedule-line2 .weekday-options { flex-wrap: nowrap; }
 }
-@container (min-width: 1250px) {
+@container (min-width: 1060px) {
     .schedule-body {
         grid-template-columns: max-content max-content minmax(0, 1fr);
-        grid-template-areas: "times snooze colour" "line2 line2 line2";
+        grid-template-areas: "times early snooze" "line2 line2 line2" "colour colour colour";
+    }
+}
+@container (min-width: 1450px) {
+    .schedule-body {
+        grid-template-columns: max-content max-content max-content minmax(0, 1fr);
+        grid-template-areas: "times early snooze colour" "line2 line2 line2 line2";
         padding-top: 8px;
     }
     /* the colours level with the times; "Colour in calendar" on top of them */
@@ -3098,6 +3105,16 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
     .schedule-body .schedule-row input[type="date"],
     .schedule-body .schedule-section input[type="date"] { width: 175px; }
 }
+/* Play alarm early: [how much ▾] [on time / min / hours / days / weeks ▾] */
+.early-row { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-dim); white-space: nowrap; }
+.early-row > span { margin-right: 2px; }
+.early-select {
+    background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 6px;
+    padding: 3px 6px; font: inherit; font-size: 13px; cursor: pointer;
+}
+.early-select:focus { outline: none; border-color: var(--primary); }
+.early-select:disabled { cursor: default; }
+.early-select[hidden] { display: none; }
 /* Snooze: a short slider that fits next to the times (never over them); when it is tight the colours go on two lines */
 .schedule-body > .step-row { gap: 8px; min-width: 0; }
 .schedule-body > .step-row input[type="range"] { flex: 1 1 auto; width: 60px; min-width: 60px; max-width: 200px; }

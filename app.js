@@ -397,7 +397,8 @@ RemminStore.ready.then(async () => {
             activeTab: 'note',
             expandedFolders: [],
             scheduleCollapsed: true,
-            mode: 'text'
+            mode: 'text',
+            webPicType: '' // a picture dragged from a website: the file type to keep ('' = the smallest file)
         },
         alarms: {},
         // Deleted note/folder ids with the time they were deleted, so a sync
@@ -2659,6 +2660,33 @@ RemminStore.ready.then(async () => {
         return target * 1048576;
     }
     // a picture file → the picture text to store (big ones: to the size you choose); null = not added
+    /* One picture dragged from a website: browsers often hand over several files for it (the original .jpg / .webp and
+     * a .png copy). Only one is kept: the file type chosen in Settings → Preferences, otherwise the smallest file. */
+    const PIC_TYPES = {
+        webp: /^image\/webp$/i, png: /^image\/(x-)?png$/i, jpg: /^image\/p?jpe?g$/i,
+        gif: /^image\/gif$/i, avif: /^image\/avif$/i, svg: /^image\/svg\+xml$/i
+    };
+    const PIC_EXT_RE = /\.(webp|png|jpe?g|jfif|gif|avif|svg|bmp)$/i;
+    const isPicFile = (f) => /^image\//i.test(f.type) || (!f.type && PIC_EXT_RE.test(f.name || ''));
+    function picFileType(f) {
+        if (f.type) return Object.keys(PIC_TYPES).find((k) => PIC_TYPES[k].test(f.type)) || '';
+        const ext = (PIC_EXT_RE.exec(f.name || '') || ['', ''])[1].toLowerCase();
+        return /^(jpe?g|jfif)$/.test(ext) ? 'jpg' : ext;
+    }
+    // dragged from a website (files from your own disk have no web address or only a file: one; those are all kept)
+    function isWebDrop(e) {
+        const get = (type) => { try { return e.dataTransfer.getData(type) || ''; } catch (_) { return ''; } };
+        return /^\s*(https?|data|blob):/im.test(`${get('text/uri-list')}\n${get('text/x-moz-url')}`) || /<img\b/i.test(get('text/html'));
+    }
+    function oneWebPicture(files) {
+        const pics = files.filter(isPicFile);
+        if (pics.length < 2) return files;
+        const filled = pics.filter((f) => f.size > 0);
+        const usable = filled.length ? filled : pics;
+        const wanted = usable.filter((f) => picFileType(f) === state.prefs.webPicType);
+        const best = (wanted.length ? wanted : usable).reduce((a, b) => (b.size < a.size ? b : a));
+        return files.filter((f) => f === best || !pics.includes(f));
+    }
     /* The files of a drop on Text, Collage or Draw, each file once. Some browsers / apps deliver one drop twice (or
      * list a file twice): the same files again within a moment are ignored, so a picture never lands twice. */
     let lastDrop = null;
@@ -2678,7 +2706,7 @@ RemminStore.ready.then(async () => {
             return [];
         }
         lastDrop = { sig, t: now };
-        return files;
+        return isWebDrop(e) ? oneWebPicture(files) : files;
     }
     async function pictureFileToStorable(file) {
         if (typeof file === 'string') return file;
@@ -13685,6 +13713,8 @@ RemminStore.ready.then(async () => {
         if (!drvHasFiles(e)) return;
         e.preventDefault();
         if (!drvNote()) return;
+        // a picture from a website: one file of it (see oneWebPicture)
+        if (isWebDrop(e)) { driveUpload(droppedFiles(e).map((file) => ({ file, dirs: [] })), target); return; }
         // read the folders right away (the browser forgets them after the drop)
         const entries = [...(e.dataTransfer.items || [])].filter((i) => i.kind === 'file')
             .map((i) => (i.webkitGetAsEntry ? i.webkitGetAsEntry() : null)).filter(Boolean);
@@ -19987,7 +20017,9 @@ RemminStore.ready.then(async () => {
         if (tab === 'pass') updatePassPanel();
         if (tab === 'admin') $('broadcastInput').value = broadcastText();
         if (tab === 'dictate') { dictateDraft = null; fillDictateSettings(); }
+        if (tab === 'prefs') $('webPicType').value = PIC_TYPES[state.prefs.webPicType] ? state.prefs.webPicType : '';
     }
+    $('webPicType').addEventListener('change', () => { state.prefs.webPicType = $('webPicType').value; savePrefs(); });
 
     /* ---------------- moving lines on the site background ----------------
      * An axonometric grid of dots (every other column half a step lower) that only shows near

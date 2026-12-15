@@ -894,6 +894,7 @@
             </div>
             <div class="settings-tabs" role="tablist">
                 <button class="settings-tab active" data-tab="holidays" role="tab" type="button">Add Holiday Calendar</button>
+                <button class="settings-tab" data-tab="prefs" role="tab" type="button">Preferences</button>
                 <button class="settings-tab" data-tab="pass" role="tab" type="button">Private Note Pass</button>
                 <button class="settings-tab" data-tab="admin" role="tab" type="button">Admin Panel</button>
                 <button class="settings-tab" data-tab="dictate" role="tab" type="button">🎙️ Dictate (AI)</button>
@@ -952,6 +953,23 @@
                     <button class="btn" id="dictateTest" type="button" title="Check the key, the credit and the models (costs a fraction of a cent)">Test</button>
                     <button class="btn btn-primary" id="dictateSave" type="button">Save</button>
                 </div>
+            </div>
+            <div class="settings-section" data-settings-panel="prefs" hidden>
+                <div class="settings-title">Pictures from websites</div>
+                <div class="settings-sub">When you drag a picture from a website into a note, the browser often gives the same picture as several files (for example a .png and a .jpg). Only one is added: the file type you choose here. If the picture does not come in that type, the smallest file is added.</div>
+                <div class="plan-row">
+                    <label for="webPicType">Preferred file type</label>
+                    <select id="webPicType" class="dictate-select">
+                        <option value="">No preference (smallest file)</option>
+                        <option value="webp">.webp</option>
+                        <option value="png">.png</option>
+                        <option value="jpg">.jpg</option>
+                        <option value="gif">.gif</option>
+                        <option value="avif">.avif</option>
+                        <option value="svg">.svg</option>
+                    </select>
+                </div>
+                <div class="settings-sub">Saved right away, on this device only.</div>
             </div>
             <div class="settings-section" data-settings-panel="admin" hidden>
                 <div class="settings-title">Admin Panel</div>

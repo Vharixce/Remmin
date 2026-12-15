@@ -1837,7 +1837,7 @@ body.touch-dragging, body.touch-dragging * { -webkit-user-select: none !importan
 .zoom-viewport.panning, .zoom-viewport.panning canvas { cursor: grabbing !important; }
 
 /* Settings tabs */
-.settings-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-top: -4px; }
+.settings-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--border); margin-top: -4px; }
 .settings-tab {
     background: none; border: none; border-bottom: 2px solid transparent; color: var(--text-dim);
     padding: 8px 10px; font: inherit; font-size: 13px; cursor: pointer; margin-bottom: -1px;

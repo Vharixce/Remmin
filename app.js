@@ -12284,6 +12284,51 @@ RemminStore.ready.then(async () => {
         touch(note);
         return res;
     }
+    /* copies of these windows with everything in them, for the clipboard of the Workspace: [{ type, name, data }] */
+    function winsCopy(note, wins) {
+        // what is being typed / edited now goes along
+        if (typeof cbEndEdit === 'function') cbEndEdit(true);
+        if (pj.editing && pj.editFinish) pj.editFinish(true);
+        flushEditor();
+        return wins.map((w) => {
+            const act = activeWin(note, w.type);
+            return { type: w.type, name: w.name, data: winCopy(act && act.id === w.id ? winTake(note, w.type) : (w.data || {})) };
+        });
+    }
+    /* put copied windows in this note as new windows → { ids, anyActive } (anyActive: content in the note itself
+     * changed, so the editor must be shown again) */
+    function winsPasteNow(note, list) {
+        const res = { ids: [], anyActive: false };
+        flushEditor();
+        const now = new Date().toISOString();
+        list.forEach(({ type, name, data }) => {
+            const wins = winsFor(note);
+            const taken = new Set(wins.map((w) => w.name.toLowerCase()));
+            let free = name;
+            for (let i = 2; taken.has(free.toLowerCase()); i++) free = `${name} (${i})`;
+            const win = { id: uid(), type, name: free, at: now };
+            const copy = winCopy(data);
+            // a recording keeps its own ids: both copies can be in the same note
+            if (type === 'meeting' && copy.meeting && Array.isArray(copy.meeting.sessions)) {
+                copy.meeting.sessions.forEach((s) => { if (s) { s.id = uid(); (Array.isArray(s.recs) ? s.recs : []).forEach((r) => { if (r) r.id = uid(); }); } });
+            }
+            const first = !wins.some((w) => w.type === type);
+            wins.push(win);
+            res.ids.push(win.id);
+            if (!first) { win.data = copy; return; }
+            // the first of its kind: its content is in the note itself
+            note.winActive[type] = win.id;
+            // (what an earlier version left in the note without a window is kept, in a window of its own)
+            if (!winIsEmpty(note, win)) wins.push({ id: uid(), type, name: WINDOW_INFO[type][0], at: now, data: winTake(note, type) });
+            winPut(note, type, copy);
+            if (type === 'collage') cbViews.delete(note.id);
+            if (type === 'draw') { drawViews.delete(note.id); gridViews.delete(note.id); }
+            if (type === 'meeting') snapHist.delete(`meeting:${note.id}`);
+            res.anyActive = true;
+        });
+        syncWindowKinds(note);
+        return res;
+    }
     function afterRemoveWins({ wasShown, anyActive }) {
         if (wasShown) state.prefs.mode = 'files';
         if (anyActive) renderEditor(); else setMode(state.prefs.mode);
@@ -12306,6 +12351,7 @@ RemminStore.ready.then(async () => {
         return [
             { label: 'Open', icon: WINDOW_INFO[win.type][1], run: () => openWin(id) },
             ...(openTabs(note).includes(id) ? [{ label: 'Close the tab (stays in the Workspace)', icon: '▭', run: () => closeTab(id) }] : []),
+            { label: 'Copy (paste it in any Workspace)', icon: '⧉', run: () => drvCopyNow([win], []) },
             { label: 'Rename', icon: '✎', run: () => renameWindow(id) },
             { label: 'Delete this window', icon: '🗑', danger: true, run: () => removeWindow(id) }
         ];
@@ -13177,6 +13223,7 @@ RemminStore.ready.then(async () => {
                     ? { label: 'Download…', icon: '⬇', run: () => setTimeout(() => drvDownloadMenu(item, parseFloat(pointAnchor.style.left) || 200, parseFloat(pointAnchor.style.top) || 200), 0) }
                     : { label: 'Download', icon: '⬇', run: () => driveDownload(item) },
             ...(kind === 'file' ? drvFileExtras(item, picData) : []),
+            { label: 'Copy', icon: '⧉', run: () => drvCopyNow([], [{ kind, id, item }]) },
             { label: 'Rename', icon: '✎', run: () => driveRename(kind, id) },
             ...(moveTargets.length ? [{ label: 'Move to…', icon: '➜', run: () => setTimeout(() => menuAt(parseFloat(pointAnchor.style.left) || 200, parseFloat(pointAnchor.style.top) || 200, 'Move to',
                 moveTargets.map((x) => ({ label: x.name, run: () => driveMove(kind, id, x.id) }))), 0) }] : []),
@@ -13190,6 +13237,7 @@ RemminStore.ready.then(async () => {
         const moveTargets = drvMoveTargets(d, items);
         const list = items.map(({ kind, id }) => ({ kind, id }));
         return [
+            { label: `Copy ${n} items`, icon: '⧉', run: () => drvCopyNow([], items) },
             { label: `Download ${n} items (.zip)`, icon: '⬇', run: () => drvZipItems(items) },
             ...(moveTargets.length ? [{ label: `Move ${n} items to…`, icon: '➜', run: () => setTimeout(() => menuAt(parseFloat(pointAnchor.style.left) || 200, parseFloat(pointAnchor.style.top) || 200, 'Move to',
                 moveTargets.map((x) => ({ label: x.name, run: () => driveMoveMany(list, x.id) }))), 0) }] : []),
@@ -13576,6 +13624,7 @@ RemminStore.ready.then(async () => {
         const wins = drvSelWins(), n = wins.length + drvSelItems().length;
         return { title: `${n} items selected`, actions: [
             ...(n === wins.length ? [{ label: `Open ${n} windows as tabs`, icon: '▭', run: () => wins.forEach((w) => openWin(w.id)) }] : []),
+            { label: `Copy ${n} items`, icon: '⧉', run: () => drvCopyNow(drvSelWins(), drvSelItems()) },
             { label: `Delete ${n} items`, icon: '🗑', danger: true, run: drvDeleteSelection }
         ] };
     }
@@ -13732,14 +13781,14 @@ RemminStore.ready.then(async () => {
         e.preventDefault();
         driveUpload(files.map((file) => ({ file, dirs: [] })));
     });
-    /* ⧉ Copy / 📋 Paste of files and folders (also to the Workspace of another note): the copies use the same
-     * stored files, so copying costs no space */
+    /* ⧉ Copy / 📋 Paste of windows, files and folders (also to the Workspace of another note): the copies use the same
+     * stored files, so copying costs no space. Pictures, videos and audio can also be pasted in Text, Collage and Draw */
     const DRV_MARK = '[Remmin workspace items]';
-    let drvClip = null; // { top: [{ kind, id }], folders, files } (copies of the items and everything in the folders)
-    function drvCopySelection() {
+    let drvClip = null; // { wins: [{ type, name, data }], top: [{ kind, id }], folders, files } (copies of the items and everything in the folders)
+    // → the names of what was copied (null: nothing)
+    function drvCopyItems(wins, items) {
         const note = drvNote();
-        const items = note ? drvSelItems() : [];
-        if (!items.length) return null;
+        if (!note || (!wins.length && !items.length)) return null;
         const d = driveOf(note);
         const folders = [], files = [];
         items.forEach(({ kind, id, item }) => {
@@ -13748,19 +13797,36 @@ RemminStore.ready.then(async () => {
             folders.push(item, ...t.folders);
             files.push(...t.files);
         });
-        drvClip = { top: items.map(({ kind, id }) => ({ kind, id })), folders: JSON.parse(JSON.stringify(folders)), files: JSON.parse(JSON.stringify(files)) };
-        return items;
+        drvClip = { wins: winsCopy(note, wins), top: items.map(({ kind, id }) => ({ kind, id })), folders: JSON.parse(JSON.stringify(folders)), files: JSON.parse(JSON.stringify(files)) };
+        return [...wins.map((w) => w.name), ...items.map((x) => x.item.name)];
+    }
+    function drvCopied(e, names) {
+        e.preventDefault();
+        if (e.clipboardData) e.clipboardData.setData('text/plain', DRV_MARK);
+        toast(`${names.length === 1 ? `"${names[0]}" copied` : `${names.length} items copied`}: 📋 Paste puts a copy in the Workspace you have open (also of another note)`);
+    }
+    // Copy in a menu: these windows and items (not what is selected)
+    function drvCopyNow(wins, items) {
+        const names = drvCopyItems(wins, items);
+        if (!names) return;
+        const onCopy = (e) => { e.stopImmediatePropagation(); drvCopied(e, names); };
+        document.addEventListener('copy', onCopy, true);
+        let ok = false;
+        try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+        document.removeEventListener('copy', onCopy, true);
+        if (!ok) toast('Could not copy');
     }
     function drvPasteClip() {
         const note = drvNote();
         if (!note || !drvClip) return;
-        snapRecord('drive', note);
+        const pasted = drvClip.wins.length ? winsPasteNow(note, drvClip.wins) : { ids: [], anyActive: false };
+        if (drvClip.top.length) snapRecord('drive', note);
         const d = driveOf(note);
         const at = drv.cwd && drvFolder(d, drv.cwd) ? drv.cwd : null;
         const top = new Set(drvClip.top.map((x) => x.id));
         const newId = new Map(drvClip.folders.map((f) => [f.id, uid()]));
         const now = new Date().toISOString();
-        const placed = [];
+        const placed = [...pasted.ids];
         // folders first (parents before children: the order of drvTree), then the files
         drvClip.folders.forEach((f) => {
             const parent = top.has(f.id) ? at : (newId.get(f.parent) || at);
@@ -13776,30 +13842,80 @@ RemminStore.ready.then(async () => {
         });
         drv.sel = new Set(placed);
         touch(note);
-        renderDrive();
-        toast(`${placed.length === 1 ? 'Pasted' : `${placed.length} items pasted`}`);
+        if (pasted.anyActive) renderEditor(); else renderDrive();
+        toast(`${placed.length === 1 ? 'Pasted' : `${placed.length} items pasted`}${at && pasted.ids.length ? ' (windows are always at the top of the Workspace)' : ''}`);
     }
+    /* what was copied in the Workspace, pasted in Text, Collage or Draw: the pictures, videos (also links) and audio;
+     * windows and other files can only go in a Workspace */
+    async function drvPasteInWindow() {
+        const note = noteById(state.currentNoteId);
+        const mode = state.prefs.mode;
+        if (!note || isPrivateLocked(note)) return;
+        const here = () => noteById(state.currentNoteId) === note && state.prefs.mode === mode && !isPrivateLocked(note);
+        const clip = drvClip;
+        let added = 0, skipped = clip.wins.length, noAudio = false;
+        const spot = () => { const c = cbViewCenter(); return { x: c.x + added * 36, y: c.y + added * 36 }; };
+        for (const f of clip.files) {
+            if (!here()) return;
+            const mime = drvMime(f), base = f.name.replace(/\.[^.]+$/, '');
+            const video = mime.startsWith('video/') ? f.src : videoEmbedUrl(drvLinkOf(f));
+            try {
+                if (mime.startsWith('image/')) {
+                    const file = new File([await mediaBlob(f.src)], f.name, { type: mime });
+                    if (!here()) return;
+                    if (mode === 'text') await insertImageFiles([file]);
+                    else if (mode === 'collage') await cbAddImages([file], spot());
+                    else await addDrawImages([file]);
+                } else if (video) {
+                    if (isMediaRef(video)) { if (!mediaMeta(video)) throw new Error('missing'); mediaFileNames.set(video, cleanFileName(f.name)); }
+                    if (mode === 'text') insertVideoInText(video);
+                    else if (mode === 'collage') cbAddVideo(video, spot());
+                    else await addDrawVideoRefs([video]);
+                } else if (mime.startsWith('audio/')) {
+                    if (mode === 'draw') { noAudio = true; continue; }
+                    if (!mediaMeta(f.src)) throw new Error('missing');
+                    const dur = await audioDuration(await mediaUrl(f.src));
+                    if (!here()) return;
+                    if (mode === 'text') insertVoiceChip(f.src, base, dur);
+                    else cbAddAudio({ src: f.src, name: base, duration: dur }, spot());
+                } else { skipped++; continue; }
+                added++;
+            } catch (_) { toast(`Could not paste ${f.name} (not on this device yet?)`); }
+        }
+        if (noAudio) toast('Audio can go in Text and Collage (not in a drawing)');
+        else if (skipped || !clip.files.length) toast(`${added ? 'Pasted. ' : ''}Windows, folders and other files can only be pasted in a Workspace: open the Workspace tab and paste there`);
+    }
+    // (before the windows' own paste: they would type the mark as text)
+    document.addEventListener('paste', (e) => {
+        if (!e.clipboardData || e.clipboardData.getData('text/plain') !== DRV_MARK) return;
+        const mode = state.prefs.activeTab === 'calendar' || document.querySelector('.modal.active') ? '' : state.prefs.mode;
+        const field = e.target.closest && e.target.closest('input, textarea');
+        if (drvClip && mode === 'files' && !(field && field.offsetParent !== null)) return; // the Workspace itself
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (!drvClip) { toast('Copy it again: it was copied in another tab, or before Remmin was reloaded'); return; }
+        if (!(field && field.offsetParent !== null) && ['text', 'collage', 'draw'].includes(mode)) { drvPasteInWindow(); return; }
+        toast('This was copied in a Workspace: open the Workspace tab of a note and paste it there');
+    }, true);
     document.addEventListener('copy', (e) => {
         if (state.prefs.mode !== 'files' || state.prefs.activeTab === 'calendar' || !drvNote() || document.querySelector('.modal.active')) return;
         const typing = e.target.closest && e.target.closest('input, textarea, [contenteditable="true"], [contenteditable=""]');
         if (typing && typing.offsetParent !== null) return;
         const sel = window.getSelection();
         if (sel && !sel.isCollapsed && String(sel).trim()) return; // copying text
-        const items = drvCopySelection();
-        if (!items) return;
-        e.preventDefault();
-        if (e.clipboardData) e.clipboardData.setData('text/plain', DRV_MARK);
-        toast(`${items.length === 1 ? `"${items[0].item.name}" copied` : `${items.length} items copied`}: 📋 Paste puts a copy in the open folder (also in another note)`);
+        const names = drvCopyItems(drvSelWins(), drvSelItems());
+        if (names) drvCopied(e, names);
     });
     $('driveUndo').addEventListener('click', () => { if (snapUndoRedo('drive', drvNote(), true)) renderDrive(); });
     $('driveRedo').addEventListener('click', () => { if (snapUndoRedo('drive', drvNote(), false)) renderDrive(); });
-    $('driveCopy').addEventListener('click', () => { if (drvNote()) copyButton('Select files or folders first (click, Ctrl+click or Shift+click), then ⧉ Copy'); });
+    $('driveCopy').addEventListener('click', () => { if (drvNote()) copyButton('Select windows, files or folders first (click, Ctrl+click or Shift+click), then ⧉ Copy'); });
     $('drivePaste').addEventListener('click', () => {
         const note = drvNote();
         if (!note) return;
         clipboardAsTransfer().then((dt) => {
             const text = dt ? dt.getData('text/plain') : '';
             const files = dt ? [...dt.files] : [];
+            if (text === DRV_MARK && !drvClip) { toast('Copy it again: it was copied in another tab, or before Remmin was reloaded'); return; }
             if (drvClip && (text === DRV_MARK || (!files.length && !text))) { drvPasteClip(); return; }
             if (files.length) { driveUpload(files.map((file) => ({ file, dirs: [] }))); return; }
             toast(text ? 'Text can be saved as a file with + Add → Paste text file' : 'Nothing to paste: copy files or folders first (⧉ Copy), or a file / picture in another app');

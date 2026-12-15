@@ -18,6 +18,38 @@
     --hubs-width: 72px;
 }
 
+/* ---------- our own emojis ----------
+   A small colour font with every emoji / icon the site uses, in the purple of Remmin.
+   The code keeps using normal emojis (🔒, 📝, …): this font only draws them differently.
+   Drawings: emoji/svg/ – after a change run scripts/build-emoji-font.py */
+@font-face {
+    font-family: 'Remmin Emoji';
+    src: url('emoji/remmin-emoji.woff2') format('woff2');
+    font-display: block;
+    unicode-range:
+        U+2139, U+2194, U+2196, U+2197, U+21AA, U+232B, U+23E9, U+23EA, U+23F0, U+23F1, U+23F2, U+23F8,
+        U+23F9, U+25B6, U+2600, U+26A0, U+26F6, U+2702, U+2705, U+2709, U+270B, U+270E, U+270F, U+2714,
+        U+2716, U+274C, U+2753, U+2795, U+279C, U+29C9, U+2B06, U+2B07, U+2B1A, U+1F305, U+1F307,
+        U+1F311, U+1F312, U+1F315, U+1F318, U+1F319, U+1F389, U+1F399, U+1F39E, U+1F3A4, U+1F3A8,
+        U+1F3AC, U+1F3B5, U+1F3C1, U+1F3F7, U+1F419, U+1F441, U+1F464, U+1F4BE, U+1F4C1, U+1F4C2,
+        U+1F4C4, U+1F4C5, U+1F4C6, U+1F4CA, U+1F4CB, U+1F4CC, U+1F4D5, U+1F4DD, U+1F4E3, U+1F4E6,
+        U+1F4F7, U+1F4F9, U+1F4FD, U+1F501, U+1F507, U+1F50A, U+1F50D, U+1F512, U+1F513, U+1F514,
+        U+1F515, U+1F517, U+1F550, U+1F58A, U+1F58D, U+1F5A5, U+1F5B1, U+1F5BC, U+1F5C2, U+1F5D1,
+        U+1F5D2, U+1F5DC, U+1F5E3, U+1F9E9, U+1FA9F, U+1FAA3, U+FE0F;
+}
+/* 0 = lines, 1 = light details, 2 = filling */
+@font-palette-values --emoji-on-primary { font-family: 'Remmin Emoji'; override-colors: 0 #ffffff, 1 #ffffff, 2 #4a3fa8; }
+@font-palette-values --emoji-danger { font-family: 'Remmin Emoji'; override-colors: 0 #f87171, 1 #fecaca, 2 #5b2330; }
+
+/* on a purple button: white lines */
+.btn-primary, .tab.active, .toast-action, .add-window-btn.big, .folder-add:hover,
+.cal-view-btn.active, .cal-panel-btn.active, .alarm-lib-item .btn.active, .med-mode.on, .med-chip.on,
+.pj-assign .pj-done { font-palette: --emoji-on-primary; }
+/* delete: red */
+.danger, .btn-danger { font-palette: --emoji-danger; }
+/* icons in the menus: light purple, also the ones that take over the text colour (⬇ ▶ ✎ …) */
+.tree-menu-item:not(.danger) .tree-menu-icon, .ctx-act:not(.danger) .ctx-ico { color: #a99ff8; }
+
 html, body {
     height: 100%;
 }
@@ -29,7 +61,7 @@ body { background: var(--bg); }
 #viewNote .editor-toolbar { background: rgba(18, 18, 26, .82); -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px); }
 
 body {
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    font-family: 'Remmin Emoji', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
     color: var(--text);
     overflow: hidden;
 }

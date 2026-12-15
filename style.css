@@ -2864,9 +2864,8 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
     .ct-chip { font-size: 9px; padding: 1px 2px; }
 }
 
-/* Month: the chosen day below the month, as in the Day view (date and buttons first, then the times) */
-.cal-month-mode .calendar-day-notes { order: 1; padding: 8px 12px; min-height: 0; }
-.cal-month-mode .cal-time { order: 2; }
+/* Month: the chosen day next to the month, as in the Day view (date and buttons first, then the times) */
+.cal-month-mode .calendar-day-notes { padding: 8px 12px; min-height: 0; }
 .cal-month-mode .ct-scroll { max-height: max(320px, calc(100dvh - 300px)); }
 
 /* Scheduled: date, start time ⏱ duration on one line */
@@ -3221,9 +3220,37 @@ body:has(> .med) .dialog-modal { z-index: 160; }
 /* the editor: the black layer for fades in the preview */
 .med-fade { position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; }
 
-/* Calendar: the date with its buttons, and the "Quick overview" (what is planned that day) below */
+/* Calendar: the calendar itself (.cal-main), and right of it (about 1/5 of the width) the chosen day (.cal-side):
+   the date with its buttons, and the "Day overview" (Month only) or the "Quick overview".
+   Not enough room next to each other (phones, small windows): the chosen day below the calendar. */
+#viewCalendar { container: calendar / inline-size; }
+.cal-main, .cal-side { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+@container calendar (min-width: 700px) {
+    .calendar-pane:not([hidden]) {
+        display: grid; grid-template-columns: minmax(0, 4fr) minmax(240px, 1fr); gap: 12px;
+        min-height: max(420px, calc(100dvh - 160px));
+    }
+    .cal-main .calendar-grid { flex: 1; grid-auto-rows: minmax(min-content, 1fr); }
+    .cal-main .ct-scroll { max-height: max(420px, calc(100dvh - 162px)); }
+    /* as tall as the calendar next to it; more than fits scrolls inside the panel */
+    .cal-side { height: 0; min-height: 100%; }
+    .cal-side > * { flex: none; }
+    .cal-side .cal-time { flex: 0 1 auto; min-height: 0; display: flex; }
+    .cal-side .ct-scroll { flex: 1; min-width: 0; max-height: none; }
+    .cal-side .calendar-quick { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
+    .cal-side .calendar-quick > * { flex: none; }
+    /* narrow: the buttons of a note below its text, "Day overview" only on the toggle */
+    .cal-side .calendar-day-head { flex-wrap: wrap; }
+    .cal-side .calendar-day-label, .cal-side .cal-panel-toggle { width: 100%; }
+    .cal-side .cal-panel-btn { flex: 1 1 auto; padding: 4px 2px; font-size: 10px; white-space: nowrap; }
+    .cal-side .calendar-note-item { display: flex; flex-direction: column; padding-right: 10px; overflow-wrap: anywhere; }
+    .cal-side .calendar-note-item .item-actions { position: static; transform: none; order: 1; flex-wrap: wrap; margin-top: 6px; }
+    .cal-side .cal-time { --ct-axis: 58px; }
+    .cal-side .ct-label, .cal-side .ct-min { display: none; }
+    .cal-side .ct-scroll, .cal-side .calendar-quick { scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+}
+/* the date with its buttons, and the "Quick overview" (what is planned that day) */
 .calendar-day-notes[hidden] { display: none; }
-.cal-month-mode .calendar-quick { order: 3; }
 .calendar-quick-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
 .calendar-quick-title { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; color: var(--text-dim); }
 .calendar-quick-count { font-size: 12px; color: var(--text-dim); }

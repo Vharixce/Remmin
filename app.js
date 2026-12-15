@@ -8535,9 +8535,14 @@ RemminStore.ready.then(async () => {
         });
         $('calendarWeekdays').hidden = view !== 'month';
         $('calendarGrid').hidden = view !== 'month';
-        // Month: the chosen day below the month in the same time grid as the Day view
+        // Month: the chosen day to the right of the month in the same time grid as the Day view
         // (or, with the toggle next to the date, the Quick overview instead)
-        $('calendarTime').hidden = view === 'month' && (!state.calendarDay || monthQuick());
+        const time = $('calendarTime');
+        time.hidden = view === 'month' && (!state.calendarDay || monthQuick());
+        // Week / Day: the time grid is the calendar itself; Month: it stands in the column on the right, under the date
+        if (view === 'month') {
+            if (time.parentNode !== $('calendarSide')) $('calendarSide').insertBefore(time, $('calendarQuick'));
+        } else if (time.parentNode !== $('calendarMain')) $('calendarMain').appendChild(time);
         $('calendarPane').classList.toggle('cal-month-mode', view === 'month');
         $('calPrev').title = `Previous ${view}`;
         $('calNext').title = `Next ${view}`;

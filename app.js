@@ -429,6 +429,23 @@ RemminStore.ready.then(async () => {
     };
 //test2
     const $ = (id) => document.getElementById(id);
+    /* ---- colour theme (Settings → Preferences): the colours are in style.css, :root[data-theme="…"] ----
+     * Kept on this device; index.html already sets it before the first paint. Purple is the standard (no data-theme) */
+    const THEMES = ['purple', 'red', 'orange', 'yellow', 'green', 'cyan', 'blue', 'magenta', 'grey'];
+    const THEME_DOTS = { purple: '#7c6ff0', red: '#e5484d', orange: '#ee7a2b', yellow: '#e6b93a', green: '#3dba6f', cyan: '#25b9cf', blue: '#3f7ef0', magenta: '#d048bb', grey: '#7f8694' };
+    const themeNow = () => (THEMES.includes(document.documentElement.dataset.theme) ? document.documentElement.dataset.theme : 'purple');
+    let themeColors = {};
+    // a colour of the theme, for what is drawn on a canvas
+    function themeColor(name) {
+        if (!themeColors[name]) themeColors[name] = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+        return themeColors[name];
+    }
+    function setTheme(name) {
+        if (name === 'purple') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = name;
+        themeColors = {};
+        document.querySelector('meta[name="theme-color"]').content = themeColor('--bg');
+        try { if (name === 'purple') localStorage.removeItem('remmin-theme'); else localStorage.setItem('remmin-theme', name); } catch (_) { /* only now */ }
+    }
     // the volume audio / video starts at when you open it (in %), unless you set one for it
     const DEF_VOL = 25;
     // players with their own controls (videos in Text / Collage / Project, Record Meeting, …) start at DEF_VOL
@@ -1441,7 +1458,7 @@ RemminStore.ready.then(async () => {
         const bg = note.bgColor ? ` style="${bgStyle(note.bgColor)}"` : '';
         return `<div class="note-item ${note.id === state.currentNoteId ? 'active' : ''}${note.bgColor ? ' has-bg' : ''}${note.calendarOnly ? ' calendar-only' : ''}" data-note-id="${note.id}"${bg}>
             <button class="more-btn tree-menu-btn note-more" data-note-id="${note.id}" type="button" title="Menu" aria-label="Menu" aria-haspopup="menu">☰</button>
-            <div class="note-item-title">${note.calendarOnly ? '<span class="hidden-mark" title="Only in Calendar (hidden in Explorer)">📆</span> ' : ''}${escapeHtml(note.title.trim() || 'Untitled')}</div>
+            <div class="note-item-title${note.title.trim() ? '' : ' untitled'}">${note.calendarOnly ? '<span class="hidden-mark" title="Only in Calendar (hidden in Explorer)">📆</span> ' : ''}${escapeHtml(note.title.trim() || 'Untitled')}</div>
         </div>`;
     }
 
@@ -1671,6 +1688,7 @@ RemminStore.ready.then(async () => {
     let menuAnchor = null;
 
     function placeMenu(anchor) {
+        I18N.now(menuEl); // (its size in the chosen language)
         const r = anchor.getBoundingClientRect();
         menuEl.style.left = '0px';
         menuEl.style.top = '0px';
@@ -1712,6 +1730,7 @@ RemminStore.ready.then(async () => {
         menuEl.innerHTML = `<div class="tree-menu-title">${escapeHtml(title)}</div><div class="tree-menu-colors">${swatchGridHtml(set, 'data-bg', { current: current || '', cls })}</div>`;
         menuEl._onPick = onPick;
         menuEl.hidden = false;
+        I18N.now(menuEl);
         // on a phone the button may be hidden behind the sheet: put the colours in the middle
         if (!anchor.isConnected || anchor.offsetParent === null) {
             menuEl.style.left = `${Math.max(8, (window.innerWidth - menuEl.offsetWidth) / 2)}px`;
@@ -2253,7 +2272,7 @@ RemminStore.ready.then(async () => {
         $('saveNoteBtn').disabled = empty;
         $('deleteNoteBtn').disabled = empty;
         $('noteFolder').disabled = empty;
-        $('noteTitle').placeholder = empty ? 'No note selected' : 'Title';
+        $('noteTitle').placeholder = empty ? 'No note selected' : 'Untitled';
         editorEl.dataset.placeholder = empty
             ? 'Create a note to get started.'
             : 'Write your note here... (you can paste or drag images in)';
@@ -5940,7 +5959,7 @@ RemminStore.ready.then(async () => {
                     <button type="button" class="gif-close" title="Close" aria-label="Close">✕</button>
                 </div>
                 <div class="gif-key" hidden>
-                    <p>To use KLIPY GIFs, you need a free API key. Make one at
+                    <p data-i18n-html>To use KLIPY GIFs, you need a free API key. Make one at
                     <a href="https://klipy.com/developers" target="_blank" rel="noopener noreferrer">klipy.com/developers</a>
                     and paste it here. It is kept on this device only.</p>
                     <div class="gif-key-row"><input type="text" class="gif-key-input" placeholder="KLIPY API key" autocomplete="off" spellcheck="false"><button type="button" class="btn btn-primary gif-key-save">Save</button></div>
@@ -6673,6 +6692,7 @@ RemminStore.ready.then(async () => {
             { label: 'Keep playing in mini-player', icon: '🪟', run: () => openMiniPlayer('audio', a.src, { name: a.name, loop: !!o.loop, volume: a.vol / 100, nav: o.nav }) },
             ...(o.edit && isMediaRef(a.src) ? [{ label: 'Edit audio… (trim, speed, volume, fade)', icon: '✂️', run: o.edit }] : []),
             ...(o.setLoop ? [{ label: o.loop ? 'Loop off' : 'Loop on (play again and again)', icon: '🔁', run: o.setLoop }] : []),
+            ...(o.noText ? [] : [{ label: 'Turn into text (opens a Transcribe window)', icon: '🎙', run: () => transcribeAudio(a) }]),
             { label: 'Copy audio', icon: '⧉', run: () => copyAudio(a) },
             ...[driveCopyAction('audio', a.src, a.name)].filter(Boolean),
             o.download ? { label: 'Download audio', icon: '⬇', run: o.download } : downloadAsAction('audio', a.src, a.name, 'Download audio…'),
@@ -7763,7 +7783,7 @@ RemminStore.ready.then(async () => {
         $('voiceInsert').textContent = voiceTarget === 'drive' ? 'Save to Workspace' : 'Insert';
         saveEditorSelection();
         resetVoiceModal();
-        $('voiceName').value = `Voice note ${formatTime(toLocalIso(new Date()))}`;
+        $('voiceName').value = `${I18N.tr('Voice note')} ${formatTime(toLocalIso(new Date()))}`;
         if (!window.MediaRecorder || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
             $('voiceStatus').textContent = 'Recording is not supported in this browser. You can still upload an audio file.';
             $('voiceRecBtn').disabled = true;
@@ -8411,7 +8431,7 @@ RemminStore.ready.then(async () => {
         if (!sync) notes.push('Emails are sent via GitHub using your synced notes, so turn on <b>GitHub Sync</b> (with automatic sync).');
         else if (!githubConfig.autoSync) notes.push('Turn on <b>automatic sync</b> in GitHub Sync settings, or press “Sync now” after changes, so GitHub knows about this note.');
         notes.push('Emails are sent by the “Remmin email reminders” Google Apps Script, which checks your synced notes every minute (see <b>EMAIL-SETUP.md</b>).');
-        $('emailStatus').innerHTML = notes.map((t) => `<div>• ${t}</div>`).join('');
+        $('emailStatus').innerHTML = notes.map((t) => `<div>• <span data-i18n-html>${t}</span></div>`).join('');
         openModal('emailModal');
         setTimeout(() => $('emailAddress').focus(), 30);
     }
@@ -8721,7 +8741,7 @@ RemminStore.ready.then(async () => {
                         <button class="folder-action-btn note-rename" data-note-id="${n.id}" title="Rename note">Rename</button>
                         <button class="folder-action-btn folder-delete note-delete" data-note-id="${n.id}" title="Delete note">Delete</button>
                     </span>
-                    <div>${escapeHtml(markTitle(n, n.title) || 'Untitled')}</div>
+                    <div translate="no">${escapeHtml(markTitle(n, n.title) || 'Untitled')}</div>
                     <div class="calendar-note-time">${quickTime(n, day)}${n.alarmEnabled ? ' · alarm' : ''}${n.emailEnabled ? ' · email' : ''}${isRecurring(n) ? ' · ' + repeatSummary(n) : ''}</div>
                 </div>`).join('')
             : (holidays.length ? '' : '<div class="calendar-hint">No notes scheduled for this day.</div>'));
@@ -10994,15 +11014,15 @@ RemminStore.ready.then(async () => {
         const box = pickBox();
         if (box) {
             const pad = 6 * px;
-            ctx.strokeStyle = '#7c6ff0';
-            ctx.fillStyle = 'rgba(124,111,240,.08)';
+            ctx.strokeStyle = themeColor('--primary');
+            ctx.fillStyle = `rgba(${themeColor('--primary-rgb')}, .08)`;
             ctx.fillRect(box.x0 * W - pad, box.y0 * H - pad, (box.x1 - box.x0) * W + 2 * pad, (box.y1 - box.y0) * H + 2 * pad);
             ctx.strokeRect(box.x0 * W - pad, box.y0 * H - pad, (box.x1 - box.x0) * W + 2 * pad, (box.y1 - box.y0) * H + 2 * pad);
             // handle at the bottom-right corner: drag it to make the selection bigger / smaller
             if (!marquee) {
                 const hs = 14 * px, cx = box.x1 * W + pad, cy = box.y1 * H + pad;
                 ctx.setLineDash([]);
-                ctx.fillStyle = '#7c6ff0';
+                ctx.fillStyle = themeColor('--primary');
                 ctx.fillRect(cx - hs / 2, cy - hs / 2, hs, hs);
                 ctx.fillStyle = '#ffffff';
                 ctx.fillRect(cx - hs / 4, cy - hs / 4, hs / 2, hs / 2);
@@ -11425,11 +11445,11 @@ RemminStore.ready.then(async () => {
         ctx.save();
         ctx.lineWidth = 2 * px;
         ctx.setLineDash([6 * px, 4 * px]);
-        ctx.strokeStyle = '#7c6ff0';
+        ctx.strokeStyle = themeColor('--primary');
         ctx.strokeRect(x, y, w, h);
         ctx.setLineDash([]);
         const hs = handleSize();
-        ctx.fillStyle = '#7c6ff0';
+        ctx.fillStyle = themeColor('--primary');
         ctx.fillRect(x + w - hs.x * W / 2, y + h - hs.y * H / 2, hs.x * W, hs.y * H);
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(x + w - hs.x * W / 4, y + h - hs.y * H / 4, hs.x * W / 2, hs.y * H / 2);
@@ -13666,7 +13686,7 @@ RemminStore.ready.then(async () => {
         camReset();
         cam.opts = opts;
         $('camSave').textContent = opts.label || 'Add';
-        $('camName').value = `Video ${fileStamp()}`;
+        $('camName').value = `${I18N.tr('Video')} ${fileStamp()}`;
         openModal('camModal');
         camStartPreview();
     }
@@ -14111,7 +14131,9 @@ RemminStore.ready.then(async () => {
     // the note, session and piece (looked up again each time: a sync can replace the note objects)
     function mtgFind(noteId, sessionId, recId) {
         const note = noteById(noteId);
-        const session = meetingRead(note).find((s) => s.id === sessionId);
+        // also in the Transcribe windows that are not shown now: their text can still be on its way
+        const session = [note, ...winsOf(note).filter((w) => w.type === 'meeting' && w.data).map((w) => w.data)]
+            .flatMap(meetingRead).find((s) => s.id === sessionId);
         if (!session) return null;
         const rec = recId ? mtgRecs(session).find((r) => r.id === recId) || null : null;
         return { note, session, rec };
@@ -14269,11 +14291,11 @@ RemminStore.ready.then(async () => {
     const mtgVoiceList = (session) => (session && Array.isArray(session.voices) ? session.voices.filter((v) => v && v.n > 0 && isMediaRef(v.ref)) : []);
     const mtgSpeakerName = (session, n) => {
         const v = session && session.names && typeof session.names === 'object' ? session.names[n] : '';
-        return typeof v === 'string' && v.trim() ? v.trim() : `Speaker ${n}`;
+        return typeof v === 'string' && v.trim() ? v.trim() : I18N.tr(`Speaker ${n}`);
     };
     const mtgSegs = (r) => (Array.isArray(r.segs) && r.segs.length ? r.segs.filter((g) => g && g.t)
         : r.ts === 'ok' && r.text ? [{ s: 0, e: 0, sp: 0, t: r.text }] : []); // (pieces from before speakers)
-    const mtgExt = (blob) => { const t = blob.type || ''; return /mp4|aac|m4a/.test(t) ? 'm4a' : /ogg/.test(t) ? 'ogg' : /wav/.test(t) ? 'wav' : /mpeg|mp3/.test(t) ? 'mp3' : 'webm'; };
+    const mtgExt = (blob) => { const t = blob.type || ''; return /mp4|aac|m4a/.test(t) ? 'm4a' : /ogg/.test(t) ? 'ogg' : /wav/.test(t) ? 'wav' : /flac/.test(t) ? 'flac' : /mpeg|mp3/.test(t) ? 'mp3' : 'webm'; };
     // a failure that trying without speakers won't solve (key, credit, network, stopped)
     const mtgHardError = (err) => err instanceof TypeError || (err && (err.name === 'AbortError' || err.status === 401 || err.status === 429 || /credit|billing|quota/i.test(err.message || '')));
     // voices: [{ n, data: 'data:audio/wav;base64,…' }] → { segs: [{ s, e, who, t }], refs: whether the voices were used }
@@ -14520,7 +14542,7 @@ RemminStore.ready.then(async () => {
         list.querySelectorAll('audio[data-id]').forEach((a) => players.set(a.dataset.id, a));
         if (!sessions.length) {
             list.innerHTML = `<div class="mtg-empty"><div class="mtg-empty-icon">🎙</div>
-                <div>Press <b>Start Meeting Recording</b>: it records in pieces of 2 minutes, one right after the other, until you press Stop.</div>
+                <div data-i18n-html>Press <b>Start Meeting Recording</b>: it records in pieces of 2 minutes, one right after the other, until you press Stop.</div>
                 <div>Each piece appears here at the time it started, with what was said under it, per speaker.</div></div>`;
             return;
         }
@@ -14648,7 +14670,7 @@ RemminStore.ready.then(async () => {
         if (!f || !f.rec) return [];
         const name = mtgFileName(f.session.start + (+f.rec.off || 0) * 1000);
         return audioMenuActions(null, {
-            x, y, src: f.rec.src, name, duration: f.rec.dur,
+            x, y, src: f.rec.src, name, duration: f.rec.dur, noText: true, // (it has its text right here)
             playing: { on: mtgPlay.recId === recId, toggle: () => (mtgPlay.recId === recId ? mtgStopLine() : mtgPlayFrom(noteId, sessionId, recId, 0)) },
             edit: () => openMediaEditor({
                 kind: 'audio', src: f.rec.src, name,
@@ -14704,7 +14726,7 @@ RemminStore.ready.then(async () => {
         const sessions = note && !isPrivateLocked(note) ? meetingRead(note) : [];
         const text = sessions.map((s) => {
             const lines = mtgRecs(s).map((r) => mtgPlain(s, r)).filter(Boolean);
-            return lines.length ? `Meeting ${mtgDay(s.start)}\n\n${lines.join('\n')}` : '';
+            return lines.length ? `${I18N.tr(`Meeting ${mtgDay(s.start)}`)}\n\n${lines.join('\n')}` : '';
         }).filter(Boolean).join('\n\n');
         if (!text) { toast('No text yet: record a meeting (or paste audio) and let it be turned into text'); return; }
         mtgCopy(text);
@@ -14754,6 +14776,62 @@ RemminStore.ready.then(async () => {
         mtgPasteAudio([...files.map((file) => ({ file })), ...own.map((x) => ({ src: x.src, duration: x.duration }))]);
     });
     $('mtgPasteBtn').addEventListener('click', pasteButton);
+    /* a voice note (or other audio) of a note → a new Transcribe window in that note, with the audio and its text.
+     * Done before for this audio: that window is opened again (it isn't sent, and paid for, twice) */
+    let mtgFromAudioBusy = false;
+    async function transcribeAudio({ src, name, duration }) {
+        const noteId = state.currentNoteId;
+        let note = noteById(noteId);
+        if (!note || isPrivateLocked(note) || !src || mtgFromAudioBusy) return;
+        if (!dictateService()) {
+            toast('Enter your OpenAI or Mistral key in AI settings to turn the recording into text');
+            openSettings('dictate');
+            return;
+        }
+        if (mtg.stream || mtg.starting) { toast('Stop the meeting recording first (and wait until its text is ready)'); return; }
+        mtgFromAudioBusy = true;
+        try {
+            const ref = isMediaRef(src) ? src : mediaIdFor(src);
+            let dur = +duration || 0;
+            let blob;
+            try {
+                blob = await mediaBlob(ref);
+                if (!dur) {
+                    const url = URL.createObjectURL(blob);
+                    dur = await audioDuration(url);
+                    URL.revokeObjectURL(url);
+                }
+            } catch (_) { toast('This audio is not on this device yet'); return; }
+            note = noteById(noteId); // (a sync can have replaced it meanwhile)
+            if (!note || state.currentNoteId !== noteId || isPrivateLocked(note)) return;
+            flushEditor();
+            for (const w of winsOf(note).filter((x) => x.type === 'meeting')) {
+                const act = activeWin(note, 'meeting');
+                for (const s of meetingRead(act && act.id === w.id ? note : w.data)) {
+                    const r = mtgRecs(s).find((x) => x.src === ref);
+                    if (!r) continue;
+                    openWin(w.id);
+                    if (!mtgSegs(r).length && !mtgBusy.has(r.id)) mtgTranscribe(noteId, s.id, r.id, blob);
+                    return;
+                }
+            }
+            const title = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Voice note';
+            const taken = new Set(winsOf(note).map((w) => w.name.toLowerCase()));
+            let free = title;
+            for (let i = 2; taken.has(free.toLowerCase()); i++) free = `${title} (${i})`;
+            const rec = { id: uid(), off: 0, dur: Math.round(dur * 100) / 100, src: ref, text: '' };
+            const session = { id: uid(), start: Date.now(), recs: [rec] };
+            const win = { id: uid(), type: 'meeting', name: free, at: new Date().toISOString() };
+            const folder = state.prefs.mode === 'files' && drv.noteId === noteId ? drv.cwd : null;
+            winPlace(note, win, { meeting: { sessions: [session] } });
+            winPlaced.delete(`${noteId}:${win.id}`); // (like a window added with +: not taken away by ↶)
+            if (folder) winSetParent(note, win.id, folder);
+            syncWindowKinds(note);
+            touch(note);
+            openWin(win.id);
+            mtgTranscribe(noteId, session.id, rec.id, blob);
+        } finally { mtgFromAudioBusy = false; }
+    }
     $('mtgStatus').addEventListener('click', (e) => { if (e.target.closest('[data-act="settings"]')) openSettings('dictate'); });
     const mtgCopy = (text) => {
         if (!navigator.clipboard || !navigator.clipboard.writeText) { toast('Could not copy'); return; }
@@ -14771,7 +14849,7 @@ RemminStore.ready.then(async () => {
         if (!f) return;
         const act = b.dataset.act;
         if (act === 'copyall') {
-            mtgCopy(`Meeting ${mtgDay(f.session.start)}\n\n${mtgRecs(f.session).map((r) => mtgPlain(f.session, r)).filter(Boolean).join('\n')}`);
+            mtgCopy(`${I18N.tr(`Meeting ${mtgDay(f.session.start)}`)}\n\n${mtgRecs(f.session).map((r) => mtgPlain(f.session, r)).filter(Boolean).join('\n')}`);
         } else if (act === 'name') {
             const sp = +b.dataset.sp;
             const name = await askText(`Name of speaker ${sp}`, mtgSpeakerName(f.session, sp), 'Save');
@@ -14781,7 +14859,7 @@ RemminStore.ready.then(async () => {
             if (!f.session.names || typeof f.session.names !== 'object') f.session.names = {};
             const v = String(name).trim().slice(0, 60);
             snapRecord('meeting', f.note);
-            if (v && v !== `Speaker ${sp}`) f.session.names[sp] = v; else delete f.session.names[sp];
+            if (v && v !== I18N.tr(`Speaker ${sp}`)) f.session.names[sp] = v; else delete f.session.names[sp];
             touch(f.note);
             renderMeeting();
         } else if (act === 'delsession') {
@@ -15067,7 +15145,7 @@ RemminStore.ready.then(async () => {
         const p = q('.med-panel');
         const pct = (v) => `${Math.round(v * 100)}%`;
         if (e.tool === 'trim') {
-            p.innerHTML = '<div class="med-hint">Drag the handles under the picture (or type a Start / End) to choose a part. ' +
+            p.innerHTML = '<div class="med-hint" data-i18n-html>Drag the handles under the picture (or type a Start / End) to choose a part. ' +
                 '<b>Keep selection</b>: only that part stays · <b>Cut out selection</b>: that part goes, the rest stays.</div>';
         } else if (e.tool === 'crop') {
             p.innerHTML = '<div class="med-row">' + MED_ASPECTS.map(([k, l]) => `<button type="button" class="med-chip${e.crop && e.aspect === k ? ' on' : ''}" data-aspect="${k}">${l}</button>`).join('') +
@@ -15413,7 +15491,7 @@ RemminStore.ready.then(async () => {
         if (e.kind === 'video' && e.strip) {
             e.strip.forEach((f, i) => { if (f) g.drawImage(f, i * W / e.strip.length, 0, W / e.strip.length + 1, H); });
         } else if (e.peaks) {
-            g.fillStyle = '#8b7cf6';
+            g.fillStyle = themeColor('--primary-soft');
             const n = e.peaks.length;
             for (let x = 0; x < W; x++) {
                 const p = e.peaks[Math.min(n - 1, Math.floor(x / W * n))];
@@ -15940,14 +16018,14 @@ RemminStore.ready.then(async () => {
     const pjCols = $('pjColumns');
     const pj = { columns: [], boxes: [], noteId: null, undo: [], redo: [], editing: null, sel: new Set(), openFields: new Set() };
     const pjDefaultBoxes = (depts = [], people = []) => [
-        { id: uid(), kind: 'dept', name: 'Departments', items: depts },
-        { id: uid(), kind: 'person', name: 'People', items: people }
+        { id: uid(), kind: 'dept', name: I18N.tr('Departments'), items: depts },
+        { id: uid(), kind: 'person', name: I18N.tr('People'), items: people }
     ];
     const pjBoxesOf = (kind) => pj.boxes.filter((b) => b.kind === kind);
     const pjAllOf = (kind) => pjBoxesOf(kind).flatMap((b) => b.items);
     const pjBoxOfItem = (id) => pj.boxes.find((b) => b.items.some((x) => x.id === id));
     const PJ_DEFAULT = ['To do', 'In progress', 'Review', 'Done'];
-    const pjDefault = () => PJ_DEFAULT.map((name) => ({ id: uid(), name, cards: [] }));
+    const pjDefault = () => PJ_DEFAULT.map((name) => ({ id: uid(), name: I18N.tr(name), cards: [] }));
     const pjActive = () => state.prefs.mode === 'project' && state.prefs.activeTab !== 'calendar' && !!pj.noteId &&
         !document.querySelector('.modal.active') && !isPrivateLocked(noteById(pj.noteId));
 
@@ -16631,7 +16709,7 @@ RemminStore.ready.then(async () => {
         if (t.closest('#pjAddCol')) {
             if (pj.editing && pj.editFinish) pj.editFinish(true);
             pjRecord();
-            const col = { id: uid(), name: 'New column', cards: [] };
+            const col = { id: uid(), name: I18N.tr('New column'), cards: [] };
             pj.columns.push(col);
             pj.editing = { kind: 'col', id: col.id };
             renderProject();
@@ -16733,16 +16811,27 @@ RemminStore.ready.then(async () => {
     function pjMoveDrag(x, y) {
         const d = pjDrag;
         d.ghost.style.transform = `translate(${x - d.dx}px, ${y - d.dy}px) rotate(1.5deg)`;
-        const under = document.elementFromPoint(x, y);
-        const colEl = under && under.closest('.pj-col');
+        // the column the pointer is above or below, however far: a short column next to a tall one takes items over the whole height
+        const br = pjCols.getBoundingClientRect();
+        const colEl = x < br.left || x > br.right ? null : [...pjCols.querySelectorAll('.pj-col')].find((c) => {
+            const r = c.getBoundingClientRect();
+            return x >= r.left - 5 && x <= r.right + 5; // (with half of the space between the columns)
+        });
+        if (colEl !== d.over) {
+            if (d.over) d.over.classList.remove('drop-col');
+            if (colEl) colEl.classList.add('drop-col');
+            d.over = colEl;
+        }
+        pjScrollEdge(x, br);
         if (!colEl) return;
         const list = colEl.querySelector('.pj-cards');
         const cards = [...list.querySelectorAll('.pj-card:not(.pj-hidden)')];
         const before = cards.find((c) => { const r = c.getBoundingClientRect(); return y < r.top + r.height / 2; });
         if (before) { if (before.previousSibling !== d.holder) list.insertBefore(d.holder, before); }
         else if (list.lastChild !== d.holder) list.appendChild(d.holder);
-        // scroll the board sideways near its edges
-        const br = pjCols.getBoundingClientRect();
+    }
+    // scroll the board sideways near its edges
+    function pjScrollEdge(x, br) {
         if (x < br.left + 40) pjCols.scrollLeft -= 12; else if (x > br.right - 40) pjCols.scrollLeft += 12;
     }
     function pjEndDrag(drop) {
@@ -18868,18 +18957,25 @@ RemminStore.ready.then(async () => {
     /* The grid is a board without edges, like Draw and Collage: the canvas is a window on it.
      * Positions are in units: the old fixed field was exactly 1 × 1 of these, so old grids keep their place.
      * A cell's id is its place in the endless pattern ("12.-3"; octagons "o12.-3" and the small squares "s12.-3"). */
-    // Turning a grid by this many degrees gives the same grid again
-    const GRID_PERIOD = { square: 90, octagon: 90, triangle: 180, hexagon: 180 };
+    // ⟳ turns the whole canvas with everything on it (note.gridRotation): only the view turns, the cells and
+    // lines are kept as if the grid was never turned
     const GRID_STEP = { square: 45, octagon: 45, triangle: 90, hexagon: 90 };
     const GRID_D = Math.sqrt(GRID_CELL_AREA); // side of a cell (units)
 
     function gridSettings(note) {
         const type = currentGridType(note);
-        let rot = ((((note && +note.gridRotation) || 0) % GRID_PERIOD[type]) + GRID_PERIOD[type]) % GRID_PERIOD[type];
+        let rot = ((((note && +note.gridRotation) || 0) % 360) + 360) % 360;
         rot -= rot % GRID_STEP[type]; // triangles and hexagons only turn in steps of 90°
         return { type, rot };
     }
-    // every grid (type / turn) has its own background colour; Draw has note.canvasBackground
+    const gridAngle = (note) => gridSettings(note).rot * Math.PI / 180;
+    // a point [x, y] turned around 0,0 (clockwise on the screen)
+    function turnPt([x, y], a) {
+        if (!a) return [x, y];
+        const c = Math.cos(a), s = Math.sin(a);
+        return [x * c - y * s, x * s + y * c];
+    }
+    // every type of grid has its own background colour; Draw has note.canvasBackground
     const gridBgOf = (note) => (note && note.gridBgs && note.gridBgs[gridKey(note)]) || DEFAULT_CANVAS_BG;
     // the background colour of what is on screen now (Draw, or the grid that is open)
     function setCanvasBg(note, color) {
@@ -18888,15 +18984,65 @@ RemminStore.ready.then(async () => {
             note.gridBgs[gridKey(note)] = color;
         } else note.canvasBackground = color;
     }
-    // Where the filled cells are stored: the grids that are not turned keep their old key
-    // (the "@L" is left from the time grids had sizes L / M / S)
+    // Where the filled cells, lines and background are stored: one canvas per type of grid
     function gridKey(note) {
-        const { type, rot } = gridSettings(note);
-        return rot === 0 ? type : `${type}@L@${rot}`;
+        mergeTurnedGrids(note);
+        return currentGridType(note);
     }
-    const gridOf = (note) => { const g = gridSettings(note); return buildGrid(g.type, g.rot); };
+    const gridOf = (note) => buildGrid(currentGridType(note));
+    /* A turned grid used to be a canvas of its own ("square@L@45"; the "@L" is from the time grids had sizes).
+     * What is on it goes to the one canvas of that type: in the same place in the pattern, or to the right of
+     * what is there already */
+    function mergeTurnedGrids(note) {
+        if (!note) return;
+        const OLD = /^(square|triangle|hexagon|octagon)@L@(\d+)$/;
+        const stores = ['grids', 'gridEdges', 'gridBgs'].map((f) => note[f]).filter((o) => o && typeof o === 'object');
+        const keys = new Set(stores.flatMap((o) => Object.keys(o)).filter((k) => OLD.test(k)));
+        keys.forEach((key) => {
+            const [, type, deg] = OLD.exec(key);
+            const take = (o) => { const v = o && typeof o === 'object' ? o[key] : null; if (v) delete o[key]; return v || null; };
+            const cells = Object.entries(take(note.grids) || {}).filter(([, c]) => c);
+            const lines = Object.entries(take(note.gridEdges) || {}).filter(([, c]) => c);
+            const bg = take(note.gridBgs);
+            if (!cells.length && !lines.length) return;
+            const grid = buildGrid(type), old = buildGrid(type, +deg);
+            // the lines: from where they were on the screen to their place in the pattern
+            const from = lines.map(([k, v]) => [gridEdgePts(k).map(([x, y]) => old.toLocal(x, y)), v]);
+            const spots = [...cells.flatMap(([id]) => { const c = grid.cell(id); return c ? c.pts : []; }), ...from.flatMap(([pts]) => pts)];
+            if (!note.grids || typeof note.grids !== 'object') note.grids = {};
+            const dst = note.grids[type] && typeof note.grids[type] === 'object' ? note.grids[type] : (note.grids[type] = {});
+            const has = gridSpots(grid, dst, gridEdgesRead(note, type));
+            const { di, dj, ux, uy } = grid.period;
+            let nx = 0, ny = 0;
+            if (has.length && spots.length) {
+                nx = Math.ceil((Math.max(...has.map((p) => p[0])) - Math.min(...spots.map((p) => p[0])) + 4 * GRID_D) / ux);
+                ny = Math.round((Math.min(...has.map((p) => p[1])) - Math.min(...spots.map((p) => p[1]))) / uy);
+            } else if (bg) (note.gridBgs || (note.gridBgs = {}))[type] = bg;
+            cells.forEach(([id, color]) => {
+                const m = /^([os]?)(-?\d+)\.(-?\d+)$/.exec(id);
+                if (m) dst[`${m[1]}${+m[2] + nx * di}.${+m[3] + ny * dj}`] = color;
+            });
+            if (!from.length) return;
+            const edges = gridEdgesOf(note, type);
+            from.forEach(([[a, b], v]) => {
+                [a, b] = [a, b].map(([x, y]) => [x + nx * ux, y + ny * uy]);
+                // exactly on the edge of the pattern (rounding)
+                const mid = { x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2 }, e = grid.edge * 0.01;
+                const ed = gridEdgeAt(grid, { x: mid.x + e, y: mid.y + e / 2 }, 0.1) || gridEdgeAt(grid, { x: mid.x - e, y: mid.y - e / 2 }, 0.1);
+                edges[ed ? ed.key : gridEdgeKey(a, b)] = v;
+            });
+        });
+    }
+    // the corners of everything on a grid (units)
+    function gridSpots(grid, cells, edges) {
+        const out = [];
+        Object.keys(cells).forEach((id) => { const c = cells[id] && grid.cell(id); if (c) c.pts.forEach((p) => out.push(p)); });
+        Object.keys(edges).forEach((k) => gridEdgePts(k).forEach((p) => out.push(p)));
+        return out;
+    }
 
-    // The endless pattern of one grid type and turn: its cells are made from their id when needed
+    // The endless pattern of one grid type: its cells are made from their id when needed
+    // (rot: only for what was drawn on a turned grid before, see mergeTurnedGrids)
     function buildGrid(type, rot = 0) {
         const cacheKey = `${type}@${rot}`;
         if (gridCache[cacheKey]) return gridCache[cacheKey];
@@ -19025,7 +19171,11 @@ RemminStore.ready.then(async () => {
             });
             return found ? cell(found) : null;
         }
-        gridCache[cacheKey] = { type, rot, cell, cellsIn, countIn, hit, byId: { get: cell }, cellSide: d };
+        gridCache[cacheKey] = { type, rot, cell, cellsIn, countIn, hit, byId: { get: cell }, cellSide: d, toLocal,
+            // the smallest step over which the pattern repeats: in the ids, and in units
+            period: { square: { di: 1, dj: 1, ux: d, uy: d }, octagon: { di: 1, dj: 1, ux: d, uy: d },
+                triangle: { di: 2, dj: 2, ux: ta, uy: 2 * th }, hexagon: { di: 1, dj: 2, ux: hw, uy: 2 * hstep } }[type],
+            edge: { square: d, triangle: ta, hexagon: hR, octagon: ot * Math.SQRT2 }[type] }; // edge: the length of the sides of a cell
         return gridCache[cacheKey];
     }
 
@@ -19042,7 +19192,7 @@ RemminStore.ready.then(async () => {
 
     /* ---- 🖊 Pen in the grid: lines between the points (along the edges of the cells) ----
      * note.gridEdges[gridKey] = { "x1,y1|x2,y2": "#colour/width" }: the two points in millionths of a unit,
-     * the width in px at 100%. Drag like the pencil: every edge you pass close to gets the colour.
+     * the width in px at 100%. Drag along the points: an edge gets the colour once you are at its middle, moving along it (see gridEdgeDrawn).
      * note.gridDots: the grid is shown as dots (its points) instead of lines. */
     const GRID_PT = 1e6;
     let gridLineW = (() => { let v = 4; try { v = Math.round(+localStorage.getItem('remmin-grid-line')) || 4; } catch (_) { /* default */ } return Math.min(20, Math.max(1, v)); })();
@@ -19075,6 +19225,26 @@ RemminStore.ready.then(async () => {
             if (d < bd && d <= Math.hypot(b[0] - a[0], b[1] - a[1]) * slack) { bd = d; best = [a, b]; }
         });
         return best ? { key: gridEdgeKey(best[0], best[1]), a: best[0], b: best[1] } : null;
+    }
+    /* the edge the pen draws here: only when the pointer is at the middle of it, close to it, and (while dragging) going
+     * along it: dir = the direction of the last bit of the drag. So the edges that merely start at a point you pass,
+     * and the ones you cross, stay empty */
+    function gridEdgeDrawn(grid, pos, dir) {
+        const ed = gridEdgeAt(grid, pos, 0.25);
+        if (!ed) return null;
+        const dx = ed.b[0] - ed.a[0], dy = ed.b[1] - ed.a[1], len = Math.hypot(dx, dy) || 1;
+        const along = ((pos.x - ed.a[0]) * dx + (pos.y - ed.a[1]) * dy) / (len * len); // 0 = one end, 1 = the other
+        if (along < 0.38 || along > 0.62) return null;
+        if (dir && Math.abs(dir.x * dx + dir.y * dy) < 0.75 * len * Math.hypot(dir.x, dir.y)) return null;
+        return ed;
+    }
+    // the direction of the last bit of the drag (null: not far enough yet)
+    function gridStrokeDir(grid, pos) {
+        const t = gridStroke.trail, far = grid.edge * 0.3;
+        t.push(pos);
+        while (t.length > 2 && Math.hypot(pos.x - t[1].x, pos.y - t[1].y) >= far) t.shift();
+        const dir = { x: pos.x - t[0].x, y: pos.y - t[0].y };
+        return Math.hypot(dir.x, dir.y) >= far ? dir : null;
     }
     // the pen lines (round ends), one path per colour + width
     function drawGridEdges(v, note, box) {
@@ -19134,6 +19304,7 @@ RemminStore.ready.then(async () => {
     const GRID_UNIT = 1000;                  // CSS px per unit at 100%
     const GRID_MIN_ZOOM = 0.1, GRID_MAX_ZOOM = 8;
     const gv = { x: 0, y: 0, s: 1 };         // where 0,0 of the grid is (CSS px in the canvas), and the zoom
+    // (the turn, gridAngle, goes around that 0,0)
     const gridViews = new Map();             // note id → its view while the app is open
     let gvNeedFit = true;
     let gridDpr = 1;                         // canvas pixels per CSS pixel
@@ -19145,8 +19316,16 @@ RemminStore.ready.then(async () => {
     // A drawing target: canvas context + how grid units map to its pixels (px: canvas px per CSS px)
     const mainGridView = () => {
         const k = GRID_UNIT * gv.s * gridDpr;
-        return { g: gctx, sx: k, sy: k, ox: gv.x * gridDpr, oy: gv.y * gridDpr, px: gridDpr };
+        return { g: gctx, sx: k, sy: k, ox: gv.x * gridDpr, oy: gv.y * gridDpr, px: gridDpr, a: gridAngle(noteById(state.currentNoteId)) };
     };
+    // draw with the canvas turned: fn gets the view to draw with
+    function onTurned(v, fn, g = v.g) {
+        if (!v.a) { fn({ ...v, g }); return; }
+        g.save();
+        g.setTransform(Math.cos(v.a), Math.sin(v.a), -Math.sin(v.a), Math.cos(v.a), v.ox, v.oy);
+        fn({ ...v, g, ox: 0, oy: 0 });
+        g.restore();
+    }
 
     function tracePoly(c, v) {
         const { g, sx, sy, ox, oy } = v;
@@ -19170,8 +19349,10 @@ RemminStore.ready.then(async () => {
         const grid = gridOf(note);
         const cells = gridCellsOf(note);
         // the part that is visible on this target (units)
-        const x0 = -v.ox / v.sx, y0 = -v.oy / v.sy;
-        const x1 = (g.canvas.width - v.ox) / v.sx, y1 = (g.canvas.height - v.oy) / v.sy;
+        const seen4 = [[0, 0], [g.canvas.width, 0], [0, g.canvas.height], [g.canvas.width, g.canvas.height]]
+            .map(([x, y]) => turnPt([(x - v.ox) / v.sx, (y - v.oy) / v.sy], -v.a));
+        const x0 = Math.min(...seen4.map((p) => p[0])), y0 = Math.min(...seen4.map((p) => p[1]));
+        const x1 = Math.max(...seen4.map((p) => p[0])), y1 = Math.max(...seen4.map((p) => p[1]));
         // the coloured cells: one path per colour
         const byColor = new Map();
         Object.keys(cells).forEach((id) => {
@@ -19183,12 +19364,12 @@ RemminStore.ready.then(async () => {
             if (!list) byColor.set(color, (list = []));
             list.push(c);
         });
-        byColor.forEach((list, color) => {
+        onTurned(v, (tv) => byColor.forEach((list, color) => {
             g.beginPath();
-            list.forEach((c) => tracePoly(c, v));
+            list.forEach((c) => tracePoly(c, tv));
             g.fillStyle = color;
             g.fill();
-        });
+        }));
         const cellPx = grid.cellSide * v.sx / (v.px || 1);
         if (cellPx >= GRID_LINES_MIN_PX && grid.countIn(x0, y0, x1, y1) <= 90000) {
             const list = grid.cellsIn(x0, y0, x1, y1);
@@ -19203,9 +19384,8 @@ RemminStore.ready.then(async () => {
             lg.strokeStyle = `rgb(${ink.rgb})`;
             lg.fillStyle = `rgb(${ink.rgb})`;
             lg.lineWidth = gridLineWidth(v);
-            const lv = { ...v, g: lg };
             const dots = gridDotsOn(note);
-            if (dots) {
+            onTurned(v, (lv) => { if (dots) {
                 // ⁘ only the points (the corners of the cells), each once
                 const seen = new Set(), r = gridDotR(v, cellPx);
                 lg.beginPath();
@@ -19213,7 +19393,7 @@ RemminStore.ready.then(async () => {
                     const k = gridPtKey(pt);
                     if (seen.has(k)) return;
                     seen.add(k);
-                    const x = v.ox + pt[0] * v.sx, y = v.oy + pt[1] * v.sy;
+                    const x = lv.ox + pt[0] * lv.sx, y = lv.oy + pt[1] * lv.sy;
                     lg.moveTo(x + r, y);
                     lg.arc(x, y, r, 0, Math.PI * 2);
                 }));
@@ -19224,14 +19404,16 @@ RemminStore.ready.then(async () => {
                     for (let j = i; j < Math.min(i + 300, list.length); j++) tracePoly(list[j], lv);
                     lg.stroke();
                 }
-            }
+            } }, lg);
             g.save();
             g.globalAlpha = Math.min(0.6, ink.a * (dots ? 2.4 : 1)) * gridLineAlpha(cellPx);
             g.drawImage(L, 0, 0);
             g.restore();
         }
-        drawGridEdges(v, note, { x0, y0, x1, y1 });
-        drawGridPickOverlay(v);
+        onTurned(v, (tv) => {
+            drawGridEdges(tv, note, { x0, y0, x1, y1 });
+            drawGridPickOverlay(tv);
+        });
     }
 
     function renderGrid() {
@@ -19240,8 +19422,8 @@ RemminStore.ready.then(async () => {
         drawGridOn(mainGridView(), note, gridBgOf(note));
     }
 
-    function paintGridCell(c, color, bg) {
-        const v = mainGridView();
+    function paintGridCell(c, color, bg) { onTurned(mainGridView(), (v) => paintCellOn(v, c, color, bg)); }
+    function paintCellOn(v, c, color, bg) {
         const note = noteById(state.currentNoteId);
         v.g.beginPath();
         tracePoly(c, v);
@@ -19294,6 +19476,16 @@ RemminStore.ready.then(async () => {
         gv.s = s1;
         applyGridView(false);
     }
+    // the box around everything on the grid, as it looks after turning it by this angle (null: nothing there)
+    function gridDrawnBox(note, a) {
+        let b = null;
+        gridSpots(gridOf(note), gridCellsOf(note), gridEdgesRead(note)).forEach((p) => {
+            const [x, y] = turnPt(p, a);
+            if (!b) { b = { x0: x, y0: y, x1: x, y1: y }; return; }
+            b.x0 = Math.min(b.x0, x); b.y0 = Math.min(b.y0, y); b.x1 = Math.max(b.x1, x); b.y1 = Math.max(b.y1, y);
+        });
+        return b;
+    }
     // ⛶ Show everything: all coloured cells in view, in the middle (never bigger than 100%)
     function gridFitView() {
         const W = gridCanvas.clientWidth, H = gridCanvas.clientHeight;
@@ -19301,19 +19493,7 @@ RemminStore.ready.then(async () => {
         gvNeedFit = false;
         const note = noteById(state.currentNoteId);
         let b = null;
-        if (note) {
-            const grid = gridOf(note);
-            const cells = gridCellsOf(note);
-            Object.keys(cells).forEach((id) => {
-                const c = cells[id] && grid.cell(id);
-                if (!c) return;
-                b = b ? { x0: Math.min(b.x0, c.x0), y0: Math.min(b.y0, c.y0), x1: Math.max(b.x1, c.x1), y1: Math.max(b.y1, c.y1) }
-                    : { x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1 };
-            });
-            Object.keys(gridEdgesRead(note)).forEach((k) => gridEdgePts(k).forEach(([x, y]) => {
-                b = b ? { x0: Math.min(b.x0, x), y0: Math.min(b.y0, y), x1: Math.max(b.x1, x), y1: Math.max(b.y1, y) } : { x0: x, y0: y, x1: x, y1: y };
-            }));
-        }
+        if (note) b = gridDrawnBox(note, gridAngle(note));
         if (!b) { gv.s = 1; gv.x = 0; gv.y = 0; }
         else {
             const bw = (b.x1 - b.x0) * GRID_UNIT, bh = (b.y1 - b.y0) * GRID_UNIT;
@@ -19329,16 +19509,22 @@ RemminStore.ready.then(async () => {
     function gridPos(e) {
         const r = gridCanvas.getBoundingClientRect();
         const u = GRID_UNIT * gv.s;
-        return { x: (e.clientX - r.left - gv.x) / u, y: (e.clientY - r.top - gv.y) / u };
+        const [x, y] = turnPt([(e.clientX - r.left - gv.x) / u, (e.clientY - r.top - gv.y) / u], -gridAngle(noteById(state.currentNoteId)));
+        return { x, y };
     }
 
-    function gridPaintAt(note, pos) {
+    function gridPaintAt(note, pos, start = false) {
         const grid = gridOf(note);
         const erase = gridTool === 'eraser' || (gridStroke && gridStroke.erase);
         // 🖊 the pen (and the eraser on a line): the edge you are on
         if (gridTool === 'line' || gridTool === 'eraser') {
             const edges = gridEdgesOf(note);
-            const ed = gridEdgeAt(grid, pos, gridTool === 'line' ? 0.3 : 0.2);
+            let ed;
+            if (erase) ed = gridEdgeAt(grid, pos, gridTool === 'line' ? 0.3 : 0.2);
+            else {
+                const dir = gridStrokeDir(grid, pos);
+                ed = start || dir ? gridEdgeDrawn(grid, pos, dir) : null; // (a click at the middle of an edge draws it too)
+            }
             if (gridTool === 'line' || (ed && edges[ed.key])) {
                 if (!ed) return;
                 const prev = edges[ed.key];
@@ -19493,8 +19679,8 @@ RemminStore.ready.then(async () => {
         if (erase && (gridStroke || gridPickDrag || gridMarquee)) return;
         if (gridTool === 'hand' && !erase) return;
         if (gridTool === 'select' && !erase) { startGridPick(note, pos, e.altKey, e.shiftKey); return; }
-        gridStroke = { changes: new Map(), edgeChanges: new Map(), last: pos, type: gridKey(note), erase };
-        gridPaintAt(note, pos);
+        gridStroke = { changes: new Map(), edgeChanges: new Map(), last: pos, trail: [], type: gridKey(note), erase };
+        gridPaintAt(note, pos, true);
     });
     gridCanvas.addEventListener('contextmenu', (e) => e.preventDefault()); // right button = eraser
 
@@ -19507,7 +19693,7 @@ RemminStore.ready.then(async () => {
         const pos = gridPos(e);
         const { last } = gridStroke;
         const dist = Math.hypot(pos.x - last.x, pos.y - last.y);
-        const steps = Math.max(1, Math.ceil(dist / (gridOf(note).cellSide * 0.25)));
+        const steps = Math.max(1, Math.ceil(dist / (gridTool === 'line' ? gridOf(note).edge * 0.08 : gridOf(note).cellSide * 0.25))); // (the pen: never past the middle of an edge unseen)
         for (let i = 1; i <= steps; i++) {
             gridPaintAt(note, { x: last.x + (pos.x - last.x) * (i / steps), y: last.y + (pos.y - last.y) * (i / steps) });
         }
@@ -19575,6 +19761,13 @@ RemminStore.ready.then(async () => {
     /* ---------- select tool in the grid: pick filled cells, move / copy / delete them ---------- */
     let gridPick = [];        // ids of the selected cells
     let gridMarquee = null;   // { a, b } while dragging a selection box
+    // its corners on the screen, in a row (so straight, also when the grid is turned)
+    function gridMarqueeBox(note) {
+        const t = gridAngle(note);
+        const [ax, ay] = turnPt([gridMarquee.a.x, gridMarquee.a.y], t), [bx, by] = turnPt([gridMarquee.b.x, gridMarquee.b.y], t);
+        return { t, x0: Math.min(ax, bx), y0: Math.min(ay, by), x1: Math.max(ax, bx), y1: Math.max(ay, by) };
+    }
+    const gridScaleCursor = (note) => ['nwse-resize', 'ns-resize', 'nesw-resize', 'ew-resize'][(gridSettings(note).rot / 45) % 4];
     let gridPickDrag = null;  // while moving the selection
     let gridScaleDrag = null; // while scaling the selection with its corner handle
     function gridPickBox(grid) {
@@ -19647,8 +19840,8 @@ RemminStore.ready.then(async () => {
         g.save();
         g.setLineDash([5 * px, 3 * px]);
         g.lineWidth = 2 * px;
-        g.strokeStyle = '#a78bfa';
-        g.fillStyle = 'rgba(167,139,250,.18)';
+        g.strokeStyle = themeColor('--primary-light');
+        g.fillStyle = `rgba(${themeColor('--primary-rgb')}, .2)`;
         gridPick.forEach((id) => {
             const c = grid.byId.get(id);
             if (!c) return;
@@ -19662,18 +19855,19 @@ RemminStore.ready.then(async () => {
         if (pb) {
             const hs = 13 * px, cx = v.ox + pb.x1 * v.sx, cy = v.oy + pb.y1 * v.sy;
             g.setLineDash([]);
-            g.fillStyle = '#7c6ff0';
+            g.fillStyle = themeColor('--primary');
             g.fillRect(cx - hs / 2, cy - hs / 2, hs, hs);
             g.fillStyle = '#ffffff';
             g.fillRect(cx - hs / 4, cy - hs / 4, hs / 2, hs / 2);
         }
         if (gridMarquee) {
-            const { a, b } = gridMarquee;
-            g.strokeStyle = '#c4b5fd';
-            g.fillStyle = 'rgba(196,181,253,.12)';
-            const x = v.ox + Math.min(a.x, b.x) * v.sx, y = v.oy + Math.min(a.y, b.y) * v.sy;
-            g.fillRect(x, y, Math.abs(b.x - a.x) * v.sx, Math.abs(b.y - a.y) * v.sy);
-            g.strokeRect(x, y, Math.abs(b.x - a.x) * v.sx, Math.abs(b.y - a.y) * v.sy);
+            const m = gridMarqueeBox(note);
+            g.strokeStyle = themeColor('--primary-light');
+            g.fillStyle = `rgba(${themeColor('--primary-rgb')}, .14)`;
+            g.beginPath();
+            tracePoly({ pts: [[m.x0, m.y0], [m.x1, m.y0], [m.x1, m.y1], [m.x0, m.y1]].map((p) => turnPt(p, -m.t)) }, v);
+            g.fill();
+            g.stroke();
         }
         g.restore();
     }
@@ -19686,7 +19880,7 @@ RemminStore.ready.then(async () => {
         if (pbox && onGridScaleHandle(pos, pbox)) {
             gridScaleDrag = { key: gridKey(note), base: { ...cells }, box: pbox, start: pos, f: 1,
                 colors: gridPick.map((id) => [id, cells[id]]).filter(([, c]) => c), orig: gridPick.slice() };
-            gridCanvas.style.cursor = 'nwse-resize';
+            gridCanvas.style.cursor = gridScaleCursor(note);
             return;
         }
         if (shift) {
@@ -19782,7 +19976,7 @@ RemminStore.ready.then(async () => {
             return;
         }
         const hit = gridHit(grid, pos.x, pos.y);
-        if (gridPick.length && onGridScaleHandle(pos, gridPickBox(grid))) { gridCanvas.style.cursor = 'nwse-resize'; return; }
+        if (gridPick.length && onGridScaleHandle(pos, gridPickBox(grid))) { gridCanvas.style.cursor = gridScaleCursor(note); return; }
         gridCanvas.style.cursor = hit && (gridPick.includes(hit.id) || gridCellsOf(note)[hit.id]) ? 'move' : 'default';
     }
 
@@ -19828,11 +20022,10 @@ RemminStore.ready.then(async () => {
             updateGridPickBar();
             return;
         }
-        const { a, b } = gridMarquee;
+        const box = note ? gridMarqueeBox(note) : null;
         const base = gridMarquee.base || [];
         gridMarquee = null;
         if (note) {
-            const x0 = Math.min(a.x, b.x), x1 = Math.max(a.x, b.x), y0 = Math.min(a.y, b.y), y1 = Math.max(a.y, b.y);
             const grid = gridOf(note);
             const cells = gridCellsOf(note);
             // every filled cell whose middle is inside the box
@@ -19840,7 +20033,8 @@ RemminStore.ready.then(async () => {
                 const c = cells[id] && grid.cell(id);
                 if (!c) return false;
                 const m = cellCenter(c);
-                return m.x >= x0 && m.x <= x1 && m.y >= y0 && m.y <= y1;
+                const [x, y] = turnPt([m.x, m.y], box.t);
+                return x >= box.x0 && x <= box.x1 && y >= box.y0 && y <= box.y1;
             });
             gridPick = [...new Set([...base, ...inside])];
         }
@@ -19879,10 +20073,11 @@ RemminStore.ready.then(async () => {
     function gridPickPng(note) {
         const grid = gridOf(note);
         const cells = gridCellsOf(note);
-        const list = gridPick.map((id) => grid.byId.get(id)).filter(Boolean);
+        const a = gridAngle(note); // (as it is turned now)
+        const list = gridPick.map((id) => grid.byId.get(id)).filter(Boolean).map((c) => ({ id: c.id, pts: c.pts.map((p) => turnPt(p, a)) }));
         if (!list.length) return null;
         let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-        list.forEach((c) => { x0 = Math.min(x0, c.x0); y0 = Math.min(y0, c.y0); x1 = Math.max(x1, c.x1); y1 = Math.max(y1, c.y1); });
+        list.forEach((c) => c.pts.forEach(([x, y]) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }));
         const side = Math.min(2000, 1600 / Math.max(x1 - x0, y1 - y0, 0.001));
         const pad = 6;
         const out = document.createElement('canvas');
@@ -19905,11 +20100,11 @@ RemminStore.ready.then(async () => {
         return out.toDataURL('image/png');
     }
 
-    // Copied cells from one grid → the cells of another grid (other shape or angle).
+    // Copied cells from one grid → the cells of another grid (other shape).
     // Each target cell looks at 5 spots (its middle + 4 spots towards its corners) in the copied
     // part; if at least 2 land on copied cells, it gets the colour that came up most.
     function resampleGridCells(clip, target) {
-        const src = buildGrid(clip.settings.type, clip.settings.rot);
+        const src = buildGrid(clip.key);
         const colorOf = new Map(clip.cells);
         let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
         clip.cells.forEach(([id]) => {
@@ -19947,7 +20142,7 @@ RemminStore.ready.then(async () => {
         const note = noteById(state.currentNoteId);
         e.preventDefault();
         const cells = gridCellsOf(note);
-        gridClipboard = { key: gridKey(note), settings: gridSettings(note), cells: gridPick.map((id) => [id, cells[id]]).filter(([, c]) => c) };
+        gridClipboard = { key: gridKey(note), cells: gridPick.map((id) => [id, cells[id]]).filter(([, c]) => c) };
         if (e.clipboardData) {
             e.clipboardData.setData('text/plain', GRID_COPY_MARK);
             e.clipboardData.setData('text/html', copyImgHtml(gridPickPng(note))); // pastes as a picture in the text
@@ -19966,7 +20161,7 @@ RemminStore.ready.then(async () => {
     });
     function gridPasteClip(note) {
         // put the copied colours on the cells, selected and ready to be dragged away;
-        // copied from another size / shape / angle: draw it again on this grid's cells
+        // copied from another shape: draw it again on this grid's cells
         const key = gridKey(note);
         const pasted = gridClipboard.key === key ? gridClipboard.cells : resampleGridCells(gridClipboard, gridOf(note));
         if (!pasted.length) { toast('Nothing to paste: the copied part is too small for this grid'); return; }
@@ -20037,7 +20232,7 @@ RemminStore.ready.then(async () => {
         $('gridDots').title = dots ? 'Show the grid as lines again' : 'Show the grid as dots (the points) instead of lines';
         const g = gridSettings(note);
         $('gridRotate').textContent = `⟳ ${g.rot}°`;
-        $('gridRotate').title = `Turn the grid ${GRID_STEP[g.type]}° (now ${g.rot}°)`;
+        $('gridRotate').title = `Turn the grid with everything on it ${GRID_STEP[g.type]}° (now ${g.rot}°)`;
     }
 
 
@@ -20045,13 +20240,23 @@ RemminStore.ready.then(async () => {
         const note = noteById(state.currentNoteId);
         if (!note) return;
         const g = gridSettings(note);
-        note.gridRotation = (g.rot + GRID_STEP[g.type]) % GRID_PERIOD[g.type];
-        gridPick = []; gridCopyMode = false;
-        gridHistory = [];
-        gridRedo = [];
+        // around the middle of what is drawn (so it stays in view), or of the screen when that is out of view
+        const W = gridCanvas.clientWidth, H = gridCanvas.clientHeight, u = GRID_UNIT * gv.s;
+        const b = gridDrawnBox(note, 0);
+        let mid = [W / 2, H / 2];
+        if (b) {
+            const [x, y] = turnPt([(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2], gridAngle(note));
+            const at = [gv.x + x * u, gv.y + y * u];
+            if (at[0] >= 0 && at[0] <= W && at[1] >= 0 && at[1] <= H) mid = at;
+        }
+        const step = GRID_STEP[g.type];
+        const [dx, dy] = turnPt([gv.x - mid[0], gv.y - mid[1]], step * Math.PI / 180);
+        gv.x = mid[0] + dx;
+        gv.y = mid[1] + dy;
+        note.gridRotation = (g.rot + step) % 360;
         updateGridControls(note);
         touch(note);
-        renderGrid();
+        applyGridView();
     });
 
     $('gridUndo').addEventListener('click', () => {
@@ -20299,6 +20504,36 @@ RemminStore.ready.then(async () => {
         if (tab === 'dictate') { dictateDraft = null; fillDictateSettings(); }
         if (tab === 'prefs') $('webPicType').value = PIC_TYPES[state.prefs.webPicType] ? state.prefs.webPicType : '';
     }
+    // Preferences: the language of the site and the colour theme (both on this device only)
+    $('langSelect').innerHTML = Object.entries(I18N.LANGS).map(([code, name]) => `<option value="${code}" lang="${code}">${name}</option>`).join('');
+    $('langSelect').value = I18N.lang;
+    $('langSelect').addEventListener('change', () => {
+        I18N.set($('langSelect').value).catch(() => {
+            $('langSelect').value = I18N.lang;
+            toast('This language could not be loaded: check your internet connection and try again');
+        });
+    });
+    document.addEventListener('remmin-lang', () => {
+        $('langSelect').value = I18N.lang;
+        // what was made with I18N.tr instead of on the page
+        renderBroadcast();
+        renderMeeting();
+        updatePickedTheme();
+    });
+    $('themeOptions').innerHTML = THEMES.map((t) => `<button type="button" class="theme-option" role="radio" data-set-theme="${t}"><span class="theme-dot" style="background:${THEME_DOTS[t]}"></span><span>${t[0].toUpperCase()}${t.slice(1)}</span></button>`).join('');
+    function updatePickedTheme() {
+        $('themeOptions').querySelectorAll('[data-set-theme]').forEach((b) => b.setAttribute('aria-checked', b.dataset.setTheme === themeNow() ? 'true' : 'false'));
+    }
+    $('themeOptions').addEventListener('click', (e) => {
+        const b = e.target.closest('[data-set-theme]');
+        if (!b) return;
+        setTheme(b.dataset.setTheme);
+        updatePickedTheme();
+        // what is drawn on a canvas in the theme colour
+        if (state.prefs.mode === 'draw') renderStrokes();
+        if (state.prefs.mode === 'grid') renderGrid();
+    });
+    updatePickedTheme();
     $('webPicType').addEventListener('change', () => { state.prefs.webPicType = $('webPicType').value; savePrefs(); });
 
     /* ---------------- moving lines on the site background ----------------
@@ -20495,7 +20730,7 @@ RemminStore.ready.then(async () => {
                 const a = pts[i - 1], b = pts[i];
                 const k = 1 - (now - b.t) / LIFE;        // 1 = just now, 0 = gone
                 if (k <= 0) continue;
-                g.strokeStyle = `rgba(18, 18, 26, ${(k * k * 0.175).toFixed(3)})`; // the background colour (--bg)
+                g.strokeStyle = `rgba(${themeColor('--bg-rgb')}, ${(k * k * 0.175).toFixed(3)})`; // the background colour (--bg)
                 g.lineWidth = 2.4 + k * 9.6;             // thinner as it fades
                 g.beginPath();
                 g.moveTo(a.x, a.y);
@@ -20522,6 +20757,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'New in Settings → Preferences: 9 colour themes and 8 languages. Voice notes: "Turn into text" opens a Transcribe window with what was said. Project: drop an item anywhere below a short column. Grid: the pen only draws a line once you are at its middle, and ⟳ turns the whole canvas with everything on it',
         'Notes: the File Drive is now the Workspace, the first tab of a note, and every window is saved in it (in its own colour, above the files). Add windows with + (also several Text, Collage, Draw, Project or Transcribe windows, each with its own name); open one from the Workspace to get a tab, × closes the tab (it stays in the Workspace). Scheduled is above the tabs',
         'Private notes: the pass can always be typed and "Open" always works again (it got stuck after opening a note with pictures), and a sync no longer empties the pass while you type it',
         'Links: their text can be selected again, and right-click a link (phone: hold it) → "Show as other text…" to show for example "Shoes" instead of the web address (Text, Collage and Project). Ctrl + drag takes a link to another browser window',
@@ -20605,8 +20841,10 @@ RemminStore.ready.then(async () => {
     const DEFAULT_BROADCAST = 'Broadcast: Remmin 1.1: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
+    // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)
+    const broadcastShown = () => broadcastText().replace(/^Broadcast(?=:)/, () => I18N.tr('Broadcast')).replace(/XXX/g, () => I18N.tr(PATCH_NOTE)).trim();
     function renderBroadcast() {
-        const text = broadcastText().replace(/XXX/g, PATCH_NOTE).trim();
+        const text = broadcastShown();
         fillBroadcast($('broadcast'), $('broadcastTrack'), text);
         fillBroadcast($('broadcastSettings'), $('broadcastSettingsTrack'), text);
     }
@@ -20628,7 +20866,7 @@ RemminStore.ready.then(async () => {
     }
     // click the broadcast: a popup with the full text and the recent updates
     function openBroadcastInfo() {
-        const text = broadcastText().replace(/XXX/g, PATCH_NOTE).trim();
+        const text = broadcastShown();
         const version = (text.match(/Remmin\s*v?(\d+(?:\.\d+)*)/i) || [])[1];
         $('broadcastInfoText').textContent = text;
         $('broadcastInfoDetails').innerHTML = `
@@ -22464,7 +22702,7 @@ RemminStore.ready.then(async () => {
         }
         if (privatePass) {
             const pass = await askDialog({
-                title: 'Save .json',
+                title: 'Export data',
                 message: 'Enter your Private Note Pass to save all your notes as a file.',
                 input: '', password: true, okLabel: 'Save'
             });
@@ -22515,7 +22753,7 @@ RemminStore.ready.then(async () => {
             const count = `${snap.notes.length} note${snap.notes.length === 1 ? '' : 's'}` +
                 (snap.folders.length ? ` and ${snap.folders.length} folder${snap.folders.length === 1 ? '' : 's'}` : '');
             const choice = await askDialog({
-                title: 'Upload .json',
+                title: 'Import data',
                 message: `This file has ${count}. Add them to your notes, or replace everything you have now?`,
                 okLabel: 'Add to my notes',
                 altLabel: 'Replace all'
@@ -22859,7 +23097,7 @@ RemminStore.ready.then(async () => {
     // o.onDone: after it stopped, o.onFail: no voice could be played
     function speakAlarmTitle(note, times = 0, o = {}) {
         stopAlarmSpeech();
-        const text = `${o.final ? 'Final Alarm. ' : ''}${alarmTitleText(note)}`;
+        const text = `${o.final ? `${I18N.tr('Final Alarm.')} ` : ''}${alarmTitleText(note)}`;
         const run = { stopped: false, el: null, url: '', timer: null, intro: null, onDone: o.onDone || null };
         alarmSpeech = run;
         if (o.intro) run.intro = playAlarmIntro();
@@ -23087,7 +23325,7 @@ RemminStore.ready.then(async () => {
         if (Notification.permission === 'granted') {
             try {
                 // same tag = replaces the previous one instead of stacking up
-                new Notification(title, { body, icon: 'remmin_logo.svg', ...(tag ? { tag } : {}) });
+                new Notification(I18N.tr(title), { body: I18N.tr(body), icon: 'remmin_logo.svg', ...(tag ? { tag } : {}) });
             } catch (err) {
                 console.warn('Could not show notification', err);
             }

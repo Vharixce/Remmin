@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#12121a">
     <title>Remmin</title>
+    <!-- the colour theme of this device, before anything is drawn (see THEMES in app.js) -->
+    <script>try { const t = localStorage.getItem('remmin-theme'); if (t) document.documentElement.dataset.theme = t; } catch (_) { /* standard colours */ }</script>
     <link rel="icon" href="remmin_logo.svg" type="image/svg+xml">
     <link rel="stylesheet" href="style.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -12,6 +14,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 </head>
 <body>
+    <script src="i18n.js"></script>
     <div class="app" id="app">
         <!-- Sidebar -->
         <aside class="sidebar" id="sidebar">
@@ -59,8 +62,8 @@
                 </div>
             </div>
             <div class="sidebar-footer">
-                <button class="footer-btn" id="exportBtn" title="Download all your notes as a .json file">⬇ Save .json</button>
-                <button class="footer-btn" id="importBtn" title="Load notes from a .json file">⬆ Upload .json</button>
+                <button class="footer-btn" id="exportBtn" title="Download all your notes as a .json file">⬇ Export data</button>
+                <button class="footer-btn" id="importBtn" title="Load notes from a .json file">⬆ Import data</button>
                 <input type="file" id="importFile" accept=".json,application/json,text/plain" hidden>
             </div>
             <div class="sidebar-footer">
@@ -89,7 +92,7 @@
                 </div>
                 <div class="broadcast-slot">
                     <div class="broadcast" id="broadcast" aria-live="off" role="button" tabindex="0" title="Click for details" hidden>
-                        <div class="broadcast-track" id="broadcastTrack"></div>
+                        <div class="broadcast-track" id="broadcastTrack" translate="no"></div>
                     </div>
                 </div>
                 <button class="icon-btn" id="toggleSidebarMain" title="Settings">&#9776;</button>
@@ -114,7 +117,7 @@
                     <!-- while the pictures of the opened note are being read from the disk -->
                     <div class="private-lock note-loading" id="noteLoading" hidden><span>Loading…</span></div>
                     <div class="editor-header">
-                        <input type="text" id="noteTitle" class="title-input" placeholder="Title" autocomplete="off">
+                        <input type="text" id="noteTitle" class="title-input" placeholder="Untitled" aria-label="Title" autocomplete="off">
                         <div class="editor-actions">
                             <select id="noteFolder" class="folder-select" title="Folder for this note"></select>
                             <button class="btn calendar-only-btn" id="calendarOnlyBtn" type="button" aria-pressed="false" title="Show ONLY in Calendar (hidden in Explorer)" aria-label="Show ONLY in Calendar (hidden in Explorer)">📆</button>
@@ -336,7 +339,7 @@
                                 <option value="hexagon">Hexagons</option>
                                 <option value="octagon">Octagons</option>
                             </select>
-                            <button class="tool-btn grid-rotate" id="gridRotate" type="button" title="Turn the grid 45°">⟳ 0°</button>
+                            <button class="tool-btn grid-rotate" id="gridRotate" type="button" title="Turn the grid with everything on it 45°">⟳ 0°</button>
                             <button class="tool-btn grid-dots" id="gridDots" type="button" aria-pressed="false" title="Show the grid as dots (the points) instead of lines">⁘ Dots</button>
                             <button class="tool-btn" id="gridClear" title="Clear grid">✕</button>
                             <button class="tool-btn" id="gridBg" title="Background">◧</button>
@@ -579,7 +582,7 @@
                 <div>📣 Broadcast</div>
                 <button class="icon-btn" id="broadcastInfoClose" title="Close">&times;</button>
             </div>
-            <div class="bi-text" id="broadcastInfoText"></div>
+            <div class="bi-text" id="broadcastInfoText" translate="no"></div>
             <div id="broadcastInfoDetails"></div>
             <div class="modal-actions"><button class="btn" id="broadcastInfoEdit" type="button">Edit text (Admin Panel)</button></div>
         </div>
@@ -796,39 +799,39 @@
                 <button class="icon-btn" id="emailHelpClose" title="Close">&times;</button>
             </div>
             <div class="help-body">
-                <p class="help-intro">Remmin is a website without its own server, so a small script in <b>your Google account</b> sends the emails. Every minute it reads your synced notes from GitHub and emails the ones that are due, from your own Gmail. You only set this up once; after that it also works when your computer and phone are off.</p>
+                <p class="help-intro" data-i18n-html>Remmin is a website without its own server, so a small script in <b>your Google account</b> sends the emails. Every minute it reads your synced notes from GitHub and emails the ones that are due, from your own Gmail. You only set this up once; after that it also works when your computer and phone are off.</p>
 
                 <ol class="help-steps">
                     <li>
-                        <b>Turn on GitHub Sync in Remmin.</b>
-                        Open <i>GitHub Sync settings</i> (bottom of the explorer), fill it in and tick <i>Sync automatically after changes</i>. The script only sees notes that are on GitHub.
+                        <span data-i18n-html><b>Turn on GitHub Sync in Remmin.</b>
+                        Open <i>GitHub Sync settings</i> (bottom of the explorer), fill it in and tick <i>Sync automatically after changes</i>. The script only sees notes that are on GitHub.</span>
                         <div class="help-note" id="emailHelpRepo"></div>
                     </li>
-                    <li>
+                    <li data-i18n-html>
                         <b>Create the script.</b>
                         Go to <a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener noreferrer">script.google.com → New project</a> (sign in with the Google account that should send the emails). Click the title <i>Untitled project</i> and name it <i>Remmin email reminders</i>.
                     </li>
                     <li>
-                        <b>Paste the code.</b>
-                        Select all the example code in the editor and delete it, then paste the Remmin code:
+                        <span data-i18n-html><b>Paste the code.</b>
+                        Select all the example code in the editor and delete it, then paste the Remmin code:</span>
                         <div class="help-code-actions">
                             <button class="btn btn-primary" id="emailHelpCopy" type="button">📋 Copy code</button>
                             <button class="btn" id="emailHelpToggleCode" type="button">Show code</button>
                             <span class="help-copy-status" id="emailHelpCopyStatus"></span>
                         </div>
                         <textarea class="help-code" id="emailHelpCode" readonly hidden spellcheck="false"></textarea>
-                        Press <kbd>Ctrl</kbd>+<kbd>S</kbd> to save.
+                        <span data-i18n-html>Press <kbd>Ctrl</kbd>+<kbd>S</kbd> to save.</span>
                     </li>
-                    <li>
+                    <li data-i18n-html>
                         <b>Check the time zone.</b>
                         Click the gear icon <i>Project Settings</i> on the left. The time zone should be yours (for the Netherlands: <i>(GMT+01:00) Central European Time – Amsterdam/Brussels</i>).
                     </li>
-                    <li>
+                    <li data-i18n-html>
                         <b>Add your GitHub token.</b>
                         Still in Project Settings, scroll down to <i>Script properties</i> → <i>Add script property</i>.
                         Property: <code>GITHUB_TOKEN</code> · Value: your GitHub token (the same one as in Remmin's GitHub Sync settings). Click <i>Save script properties</i>.
                     </li>
-                    <li>
+                    <li data-i18n-html>
                         <b>Start it.</b>
                         Go back to the editor (<i>&lt;&gt;</i> icon). At the top, choose the function <code>setup</code> and press <i>Run</i>.
                         Google asks for permission: <i>Review permissions</i> → choose your account → <i>Advanced</i> → <i>Go to Remmin email reminders (unsafe)</i> → <i>Allow</i>.
@@ -836,21 +839,21 @@
                         The log should say <i>“Setup done. Found … notes … Checking every minute.”</i>
                         <span class="help-note">Error “Er is een serverfout opgetreden / A server error occurred”? That happens right after allowing. Just press <i>Run</i> again.</span>
                     </li>
-                    <li>
+                    <li data-i18n-html>
                         <b>Send a test email.</b>
                         Choose the function <code>sendTestEmail</code> and press <i>Run</i>. Check your inbox (and the spam folder the first time).
                     </li>
                 </ol>
 
-                <div class="help-done">✅ That's it. In Remmin, tick <b>Send Email Notification</b> on a note and make sure it's synced. The email arrives within about a minute of the note's time.</div>
+                <div class="help-done" data-i18n-html>✅ That's it. In Remmin, tick <b>Send Email Notification</b> on a note and make sure it's synced. The email arrives within about a minute of the note's time.</div>
 
                 <details class="help-trouble">
                     <summary>Something not working?</summary>
                     <ul>
-                        <li><b>“Add the script property GITHUB_TOKEN first”</b>: step 5 is missing.</li>
-                        <li><b>“GitHub refused the token”</b>: the token expired or can't read your data repo. Make a new one and paste it in the script property.</li>
-                        <li><b>“remmin.json not found”</b>: GitHub Sync isn't on yet, or the repo name in the code doesn't match. Press <i>Sync now</i> in Remmin.</li>
-                        <li><b>No emails</b>: in Apps Script, <i>Triggers</i> should show <code>checkReminders</code>, and <i>Executions</i> a run every minute. If not, run <code>setup</code> again.</li>
+                        <li data-i18n-html><b>“Add the script property GITHUB_TOKEN first”</b>: step 5 is missing.</li>
+                        <li data-i18n-html><b>“GitHub refused the token”</b>: the token expired or can't read your data repo. Make a new one and paste it in the script property.</li>
+                        <li data-i18n-html><b>“remmin.json not found”</b>: GitHub Sync isn't on yet, or the repo name in the code doesn't match. Press <i>Sync now</i> in Remmin.</li>
+                        <li data-i18n-html><b>No emails</b>: in Apps Script, <i>Triggers</i> should show <code>checkReminders</code>, and <i>Executions</i> a run every minute. If not, run <code>setup</code> again.</li>
                         <li>A normal Gmail account can send about 100 emails a day.</li>
                     </ul>
                 </details>
@@ -878,7 +881,7 @@
                     <div class="voice-level"><div class="voice-level-bar" id="dictateLevelBar"></div></div>
                 </div>
             </div>
-            <div class="dictate-examples" id="dictateExamples">
+            <div class="dictate-examples" id="dictateExamples" data-i18n-html>
                 Try: <i>“Dentist on Friday at half past two”</i> · <i>“What do I have planned tomorrow?”</i> · <i>“Add a note to Shopping: buy batteries”</i>
             </div>
             <div class="dictate-heard" id="dictateHeard" hidden></div>
@@ -904,7 +907,7 @@
             </div>
             <!-- phones: the broadcast shows here instead of in the top bar -->
             <div class="broadcast settings-broadcast" id="broadcastSettings" aria-live="off" role="button" tabindex="0" title="Click for details" hidden>
-                <div class="broadcast-track" id="broadcastSettingsTrack"></div>
+                <div class="broadcast-track" id="broadcastSettingsTrack" translate="no"></div>
             </div>
             <div class="settings-tabs" role="tablist">
                 <button class="settings-tab active" data-tab="holidays" role="tab" type="button">Add Holiday Calendar</button>
@@ -969,6 +972,14 @@
                 </div>
             </div>
             <div class="settings-section" data-settings-panel="prefs" hidden>
+                <div class="settings-title">Colour theme</div>
+                <div class="theme-options" id="themeOptions" role="radiogroup" aria-label="Colour theme"></div>
+                <div class="settings-title">Language</div>
+                <div class="plan-row">
+                    <label for="langSelect">Language of the site</label>
+                    <select id="langSelect" class="dictate-select" translate="no"></select>
+                </div>
+                <div class="settings-sub">Your own notes are not translated.</div>
                 <div class="settings-title">Pictures from websites</div>
                 <div class="settings-sub">When you drag a picture from a website into a note, the browser often gives the same picture as several files (for example a .png and a .jpg). Only one is added: the file type you choose here. If the picture does not come in that type, the smallest file is added.</div>
                 <div class="plan-row">
@@ -983,11 +994,11 @@
                         <option value="svg">.svg</option>
                     </select>
                 </div>
-                <div class="settings-sub">Saved right away, on this device only.</div>
+                <div class="settings-sub">Everything on this page is saved right away, on this device only.</div>
             </div>
             <div class="settings-section" data-settings-panel="admin" hidden>
                 <div class="settings-title">Admin Panel</div>
-                <div class="settings-sub">The broadcast text scrolls along the top of the site, between Calendar and Settings. Write <b>XXX</b> where the summary of the latest patch should go. Leave it empty to hide it. It is synced to your other devices.</div>
+                <div class="settings-sub" data-i18n-html>The broadcast text scrolls along the top of the site, between Calendar and Settings. Write <b>XXX</b> where the summary of the latest patch should go. Leave it empty to hide it. It is synced to your other devices.</div>
                 <div class="plan-row">
                     <label for="broadcastInput">Broadcast text</label>
                     <input type="text" id="broadcastInput" maxlength="300" autocomplete="off" placeholder="Broadcast: Remmin 1.1: XXX">
@@ -1030,7 +1041,7 @@
                 <div>GitHub Sync settings</div>
                 <button class="icon-btn" id="githubClose" title="Close">&times;</button>
             </div>
-            <div class="github-help">
+            <div class="github-help" data-i18n-html>
                 Use a <strong>fine-grained PAT</strong> with only <code>Contents: Read and write</code> access to your data repository.
                 <a href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noopener noreferrer">Find personal access tokens in GitHub settings &#8599;</a>
             </div>
@@ -1090,7 +1101,7 @@
                 <div>Server Sync settings</div>
                 <button class="icon-btn" id="serverClose" title="Close">&times;</button>
             </div>
-            <div class="github-help">
+            <div class="github-help" data-i18n-html>
                 Sync remmin.json with your own server. Put <code>scripts/remmin-sync-server.js</code> on any paid host that runs Node.js (VPS, Railway, Render, …) and fill in its address and token below. See <code>SERVER-SYNC.md</code> for the steps.
                 The address must use <code>https://</code>.
             </div>

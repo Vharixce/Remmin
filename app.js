@@ -5567,66 +5567,136 @@ RemminStore.ready.then(async () => {
         document.querySelectorAll('[data-img-size]').forEach((b) => b.classList.toggle('active', !!selectedImg && Math.abs(pct - Number(b.dataset.imgSize)) < 0.6));
     }
 
-    /* ---------------- download the text as PDF or Word ---------------- */
-    // the text part, cleaned up for exporting (voice notes become a short line)
+    /* ---------------- ⬇ Download: Text, Collage, Draw, Project and Transcribe ----------------
+     *   Text        PDF (the print window) · Word
+     *   Collage     PNG · PDF (one page, as big as the board)
+     *   Draw, Grid  SVG · PNG
+     *   Project     Excel (a row per item) · PDF
+     *   Transcribe  Word · PDF · text
+     * What becomes a document is first made into simple HTML for white paper (paperReady); docHtmlToPdf and
+     * docHtmlToWord make the file of it, so PDF and Word look the same. */
+    // the name of the file: the title of the note, and the name of the window when it is not the (only) text
+    function exportName(type = 'text') {
+        const note = noteById(state.currentNoteId);
+        const win = note && activeWin(note, type);
+        const more = win && (type !== 'text' || winsOf(note).filter((w) => w.type === 'text').length > 1);
+        const name = more ? (win.name === WINDOW_INFO[type][0] ? I18N.tr(win.name) : win.name) : '';
+        const title = (note && note.title.trim()) || I18N.tr('Untitled');
+        return (name ? `${title} - ${name}` : title).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100).replace(/[. ]+$/, '') || 'Remmin';
+    }
+    // the note whose tab is downloaded (null: none, or a private note that is closed)
+    const exportNote = () => { const n = noteById(state.currentNoteId); return n && !isPrivateLocked(n) ? n : null; };
+    const exportTitle = (note) => note.title.trim() || I18N.tr('Untitled');
+
+    /* ---- colours: the app is dark, paper is white ---- */
+    // a text colour that can be read on white: the same hue but darker ('' = the normal black)
+    function paperColor(hex) {
+        const n = parseInt(hex.slice(1), 16);
+        let rgb = [n >> 16, (n >> 8) & 255, n & 255];
+        const least = Math.min(...rgb), grey = Math.max(...rgb) - least < 24;
+        if (grey && least > 150) return ''; // white, light grey
+        const contrast = () => {
+            const [r, g, b] = rgb.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+            return 1.05 / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05);
+        };
+        if (!grey && contrast() < 4.5) rgb = rgb.map((v) => v - least * 0.6); // (a pale colour: clearer first)
+        while (contrast() < 4.5) rgb = rgb.map((v) => v * 0.94);
+        return `#${rgb.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
+    }
+    // the text colours of a piece of HTML, for paper; on a marker colour the text keeps the colour it has in the app
+    function paperReady(root) {
+        (function walk(el, marked) {
+            [...el.children].forEach((c) => {
+                const own = cssColorToHex(c.style.color), bg = cssColorToHex(c.style.backgroundColor);
+                if (bg) c.style.color = own || textOn(bg);
+                else if (own && !marked) c.style.color = paperColor(own);
+                walk(c, marked || !!bg);
+            });
+        })(root, false);
+        return root;
+    }
+    // the text part, cleaned up for paper (voice notes and videos become a short line)
     function exportContent() {
         flushEditor();
         const box = document.createElement('div');
-        box.innerHTML = editorEl.innerHTML;
-        box.querySelectorAll('[data-voice]').forEach((v) => { v.replaceWith(document.createTextNode('🎤 [voice note]')); });
+        box.innerHTML = sanitizeHtml(editorEl.innerHTML);
+        box.querySelectorAll('[data-voice]').forEach((v) => {
+            v.replaceWith(document.createTextNode(`🎤 ${v.getAttribute('data-name') || I18N.tr('Voice note')} (${formatSeconds(v.getAttribute('data-duration'))})`));
+        });
         box.querySelectorAll('[data-video]').forEach((v) => {
-            if (isMediaRef(v.getAttribute('data-video'))) { v.replaceWith(document.createTextNode('▶ [video]')); return; }
-            const url = videoWatchUrl(v.getAttribute('data-video'));
+            const src = v.getAttribute('data-video');
+            const name = v.getAttribute('data-title') || v.getAttribute('data-name') || '';
             const line = document.createElement('div');
-            const a = document.createElement('a');
-            a.href = url; a.textContent = `▶ Video: ${url}`;
-            line.appendChild(a);
+            if (isMediaRef(src)) line.textContent = `▶ ${name || I18N.tr('Video')}`;
+            else {
+                const a = document.createElement('a');
+                a.href = videoWatchUrl(src);
+                a.textContent = name || a.href;
+                line.append('▶ ', a);
+            }
             v.replaceWith(line);
         });
-        box.querySelectorAll('.img-selected, .selected').forEach((n) => n.classList.remove('img-selected', 'selected'));
-        return box;
+        return paperReady(box);
     }
-    const exportName = () => {
-        const note = noteById(state.currentNoteId);
-        return ((note && note.title.trim()) || 'Note').replace(/[\\/:*?"<>|]+/g, '').slice(0, 80) || 'Note';
-    };
 
-    // PDF: a clean page in the print window → "Save as PDF"
-    function downloadPdf() {
-        const note = noteById(state.currentNoteId);
-        if (!note) return;
-        const body = exportContent();
+    /* ---- PDF of a document: a clean page in the print window → "Save as PDF" ---- */
+    function docHtmlToPdf({ title, name, root, css = '' }) {
+        const body = root.cloneNode(true);
+        // 🏷 a picture with a title: the title above it, as in the app
+        body.querySelectorAll('img[data-title]').forEach((img) => {
+            const box = document.createElement('span'), t = document.createElement('span');
+            box.className = 'pic';
+            if (img.style.width) { box.style.width = img.style.width; img.style.width = '100%'; }
+            t.textContent = img.getAttribute('data-title');
+            img.replaceWith(box);
+            box.append(t, img);
+        });
         const frame = document.createElement('iframe');
         frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
         document.body.appendChild(frame);
         const doc = frame.contentDocument;
         doc.open();
-        doc.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${escapeHtml(exportName())}</title><style>
-            @page { margin: 18mm; }
-            body { font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif; font-size: 11pt; line-height: 1.5; color: #111; }
-            h1.note-title { font-size: 20pt; margin: 0 0 12pt; }
-            h1, h2, h3 { line-height: 1.25; } h2 { font-size: 1.8em; margin: .4em 0; }
-            img { max-width: 100%; vertical-align: bottom; border-radius: 4px; }
-            div > img + img { margin-left: 0; }
+        // (text in the margins, also an empty one: then the browser leaves out its own line with the date and the address)
+        doc.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${escapeHtml(name)}</title><style>
+            @page { margin: 18mm; @top-center { content: ""; } @bottom-center { content: counter(page) " / " counter(pages); font: 8pt Arial, sans-serif; color: #888; } }
+            * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+            body { margin: 0; font-family: "Segoe UI", -apple-system, Roboto, Arial, sans-serif; font-size: 11pt; line-height: 1.5; color: #111; overflow-wrap: anywhere; }
+            h1, h2, h3 { line-height: 1.25; margin: 12pt 0 4pt; break-after: avoid; }
+            h1 { font-size: 20pt; } h2, h3 { font-size: 16pt; } h1.note-title { font-size: 24pt; margin: 0 0 12pt; }
+            p { margin: 0 0 8pt; }
+            img { max-width: 100%; max-height: 235mm; object-fit: contain; object-position: left top; vertical-align: bottom; border-radius: 4px; break-inside: avoid; }
+            .pic { display: inline-block; max-width: 100%; vertical-align: bottom; break-inside: avoid; }
+            .pic > span { display: block; text-align: center; font-size: 9.5pt; font-weight: 600; color: #444; }
             a { color: #2563eb; }
-            ul, ol { padding-left: 1.4em; }
-            blockquote { border-left: 3px solid #ccc; margin: 0; padding-left: 10px; color: #444; }
-            img, div:has(> img) { break-inside: avoid; }
-        </style></head><body><h1 class="note-title">${escapeHtml(note.title.trim() || 'Untitled')}</h1>${body.innerHTML}</body></html>`);
+            ul, ol { margin: 2pt 0; padding-left: 1.6em; }
+            ul { list-style: disc; } ul ul { list-style: circle; } ol { list-style: decimal; } ol ol { list-style: lower-alpha; }
+            li { margin: 1pt 0; }
+            blockquote { border-left: 3px solid #ccc; margin: 4pt 0; padding-left: 10px; color: #444; }
+            ${css}
+        </style></head><body><h1 class="note-title">${escapeHtml(title)}</h1>${body.innerHTML}</body></html>`);
         doc.close();
         const go = () => {
-            try { frame.contentWindow.focus(); frame.contentWindow.print(); } catch (err) { toast('Could not open the print window'); }
-            setTimeout(() => frame.remove(), 60000);
+            // the browser calls the PDF after the title of this page: the name of the note, for as long as the window is open
+            const was = document.title, win = frame.contentWindow;
+            let named = true;
+            const back = () => { if (named) { named = false; document.title = was; } };
+            win.addEventListener('afterprint', back);
+            document.title = name;
+            try { win.focus(); win.print(); } catch (err) { back(); toast('Could not open the print window'); }
+            setTimeout(() => { back(); frame.remove(); }, 60000);
         };
         // wait for the pictures before printing
         const imgs = [...doc.images].filter((i) => !i.complete);
         if (!imgs.length) setTimeout(go, 50);
-        else Promise.all(imgs.map((i) => new Promise((r) => { i.onload = i.onerror = r; }))).then(go);
+        else Promise.race([Promise.all(imgs.map((i) => new Promise((r) => { i.onload = i.onerror = r; }))), new Promise((r) => setTimeout(r, 15000))]).then(go);
         toast('Choose "Save as PDF" in the print window');
     }
 
-    // ----- Word (.docx), built right here: text, formatting, headings, lists, pictures -----
-    const xmlEsc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    /* ---- Office files (.docx, .xlsx), built right here: a zip with XML files in it ---- */
+    // (characters that XML does not allow would make the whole file unreadable)
+    const xmlEsc = (t) => String(t).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f￾￿]/g, '')
+        .replace(/[\ud800-\udbff][\udc00-\udfff]|[\ud800-\udfff]/g, (m) => (m.length === 2 ? m : ''))
+        .replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
     const CRC_TABLE = (() => {
         const t = new Uint32Array(256);
         for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
@@ -5637,176 +5707,585 @@ RemminStore.ready.then(async () => {
         for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 255] ^ (c >>> 8);
         return (c ^ 0xFFFFFFFF) >>> 0;
     }
-    // a simple zip file (stored, not compressed) — a .docx is a zip with XML files in it
-    function makeZip(files) {
+    const XML_HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+    const OOXML = 'http://schemas.openxmlformats.org/';
+    // files: [{ name, data: text (XML without its first line) | bytes }]; kind: 'wordprocessingml.document' | 'spreadsheetml.sheet'
+    function officeFile(files, kind) {
         const enc = new TextEncoder();
-        const parts = [], central = [];
-        let offset = 0;
-        files.forEach(({ name, data }) => {
-            const bytes = typeof data === 'string' ? enc.encode(data) : data;
-            const nameBytes = enc.encode(name);
-            const crc = crc32(bytes);
-            const local = new DataView(new ArrayBuffer(30));
-            local.setUint32(0, 0x04034b50, true); local.setUint16(4, 20, true); local.setUint16(6, 0x0800, true);
-            local.setUint16(8, 0, true); local.setUint32(14, crc, true);
-            local.setUint32(18, bytes.length, true); local.setUint32(22, bytes.length, true);
-            local.setUint16(26, nameBytes.length, true);
-            parts.push(new Uint8Array(local.buffer), nameBytes, bytes);
-            const cen = new DataView(new ArrayBuffer(46));
-            cen.setUint32(0, 0x02014b50, true); cen.setUint16(4, 20, true); cen.setUint16(6, 20, true); cen.setUint16(8, 0x0800, true);
-            cen.setUint32(16, crc, true); cen.setUint32(20, bytes.length, true); cen.setUint32(24, bytes.length, true);
-            cen.setUint16(28, nameBytes.length, true); cen.setUint32(42, offset, true);
-            central.push(new Uint8Array(cen.buffer), nameBytes);
-            offset += 30 + nameBytes.length + bytes.length;
-        });
-        const cenSize = central.reduce((a, p) => a + p.length, 0);
-        const end = new DataView(new ArrayBuffer(22));
-        end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
-        end.setUint32(12, cenSize, true); end.setUint32(16, offset, true);
-        return new Blob([...parts, ...central, new Uint8Array(end.buffer)], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+        const zip = drvZipBlob(files.map(({ name, data }) => {
+            const bytes = typeof data === 'string' ? enc.encode(XML_HEAD + data) : data;
+            return { path: name, data: new Blob([bytes]), crc: crc32(bytes) };
+        }));
+        return new Blob([zip], { type: `application/vnd.openxmlformats-officedocument.${kind}` });
     }
-    function cssColorHex(c) {
-        if (!c) return null;
-        const m = /rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/i.exec(c);
-        if (m) return [m[1], m[2], m[3]].map((v) => (+v).toString(16).padStart(2, '0')).join('').toUpperCase();
-        const h = /^#([0-9a-f]{6})$/i.exec(c.trim());
-        return h ? h[1].toUpperCase() : null;
+    // list: [id, type, target, external]
+    const officeRels = (list) => `<Relationships xmlns="${OOXML}package/2006/relationships">${list.map(([id, type, target, ext]) =>
+        `<Relationship Id="${id}" Type="${OOXML}officeDocument/2006/relationships/${type}" Target="${xmlEsc(target)}"${ext ? ' TargetMode="External"' : ''}/>`).join('')}</Relationships>`;
+    const officeTypes = (main, parts) => `<Types xmlns="${OOXML}package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpg" ContentType="image/jpeg"/>${
+        Object.entries(parts).map(([part, type]) => `<Override PartName="${part}" ContentType="application/vnd.openxmlformats-officedocument.${main}.${type}+xml"/>`).join('')}</Types>`;
+
+    const canvasBlob = (c, type, q) => new Promise((resolve, reject) => c.toBlob((b) => (b ? resolve(b) : reject(new Error('no picture'))), type, q));
+    // a picture from its address, also one from the web when that site allows it (null: it can't be read)
+    async function loadPicture(src) {
+        const img = new Image();
+        if (/^https?:/i.test(src)) img.crossOrigin = 'anonymous';
+        const ok = await new Promise((r) => { img.onload = () => r(true); img.onerror = () => r(false); img.src = src; setTimeout(() => r(false), 15000); });
+        return ok && img.naturalWidth ? img : null;
     }
-    // a picture as PNG bytes (Word can't show every web format)
-    async function imagePng(img) {
-        const el = new Image();
-        el.src = img.getAttribute('src');
-        await (el.decode ? el.decode().catch(() => {}) : new Promise((r) => { el.onload = el.onerror = r; }));
-        if (!el.naturalWidth) return null;
+    // a picture as a file every program can read: JPG (photos) or PNG (the rest, and what is see-through)
+    async function pictureFile(src, max = 2200) {
+        const img = await loadPicture(src);
+        if (!img) return null;
+        const w = img.naturalWidth, h = img.naturalHeight, k = Math.min(1, max / Math.max(w, h));
         const c = document.createElement('canvas');
-        c.width = el.naturalWidth; c.height = el.naturalHeight;
-        c.getContext('2d').drawImage(el, 0, 0);
-        const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
-        return blob ? { bytes: new Uint8Array(await blob.arrayBuffer()), w: el.naturalWidth, h: el.naturalHeight } : null;
+        c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+        const g = c.getContext('2d');
+        g.drawImage(img, 0, 0, c.width, c.height);
+        let photo = /^data:image\/jpe?g/i.test(src);
+        if (/^data:image\/webp/i.test(src)) {
+            const px = g.getImageData(0, 0, c.width, c.height).data;
+            photo = true;
+            for (let i = 3; i < px.length; i += 4) if (px[i] < 255) { photo = false; break; }
+        }
+        return { blob: await canvasBlob(c, photo ? 'image/jpeg' : 'image/png', 0.92), ext: photo ? 'jpg' : 'png', w, h };
     }
 
-    async function downloadWord() {
-        const note = noteById(state.currentNoteId);
-        if (!note) return;
-        toast('Making the Word file…');
-        const root = exportContent();
-        const media = [];   // { name, bytes }
-        const paras = [];   // finished <w:p> elements
-        const PAGE_EMU = 5731510; // text width of an A4 page with 2.54 cm margins
-        let pending = [];   // runs of the paragraph being built
-        let listInfo = null;
+    /* ---- Word (.docx) of a document: real headings, lists, links and pictures ---- */
+    async function docHtmlToWord({ title, root }) {
+        const PAGE_W = 5731510, PAGE_H = 8500000; // the text area of an A4 page with margins of 2.54 cm (EMU)
+        const PX = 9525;                          // EMU per CSS pixel
+        const STEP = 425;                         // how far a list goes in (1/20 pt)
+        const media = [], links = [], nums = [], paras = [];
+        const pics = new Map();                   // src → its file (the same picture twice is stored once)
+        let runs = [];                            // the paragraph being made: { text, f } | { br } | { pic, title }
+        let endSpace = true;                      // the text so far ends with a space (or there is none yet)
+        let picNo = 0;
 
         const runXml = (text, f) => {
-            const rp = [f.b && '<w:b/>', f.i && '<w:i/>', f.u && '<w:u w:val="single"/>', f.s && '<w:strike/>',
-                f.color && `<w:color w:val="${f.color}"/>`, f.bg && `<w:shd w:val="clear" w:color="auto" w:fill="${f.bg}"/>`, f.size && `<w:sz w:val="${f.size}"/><w:szCs w:val="${f.size}"/>`].filter(Boolean).join('');
-            return `<w:r>${rp ? `<w:rPr>${rp}</w:rPr>` : ''}<w:t xml:space="preserve">${xmlEsc(text)}</w:t></w:r>`;
+            const rp = [f.link && '<w:rStyle w:val="Hyperlink"/>', f.b && '<w:b/>', f.i && '<w:i/>', f.s && '<w:strike/>', f.color && `<w:color w:val="${f.color.slice(1)}"/>`,
+                f.u && '<w:u w:val="single"/>', f.bg && `<w:shd w:val="clear" w:color="auto" w:fill="${f.bg.slice(1)}"/>`].filter(Boolean).join('');
+            const xml = `<w:r>${rp ? `<w:rPr>${rp}</w:rPr>` : ''}<w:t xml:space="preserve">${xmlEsc(text)}</w:t></w:r>`;
+            return f.link ? `<w:hyperlink r:id="${f.link}">${xml}</w:hyperlink>` : xml;
         };
-        const flushPara = (pPr = '') => {
-            if (!pending.length && !pPr) { paras.push('<w:p/>'); return; }
-            let prefix = '';
-            if (listInfo) {
-                prefix = runXml(listInfo.ordered ? `${listInfo.n}.\t` : '•\t', {});
-                pPr += '<w:ind w:left="720" w:hanging="360"/>';
-            }
-            paras.push(`<w:p>${pPr ? `<w:pPr>${pPr}</w:pPr>` : ''}${prefix}${pending.join('')}</w:p>`);
-            pending = [];
+        const linkId = (href) => `rIdLink${links.push(href)}`;
+        // spaces as a browser shows them: several are one, none at the start of a line
+        const addText = (text, f) => {
+            text = text.replace(/[ \t\r\n\f]+/g, ' ');
+            if (endSpace) text = text.replace(/^ /, '');
+            if (!text) return;
+            endSpace = text.endsWith(' ');
+            runs.push({ text, f });
+        };
+        const addBr = () => { runs.push({ br: true }); endSpace = true; };
+        // the paragraph is complete; ctx: { style, quote, p, li: { num, level, done } }
+        const flush = (ctx) => {
+            const list = runs;
+            runs = []; endSpace = true;
+            if (!list.length) return;
+            const last = list[list.length - 1];
+            if (last.br) list.pop(); // (the last line break of a line only holds the line open)
+            else if (last.text) last.text = last.text.replace(/ $/, '');
+            const li = ctx.li, style = ctx.style || (li ? 'ListParagraph' : ctx.quote ? 'Quote' : '');
+            const titles = list.filter((r) => r.title).map((r) => r.title);
+            if (titles.length) paras.push(`<w:p><w:pPr><w:pStyle w:val="Caption"/></w:pPr>${runXml(titles.join('   ·   '), {})}</w:p>`);
+            // (Word wants them in this order: style, list, spacing, indent)
+            const pr = [style && `<w:pStyle w:val="${style}"/>`,
+                li && !li.done && `<w:numPr><w:ilvl w:val="${li.level}"/><w:numId w:val="${li.num}"/></w:numPr>`,
+                list.some((r) => r.pic) ? '<w:spacing w:before="40" w:after="60" w:line="240" w:lineRule="auto"/>' : ctx.p && '<w:spacing w:after="160"/>',
+                li && li.done && `<w:ind w:left="${(li.level + 1) * STEP}"/>`].filter(Boolean).join('');
+            if (li) li.done = true;
+            paras.push(`<w:p>${pr ? `<w:pPr>${pr}</w:pPr>` : ''}${list.map((r) => (r.br ? '<w:r><w:br/></w:r>' : r.pic || runXml(r.text, r.f))).join('')}</w:p>`);
         };
 
-        async function walk(node, f) {
-            if (node.nodeType === 3) {
-                const t = node.textContent.replace(/\s+/g, ' ');
-                if (t) pending.push(runXml(t, f));
+        async function addPicture(img, f) {
+            const src = img.getAttribute('src') || '', name = img.getAttribute('data-title') || '';
+            if (!pics.has(src)) {
+                const file = await pictureFile(src).catch(() => null);
+                if (file) {
+                    file.name = `image${media.length + 1}.${file.ext}`;
+                    media.push({ name: file.name, data: new Uint8Array(await file.blob.arrayBuffer()) });
+                    file.rel = `rIdImg${media.length}`;
+                }
+                pics.set(src, file);
+            }
+            const p = pics.get(src);
+            if (!p) { // a picture from a website that does not allow this: a link to it
+                if (/^https?:/i.test(src)) addText(`🖼 ${name || I18N.tr('Picture')}`, { ...f, link: linkId(src) });
                 return;
             }
+            const pct = parseFloat(img.style.width);
+            let cx = pct ? PAGE_W * Math.min(100, pct) / 100 : Math.min(PAGE_W, p.w * PX), cy = cx * p.h / p.w;
+            if (cy > PAGE_H) { cx *= PAGE_H / cy; cy = PAGE_H; } // never higher than a page
+            cx = Math.max(1, Math.floor(cx)); cy = Math.max(1, Math.floor(cy));
+            const id = ++picNo;
+            endSpace = false;
+            runs.push({ title: name, pic: `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${id}" name="Picture ${id}" descr="${xmlEsc(name || img.getAttribute('alt') || '')}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="${OOXML}drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic xmlns:a="${OOXML}drawingml/2006/main"><a:graphicData uri="${OOXML}drawingml/2006/picture"><pic:pic xmlns:pic="${OOXML}drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${id}" name="${p.name}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${p.rel}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>` });
+        }
+
+        async function walk(node, f, ctx) {
+            if (node.nodeType === 3) { addText(node.data, f); return; }
             if (node.nodeType !== 1) return;
             const tag = node.tagName;
-            const style = node.getAttribute('style') || '';
+            if (tag === 'BR') { addBr(); return; }
+            if (tag === 'IMG') { await addPicture(node, f); return; }
             const nf = { ...f };
-            if (tag === 'B' || tag === 'STRONG' || /font-weight:\s*(bold|[6-9]00)/i.test(style)) nf.b = true;
-            if (tag === 'I' || tag === 'EM' || /font-style:\s*italic/i.test(style)) nf.i = true;
-            if (tag === 'U' || /text-decoration[^;]*underline/i.test(style)) nf.u = true;
-            if (tag === 'S' || tag === 'STRIKE' || tag === 'DEL' || /line-through/i.test(style)) nf.s = true;
-            if (tag === 'A') { nf.u = true; nf.color = '2563EB'; }
-            const col = cssColorHex(node.style && node.style.color) || (tag === 'FONT' && cssColorHex(node.getAttribute('color')));
-            if (col) nf.color = col;
-            const bgc = node.style && node.style.backgroundColor;
-            if (bgc && !/transparent|rgba\([^)]*,\s*0\)/i.test(bgc)) { const h = cssColorHex(bgc); if (h) nf.bg = h; }
-            if (tag === 'BR') { pending.push('<w:r><w:br/></w:r>'); return; }
-            if (tag === 'IMG') {
-                const png = await imagePng(node);
-                if (!png) return;
-                const id = media.length + 1;
-                media.push({ name: `image${id}.png`, bytes: png.bytes });
-                const pct = parseFloat(node.style.width) || 100;
-                const cx = Math.round(PAGE_EMU * Math.min(100, pct) / 100);
-                const cy = Math.round(cx * png.h / png.w);
-                pending.push(`<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${id}" name="Picture ${id}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${id}" name="image${id}.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImg${id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`);
-                return;
-            }
+            if (tag === 'B' || tag === 'STRONG') nf.b = true;
+            if (tag === 'I' || tag === 'EM') nf.i = true;
+            if (tag === 'U') nf.u = true;
+            if (tag === 'S') nf.s = true;
+            if (tag === 'A') nf.link = linkId(node.href);
+            nf.color = cssColorToHex(node.style.color) || nf.color;
+            nf.bg = cssColorToHex(node.style.backgroundColor) || nf.bg;
             if (tag === 'UL' || tag === 'OL') {
-                if (pending.length) flushPara();
-                const prev = listInfo;
-                let n = 0;
-                for (const li of node.children) {
-                    if (li.tagName !== 'LI') continue;
-                    listInfo = { ordered: tag === 'OL', n: ++n };
-                    for (const c of li.childNodes) await walk(c, nf);
-                    flushPara();
+                flush(ctx);
+                // every list counts by itself; its look depends on the lists of the same kind around it
+                const num = nums.push({ ol: tag === 'OL', nested: !!ctx[tag] }), level = Math.min(8, ctx.li ? ctx.li.level + 1 : 0);
+                const inner = { ...ctx, style: '', [tag]: true, li: { num, level, done: true } };
+                for (const c of node.childNodes) {
+                    // (what is in a list but not in a point, like a list indented with Tab, goes without a point of its own)
+                    if (c.nodeType !== 1 || c.tagName !== 'LI') { await walk(c, nf, inner); continue; }
+                    flush(inner);
+                    const point = { ...inner, li: { num, level, done: false } };
+                    await walk(c, nf, point);
+                    if (!point.li.done && !c.querySelector('ul, ol')) { addBr(); flush(point); } // an empty point
                 }
-                listInfo = prev;
+                flush(inner);
                 return;
             }
-            const block = ['DIV', 'P', 'H1', 'H2', 'H3', 'BLOCKQUOTE', 'LI'].includes(tag);
-            if (block && pending.length) flushPara();
-            if (/^H[1-3]$/.test(tag)) { nf.b = true; nf.size = { H1: 44, H2: 36, H3: 28 }[tag]; }
-            for (const c of node.childNodes) await walk(c, nf);
-            if (block) {
-                const empty = !pending.length;
-                if (tag === 'BLOCKQUOTE') flushPara('<w:ind w:left="567"/>');
-                else if (!empty || !node.querySelector('img, ul, ol, div, p, h1, h2, h3')) flushPara();
-            }
+            if (!/^(DIV|P|H[1-3]|BLOCKQUOTE|LI)$/.test(tag)) { for (const c of node.childNodes) await walk(c, nf, ctx); return; }
+            flush(ctx);
+            const nc = { ...ctx };
+            if (/^H/.test(tag)) nc.style = tag === 'H1' ? 'Heading1' : 'Heading2';
+            if (tag === 'BLOCKQUOTE') nc.quote = true;
+            if (tag === 'P') nc.p = true;
+            for (const c of node.childNodes) await walk(c, nf, nc);
+            flush(nc);
         }
+        for (const c of root.childNodes) await walk(c, {}, {});
+        flush({});
 
-        try {
-            for (const c of root.childNodes) await walk(c, {});
-            if (pending.length) flushPara();
-        } catch (err) {
-            console.error(err);
-            toast('Could not make the Word file');
-            return;
-        }
-        const title = runXml(note.title.trim() || 'Untitled', { b: true, size: 40 });
-        const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-        const docXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document xmlns:w="${W}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><w:body><w:p><w:pPr><w:spacing w:after="240"/></w:pPr>${title}</w:p>${paras.join('')}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`;
-        const rels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${media.map((m, i) => `<Relationship Id="rIdImg${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${m.name}"/>`).join('')}<Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`;
-        const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:styles xmlns:w="${W}"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="Calibri" w:cs="Calibri"/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="80" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults></w:styles>`;
-        const blob = makeZip([
-            { name: '[Content_Types].xml', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>` },
-            { name: '_rels/.rels', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>` },
+        const W = `xmlns:w="${OOXML}wordprocessingml/2006/main"`;
+        const lvl = (n, i) => `<w:lvl w:ilvl="${i}"><w:start w:val="1"/><w:numFmt w:val="${!n.ol ? 'bullet' : n.nested ? 'lowerLetter' : 'decimal'}"/><w:lvlText w:val="${n.ol ? `%${i + 1}.` : n.nested ? '◦' : '•'}"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="${(i + 1) * STEP}" w:hanging="${STEP}"/></w:pPr></w:lvl>`;
+        const numbering = `<w:numbering ${W}>${nums.map((n, k) => `<w:abstractNum w:abstractNumId="${k + 1}"><w:multiLevelType w:val="hybridMultilevel"/>${Array.from({ length: 9 }, (_, i) => lvl(n, i)).join('')}</w:abstractNum>`).join('')}${
+            nums.map((n, k) => `<w:num w:numId="${k + 1}"><w:abstractNumId w:val="${k + 1}"/></w:num>`).join('')}</w:numbering>`;
+        const size = (n) => `<w:sz w:val="${n}"/><w:szCs w:val="${n}"/>`;
+        const style = (id, name, ppr, rpr, next = '<w:next w:val="Normal"/>') => `<w:style w:type="paragraph" w:styleId="${id}"><w:name w:val="${name}"/><w:basedOn w:val="Normal"/>${next}<w:qFormat/><w:pPr>${ppr}</w:pPr><w:rPr>${rpr}</w:rPr></w:style>`;
+        const styles = `<w:styles ${W}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/>${size(22)}</w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="0" w:line="288" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>` +
+            '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>' +
+            '<w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:rPr><w:color w:val="2563EB"/><w:u w:val="single"/></w:rPr></w:style>' +
+            style('Title', 'Title', '<w:spacing w:after="240" w:line="240" w:lineRule="auto"/>', `<w:b/>${size(48)}`) +
+            style('Heading1', 'heading 1', '<w:keepNext/><w:keepLines/><w:spacing w:before="280" w:after="80" w:line="259" w:lineRule="auto"/><w:outlineLvl w:val="0"/>', `<w:b/>${size(40)}`) +
+            style('Heading2', 'heading 2', '<w:keepNext/><w:keepLines/><w:spacing w:before="240" w:after="80" w:line="259" w:lineRule="auto"/><w:outlineLvl w:val="1"/>', `<w:b/>${size(32)}`) +
+            style('ListParagraph', 'List Paragraph', '<w:spacing w:after="20"/>', '', '') +
+            style('Quote', 'Quote', '<w:pBdr><w:left w:val="single" w:sz="18" w:space="8" w:color="CCCCCC"/></w:pBdr><w:ind w:left="240"/>', '<w:color w:val="444444"/>', '') +
+            style('Caption', 'caption', '<w:keepNext/><w:spacing w:before="80" w:line="240" w:lineRule="auto"/>', `<w:b/><w:color w:val="444444"/>${size(19)}`) + '</w:styles>';
+        const docXml = `<w:document ${W} xmlns:r="${OOXML}officeDocument/2006/relationships" xmlns:wp="${OOXML}drawingml/2006/wordprocessingDrawing"><w:body><w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr>${runXml(title, {})}</w:p>${paras.join('')}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`;
+        return officeFile([
+            { name: '[Content_Types].xml', data: officeTypes('wordprocessingml', { '/word/document.xml': 'document.main', '/word/styles.xml': 'styles', '/word/numbering.xml': 'numbering', '/word/settings.xml': 'settings' }) },
+            { name: '_rels/.rels', data: officeRels([['rId1', 'officeDocument', 'word/document.xml']]) },
             { name: 'word/document.xml', data: docXml },
             { name: 'word/styles.xml', data: styles },
-            { name: 'word/_rels/document.xml.rels', data: rels },
-            ...media.map((m) => ({ name: `word/media/${m.name}`, data: m.bytes }))
-        ]);
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = `${exportName()}.docx`;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+            { name: 'word/numbering.xml', data: numbering },
+            // (without this Word opens the file in its compatibility mode)
+            { name: 'word/settings.xml', data: `<w:settings ${W}><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>` },
+            { name: 'word/_rels/document.xml.rels', data: officeRels([['rIdStyles', 'styles', 'styles.xml'], ['rIdNumbering', 'numbering', 'numbering.xml'], ['rIdSettings', 'settings', 'settings.xml'],
+                ...media.map((m, i) => [`rIdImg${i + 1}`, 'image', `media/${m.name}`]), ...links.map((href, i) => [`rIdLink${i + 1}`, 'hyperlink', href, true])]) },
+            ...media.map((m) => ({ name: `word/media/${m.name}`, data: m.data }))
+        ], 'wordprocessingml.document');
+    }
+
+    // make a file and save it; make() gives the file (null: nothing to download)
+    async function exportFile(name, make, failed = 'Could not make the file') {
+        let blob;
+        try { blob = await make(); } catch (err) { console.error(err); toast(failed); return; }
+        if (blob) drvSaveBlob(blob, name); else toast('Nothing to download yet');
+    }
+    function exportWord(doc) {
+        toast('Making the Word file…');
+        exportFile(`${doc.name}.docx`, () => docHtmlToWord(doc), 'Could not make the Word file');
     }
 
     $('textDownload').addEventListener('click', (e) => {
-        if (!noteById(state.currentNoteId)) return;
+        const note = exportNote();
+        if (!note) return;
+        const doc = () => ({ title: exportTitle(note), name: exportName(), root: exportContent() });
         showMenu(e.currentTarget, 'Download this note', [
-            { label: 'PDF', icon: '📄', run: downloadPdf },
-            { label: 'Word (.docx)', icon: '📝', run: downloadWord }
+            { label: 'PDF', icon: '📄', run: () => docHtmlToPdf(doc()) },
+            { label: 'Word (.docx)', icon: '📝', run: () => exportWord(doc()) }
+        ]);
+    });
+
+    /* ---- Draw and Grid: SVG (stays sharp at every size) or PNG ----
+     * a scene: { x, y, w, h (px at 100%), bg, parts: [{ d, fill, stroke, sw } | { src, x, y, w, h }] } */
+    const r2 = (v) => Math.round(v * 100) / 100;
+    const sceneAround = (b, k, ky, bg, parts, pad = 24) => ({
+        x: Math.floor(b.x0 * k - pad), y: Math.floor(b.y0 * ky - pad), w: Math.ceil((b.x1 - b.x0) * k + 2 * pad), h: Math.ceil((b.y1 - b.y0) * ky + 2 * pad), bg, parts
+    });
+    async function drawScene(note) {
+        const W = DRAW_UNIT, H = DRAW_UNIT * drawAspect(), parts = [];
+        const items = state.draw.strokes.filter((s) => s.image || (s.points && s.points.length));
+        if (!items.length) return null;
+        for (const s of items) {
+            if (!s.image) {
+                const at = s.points.map((p) => `${r2(p.x * W)} ${r2(p.y * H)}`);
+                parts.push({ d: at.length > 1 ? `M${at.join('L')}` : `M${at[0]}h0.01`, stroke: s.color || '#000000', sw: r2(Math.max(1, (s.thicknessRatio || 0.006) * W)) });
+                continue;
+            }
+            let src = s.image;
+            const v = s.video && drawVideoEl(s.video);
+            if (v && v.readyState >= 2 && v.videoWidth) { // a video: the picture it shows now
+                const c = document.createElement('canvas');
+                c.width = v.videoWidth; c.height = v.videoHeight;
+                c.getContext('2d').drawImage(v, 0, 0);
+                src = c.toDataURL('image/jpeg', 0.92);
+            } else if (!/^data:image\/(png|jpe?g|gif)/i.test(src)) { // (not every drawing program knows WEBP)
+                const f = await pictureFile(src, 4000);
+                if (f) src = await blobToDataUrl(f.blob);
+            }
+            parts.push({ src, x: r2(s.x * W), y: r2(s.y * H), w: r2(s.w * W), h: r2(s.h * H) });
+        }
+        const b = items.map(itemBox).reduce((p, q) => ({ x0: Math.min(p.x0, q.x0), y0: Math.min(p.y0, q.y0), x1: Math.max(p.x1, q.x1), y1: Math.max(p.y1, q.y1) }));
+        return sceneAround(b, W, H, note.canvasBackground || DEFAULT_CANVAS_BG, parts);
+    }
+    // the grid: the coloured cells and the pen lines (not the thin lines of the grid itself)
+    function gridScene(note) {
+        const a = gridAngle(note), grid = gridOf(note), cells = gridCellsOf(note), edges = gridEdgesRead(note);
+        const b = gridDrawnBox(note, a);
+        if (!b) return null;
+        const pt = (p) => turnPt(p, a).map((v) => r2(v * GRID_UNIT)).join(' ');
+        const fills = new Map(), lines = new Map();
+        const add = (map, key, d) => map.set(key, (map.get(key) || '') + d);
+        Object.keys(cells).forEach((id) => { const c = cells[id] && grid.cell(id); if (c) add(fills, cells[id], `M${c.pts.map(pt).join('L')}Z`); });
+        Object.keys(edges).forEach((k) => add(lines, edges[k], `M${gridEdgePts(k).map(pt).join('L')}`));
+        return sceneAround(b, GRID_UNIT, GRID_UNIT, gridBgOf(note), [
+            ...[...fills].map(([color, d]) => ({ d, fill: color, stroke: color, sw: 0.4 })), // (the thin edge closes the seams between cells)
+            ...[...lines].map(([val, d]) => { const { color, w } = gridEdgeVal(val); return { d, stroke: color, sw: w }; })
+        ]);
+    }
+    function sceneSvg(sc) {
+        const at = (o) => Object.entries(o).filter(([, v]) => v !== undefined).map(([k, v]) => ` ${k}="${xmlEsc(v)}"`).join('');
+        const body = sc.parts.map((p) => (p.src ? `<image${at({ x: p.x, y: p.y, width: p.w, height: p.h, preserveAspectRatio: 'none', 'xlink:href': p.src })}/>`
+            : `<path${at({ d: p.d, fill: p.fill || 'none', stroke: p.stroke, 'stroke-width': p.sw })}/>`)).join('\n');
+        return new Blob([`${XML_HEAD}<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${sc.w}" height="${sc.h}" viewBox="${sc.x} ${sc.y} ${sc.w} ${sc.h}">\n` +
+            `<rect${at({ x: sc.x, y: sc.y, width: sc.w, height: sc.h, fill: sc.bg })}/>\n<g stroke-linecap="round" stroke-linejoin="round">\n${body}\n</g>\n</svg>\n`], { type: 'image/svg+xml' });
+    }
+    // how many pixels per px: twice as sharp as on the screen (a small drawing: bigger), within what browsers (and phones) can make
+    function exportScale(w, h) {
+        const phone = isPhoneLike();
+        return Math.min(Math.max(2, Math.min(8, 1600 / Math.max(w, h))), (phone ? 8000 : 14000) / Math.max(w, h), Math.sqrt((phone ? 16e6 : 60e6) / (w * h)));
+    }
+    // a canvas for a part of a board, to draw on in board px
+    function exportCanvas({ x, y, w, h, bg }) {
+        const k = exportScale(w, h), c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+        const g = c.getContext('2d');
+        g.fillStyle = bg;
+        g.fillRect(0, 0, c.width, c.height);
+        g.setTransform(k, 0, 0, k, -x * k, -y * k);
+        g.lineCap = g.lineJoin = 'round';
+        return { c, g, k };
+    }
+    async function scenePng(sc) {
+        const { c, g } = exportCanvas(sc);
+        for (const p of sc.parts) {
+            if (p.src) { const img = await loadPicture(p.src); if (img) g.drawImage(img, p.x, p.y, p.w, p.h); continue; }
+            const path = new Path2D(p.d);
+            if (p.fill) { g.fillStyle = p.fill; g.fill(path); }
+            if (p.stroke) { g.strokeStyle = p.stroke; g.lineWidth = p.sw; g.stroke(path); }
+        }
+        return canvasBlob(c, 'image/png');
+    }
+    ['drawDownload', 'gridDownload'].forEach((id) => $(id).addEventListener('click', (e) => {
+        const note = exportNote();
+        if (!note) return;
+        const save = (ext, make) => () => exportFile(`${exportName('draw')}.${ext}`, async () => {
+            const sc = id === 'gridDownload' ? gridScene(note) : await drawScene(note);
+            return sc && make(sc);
+        });
+        showMenu(e.currentTarget, 'Download this drawing', [
+            { label: 'SVG (sharp at every size)', icon: '✏️', run: save('svg', sceneSvg) },
+            { label: 'Picture (.png)', icon: '🖼', run: save('png', scenePng) }
+        ]);
+    }));
+
+    /* ---- Collage: the whole board as a picture, or as a PDF of one page ----
+     * Everything is drawn again on a canvas; the text is taken over word by word from where it is on the board. */
+    async function collageCanvas() {
+        cbEndEdit(true);
+        cbRender();
+        if (!cb.items.length) return null;
+        const TITLE = 20, PAD = 40; // TITLE: the size of the titles of frames, pictures and videos (on the board they keep their size on screen)
+        const origin = cbWorld.getBoundingClientRect(), s = cb.view.s;
+        const onBoard = (r) => ({ x: (r.left - origin.left) / s, y: (r.top - origin.top) / s, w: r.width / s, h: r.height / s });
+        const css = getComputedStyle(cbBoard), bodyFont = css.fontFamily, textColor = getComputedStyle(document.body).color;
+        const titleFont = `600 ${TITLE}px ${bodyFont}`;
+        const titleOf = (it) => (it.type === 'frame' ? it.title || I18N.tr('Frame') : it.type === 'image' ? it.title || '' : it.type === 'video' ? `▶ ${it.title || I18N.tr('Video')}` : '');
+        // the size of the board, with the titles above things
+        const ruler = document.createElement('canvas').getContext('2d');
+        ruler.font = titleFont;
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        const grow = (x, y, w, h) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x + w); y1 = Math.max(y1, y + h); };
+        cb.items.forEach((it) => {
+            if (it.type === 'arrow') { cbArrowPoints(it).forEach((p) => grow(p.x - 8, p.y - 8, 16, 16)); return; }
+            const r = cbRect(it), t = titleOf(it);
+            grow(r.x, r.y, r.w, r.h || 44);
+            if (!t) return;
+            const tw = ruler.measureText(t).width;
+            grow(it.type === 'image' ? r.x + (r.w - tw) / 2 : r.x, r.y - TITLE * 1.6, tw, TITLE);
+        });
+        const area = { x: x0 - PAD, y: y0 - PAD, w: x1 - x0 + 2 * PAD, h: y1 - y0 + 2 * PAD };
+        const { c, g, k } = exportCanvas({ ...area, bg: css.backgroundColor });
+
+        const box = (r, round) => { g.beginPath(); if (g.roundRect) g.roundRect(r.x, r.y, r.w, r.h, round); else g.rect(r.x, r.y, r.w, r.h); };
+        const fill = (r, round, color) => { box(r, round); g.fillStyle = color; g.fill(); };
+        const write = (t, x, y, font, color, align = 'left') => { g.font = font; g.fillStyle = color; g.textAlign = align; g.fillText(t, x, y); };
+        const fontOf = (st) => `${st.fontStyle} ${st.fontWeight} ${st.fontSize} ${st.fontFamily}`;
+        // where the letters stand on the line, from the box around them
+        const baseline = (st, r) => {
+            g.font = fontOf(st);
+            const { fontBoundingBoxAscent: up, fontBoundingBoxDescent: down } = g.measureText('x');
+            return up ? r.y + (r.h - up - down) / 2 + up : r.y + r.h * 0.78;
+        };
+
+        async function drawText(root) {
+            for (const img of root.querySelectorAll('img')) {
+                const pic = await loadPicture(img.getAttribute('src') || ''), r = onBoard(img.getBoundingClientRect());
+                if (pic) g.drawImage(pic, r.x, r.y, r.w, r.h);
+            }
+            const range = document.createRange();
+            const rects = (node, a, b) => { range.setStart(node, a); range.setEnd(node, b); return [...range.getClientRects()].filter((r) => r.width > 0).map(onBoard); };
+            const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+            while (walker.nextNode()) {
+                const node = walker.currentNode, text = node.data;
+                const st = getComputedStyle(node.parentElement), font = fontOf(st), size = parseFloat(st.fontSize);
+                const lines = rects(node, 0, text.length);
+                // behind the text: the marker; with it: the lines under / through it (they can come from an element around it)
+                const deco = [];
+                let marked = false;
+                for (let p = node.parentElement; p !== root; p = p.parentElement) {
+                    const ps = getComputedStyle(p);
+                    if (!marked && p.style.backgroundColor && cssColorToHex(ps.backgroundColor)) { marked = true; g.fillStyle = ps.backgroundColor; lines.forEach((r) => g.fillRect(r.x, r.y, r.w, r.h)); }
+                    if (/underline/.test(ps.textDecorationLine)) deco.push([0.12, ps.color]);
+                    if (/line-through/.test(ps.textDecorationLine)) deco.push([-0.3, ps.color]);
+                }
+                const words = /\S+/g;
+                let m;
+                while ((m = words.exec(text))) {
+                    const rs = rects(node, m.index, m.index + m[0].length);
+                    if (rs.length === 1) { write(m[0], rs[0].x, baseline(st, rs[0]), font, st.color); continue; }
+                    // a word over several lines (a long address, Chinese, Japanese…): letter by letter, put together per line
+                    const letters = window.Intl && Intl.Segmenter ? [...new Intl.Segmenter().segment(m[0])].map((x) => x.segment) : [...m[0]];
+                    const parts = [];
+                    let at = m.index;
+                    letters.forEach((ch) => {
+                        const r = rects(node, at, at + ch.length)[0], last = parts[parts.length - 1];
+                        at += ch.length;
+                        if (!r) return;
+                        if (last && Math.abs(last.r.y - r.y) < r.h / 2) last.t += ch; else parts.push({ t: ch, r });
+                    });
+                    parts.forEach((p) => write(p.t, p.r.x, baseline(st, p.r), font, st.color));
+                }
+                deco.forEach(([down, color]) => lines.forEach((r) => { const y = baseline(st, r) + down * size; g.fillStyle = color; g.fillRect(r.x, y, r.w, Math.max(1, size / 15)); }));
+            }
+            // the points and numbers of lists (the browser draws them, they are not in the text)
+            root.querySelectorAll('li').forEach((li) => {
+                range.selectNodeContents(li);
+                const first = [...range.getClientRects()].find((r) => r.height > 0);
+                const st = getComputedStyle(li), size = parseFloat(st.fontSize), whole = onBoard(li.getBoundingClientRect());
+                const x = whole.x, y = baseline(st, first ? onBoard(first) : whole);
+                const list = li.parentElement, type = getComputedStyle(list).listStyleType;
+                if (list.tagName === 'OL') {
+                    const n = [...list.children].filter((q) => q.tagName === 'LI').indexOf(li);
+                    write(`${type === 'lower-alpha' ? String.fromCharCode(97 + n % 26) : n + 1}.`, x - size * 0.25, y, fontOf(st), st.color, 'right');
+                } else {
+                    g.beginPath();
+                    g.arc(x - size * 0.6, y - size * 0.32, size * 0.14, 0, Math.PI * 2);
+                    g.lineWidth = size * 0.06; g.fillStyle = g.strokeStyle = st.color;
+                    if (type === 'circle') g.stroke(); else g.fill();
+                }
+            });
+        }
+
+        // from back to front, as on the board: frames, arrows, the rest
+        const layer = (it) => (it.type === 'frame' ? 0 : it.type === 'arrow' ? 1 : 2);
+        for (const it of cb.items.map((x, i) => [x, i]).sort(([p, i], [q, j]) => layer(p) - layer(q) || i - j).map(([x]) => x)) {
+            if (it.type === 'arrow') {
+                const [p1, p2] = cbArrowPoints(it), len = Math.hypot(p2.x - p1.x, p2.y - p1.y) || 1;
+                const ux = (p2.x - p1.x) / len, uy = (p2.y - p1.y) / len, hl = Math.min(16, len * 0.6), hw = hl * 0.55, bx = p2.x - ux * hl, by = p2.y - uy * hl;
+                g.strokeStyle = g.fillStyle = it.color || CB_DEFAULT.arrow;
+                g.lineWidth = 2.5;
+                g.beginPath(); g.moveTo(p1.x, p1.y); g.lineTo(bx, by); g.stroke();
+                g.beginPath(); g.moveTo(p2.x, p2.y); g.lineTo(bx - uy * hw, by + ux * hw); g.lineTo(bx + uy * hw, by - ux * hw); g.fill();
+                continue;
+            }
+            const r = cbRect(it), el = cbEls.get(it.id), title = titleOf(it), mid = it.type === 'image';
+            if (title) write(title, mid ? r.x + r.w / 2 : r.x, r.y - TITLE * 0.5, titleFont, textColor, mid ? 'center' : 'left');
+            if (it.type === 'frame' || it.type === 'sticky') {
+                g.shadowColor = 'rgba(0,0,0,.3)'; g.shadowBlur = 11 * k; g.shadowOffsetY = 3 * k;
+                fill(r, 3, it.color || CB_DEFAULT[it.type]);
+                g.shadowColor = 'transparent';
+            }
+            if (it.type === 'sticky') { g.save(); box(r, 3); g.clip(); await drawText(el.querySelector('.cb-text')); g.restore(); }
+            if (it.type === 'text') await drawText(el.querySelector('.cb-text'));
+            if (it.type === 'image') {
+                const img = await loadPicture(it.src);
+                if (img) g.drawImage(img, r.x, r.y, r.w, r.h);
+                else { fill(r, 4, '#444444'); write(`🖼 ${I18N.tr('Picture')}`, r.x + r.w / 2, r.y + r.h / 2, `18px ${bodyFont}`, '#dddddd', 'center'); }
+            }
+            if (it.type === 'ink' && (it.pts || []).length) {
+                g.save();
+                g.translate(it.x, it.y);
+                g.scale(it.w / (it.vw || it.w), it.h / (it.vh || it.h));
+                const path = new Path2D(cbInkD(it.pts));
+                if (it.fill) { g.fillStyle = it.fill; g.fill(path); }
+                g.strokeStyle = it.color || '#ffffff'; g.lineWidth = it.size || 4;
+                g.stroke(path);
+                g.restore();
+            }
+            if (it.type === 'video') {
+                fill(r, 6, '#000000');
+                const v = el.querySelector('video'), cx = r.x + r.w / 2, cy = r.y + r.h / 2, q = Math.min(r.w, r.h) / 8;
+                if (v && v.readyState >= 2 && v.videoWidth) { // the picture it shows now
+                    const z = Math.min(r.w / v.videoWidth, r.h / v.videoHeight), vw = v.videoWidth * z, vh = v.videoHeight * z;
+                    g.drawImage(v, cx - vw / 2, cy - vh / 2, vw, vh);
+                }
+                g.beginPath(); g.arc(cx, cy, q * 1.7, 0, Math.PI * 2); g.fillStyle = 'rgba(0,0,0,.55)'; g.fill(); g.strokeStyle = '#ffffff'; g.lineWidth = q / 6; g.stroke();
+                g.beginPath(); g.moveTo(cx - q * 0.55, cy - q * 0.85); g.lineTo(cx + q, cy); g.lineTo(cx - q * 0.55, cy + q * 0.85); g.fillStyle = '#ffffff'; g.fill();
+            }
+            if (it.type === 'audio') {
+                const a = { ...r, h: el.offsetHeight || 44 };
+                fill(a, a.h / 2, '#2a2550');
+                g.save(); g.clip();
+                write(`🎤 ${it.name || I18N.tr('Voice note')}  ·  ${formatSeconds(it.duration || 0)}`, a.x + a.h / 2, a.y + a.h / 2 + 6, `500 17px ${bodyFont}`, '#f5f5f5');
+                g.restore();
+            }
+        }
+        return { canvas: c, w: area.w, h: area.h };
+    }
+    // a PDF with one page that is exactly the picture (w × h in CSS px)
+    async function picturePdf({ canvas: c, w, h }) {
+        const jpg = new Uint8Array(await (await canvasBlob(c, 'image/jpeg', 0.93)).arrayBuffer());
+        const k = Math.min(0.75, 14000 / Math.max(w, h)), pw = r2(w * k), ph = r2(h * k); // points; a page can't be bigger than 14400
+        const enc = new TextEncoder(), parts = [], at = [];
+        let size = 0;
+        const put = (v) => { const b = typeof v === 'string' ? enc.encode(v) : v; parts.push(b); size += b.length; };
+        const obj = (head, data) => { at.push(size); put(`${at.length} 0 obj\n${head}\n`); if (data) { put('stream\n'); put(data); put('\nendstream\n'); } put('endobj\n'); };
+        const draw = `q ${pw} 0 0 ${ph} 0 0 cm /Im Do Q`;
+        put('%PDF-1.4\n');
+        obj('<< /Type /Catalog /Pages 2 0 R >>');
+        obj('<< /Type /Pages /Kids [3 0 R] /Count 1 >>');
+        obj(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pw} ${ph}] /Contents 4 0 R /Resources << /XObject << /Im 5 0 R >> >> >>`);
+        obj(`<< /Length ${draw.length} >>`, draw);
+        obj(`<< /Type /XObject /Subtype /Image /Width ${c.width} /Height ${c.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpg.length} >>`, jpg);
+        const table = size;
+        put(`xref\n0 ${at.length + 1}\n0000000000 65535 f \n${at.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size ${at.length + 1} /Root 1 0 R >>\nstartxref\n${table}\n%%EOF\n`);
+        return new Blob(parts, { type: 'application/pdf' });
+    }
+    $('cbDownload').addEventListener('click', (e) => {
+        if (!exportNote()) return;
+        const save = (ext, make) => () => exportFile(`${exportName('collage')}.${ext}`, async () => { const r = await collageCanvas(); return r && make(r); });
+        showMenu(e.currentTarget, 'Download this collage', [
+            { label: 'Picture (.png)', icon: '🖼', run: save('png', (r) => canvasBlob(r.canvas, 'image/png')) },
+            { label: 'PDF (one page)', icon: '📄', run: save('pdf', picturePdf) }
+        ]);
+    });
+
+    /* ---- Project: Excel (a row per item) or PDF (the columns next to each other); only the items that are shown ---- */
+    // [label](address) in an item → "label (address)"
+    function pjPlainText(text) {
+        const src = String(text || '');
+        let out = '', last = 0;
+        textLinks(src).forEach((l) => { out += src.slice(last, l.start) + (fullUrl(l.label) === l.href ? l.label : `${l.label} (${l.href})`); last = l.end; });
+        return out + src.slice(last);
+    }
+    const pjOptionName = (card, f) => ((f.options || []).find((o) => o.id === (card.fields || {})[f.id]) || {}).name || '';
+    function projectExcel(name) {
+        const fields = pjAllOf('select'), boxes = pj.boxes.filter((b) => b.kind !== 'select' && b.items.length);
+        const rows = [[I18N.tr('Column'), I18N.tr('Item'), ...boxes.map((b) => b.name), ...fields.map((f) => f.name)]];
+        pj.columns.forEach((col) => col.cards.filter(pjShown).forEach((card) => rows.push([
+            col.name, pjPlainText(card.text) || I18N.tr('Untitled'),
+            ...boxes.map((b) => b.items.filter((x) => ((b.kind === 'dept' ? card.depts : card.people) || []).includes(x.id)).map((x) => x.name).join(', ')),
+            ...fields.map((f) => pjOptionName(card, f))
+        ])));
+        if (rows.length < 2) return null;
+        const letter = (i) => (i >= 26 ? letter(Math.floor(i / 26) - 1) : '') + String.fromCharCode(65 + i % 26);
+        const last = letter(rows[0].length - 1);
+        const width = (i) => (i === 1 ? 60 : Math.min(40, Math.max(14, ...rows.map((r) => r[i].length + 4))));
+        const cell = (v, x, y) => (v ? `<c r="${letter(x)}${y + 1}" s="${y ? 1 : 2}" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(v.slice(0, 32000))}</t></is></c>` : '');
+        const X = `xmlns="${OOXML}spreadsheetml/2006/main"`;
+        const tab = name.replace(/[[\]:*?/\\]+/g, ' ').slice(0, 31).replace(/^['\s]+|['\s]+$/g, '') || 'Project'; // (the rules of Excel)
+        return officeFile([
+            { name: '[Content_Types].xml', data: officeTypes('spreadsheetml', { '/xl/workbook.xml': 'sheet.main', '/xl/worksheets/sheet1.xml': 'worksheet', '/xl/styles.xml': 'styles' }) },
+            { name: '_rels/.rels', data: officeRels([['rId1', 'officeDocument', 'xl/workbook.xml']]) },
+            { name: 'xl/workbook.xml', data: `<workbook ${X} xmlns:r="${OOXML}officeDocument/2006/relationships"><sheets><sheet name="${xmlEsc(tab)}" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">'${xmlEsc(tab.replace(/'/g, "''"))}'!$A$1:$${last}$${rows.length}</definedName></definedNames></workbook>` },
+            { name: 'xl/_rels/workbook.xml.rels', data: officeRels([['rId1', 'worksheet', 'worksheets/sheet1.xml'], ['rId2', 'styles', 'styles.xml']]) },
+            // the cell looks: 0 standard, 1 an item (several lines), 2 the top row
+            { name: 'xl/styles.xml', data: `<styleSheet ${X}><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE4E1FB"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/></cellXfs></styleSheet>` },
+            { name: 'xl/worksheets/sheet1.xml', data: `<worksheet ${X}><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${
+                rows[0].map((_, i) => `<col min="${i + 1}" max="${i + 1}" width="${width(i)}" customWidth="1"/>`).join('')}</cols><sheetData>${
+                rows.map((r, y) => `<row r="${y + 1}">${r.map((v, x) => cell(v, x, y)).join('')}</row>`).join('')}</sheetData><autoFilter ref="A1:${last}${rows.length}"/><pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="landscape"/></worksheet>` }
+        ], 'spreadsheetml.sheet');
+    }
+    function projectPdf(note) {
+        const fields = pjAllOf('select');
+        const cardHtml = (card) => {
+            const depts = (card.depts || []).map(pjDept).filter(Boolean), people = (card.people || []).map(pjPerson).filter(Boolean);
+            return `<div class="card"${depts.length ? ` style="border-left:4px solid ${escapeHtml(depts[0].color)}"` : ''}><div class="t">${card.text ? linkifyText(card.text) : escapeHtml(I18N.tr('Untitled'))}</div>${
+                fields.map((f) => [f.name, pjOptionName(card, f)]).filter(([, v]) => v).map(([n, v]) => `<div class="f">${escapeHtml(n)}: <b>${escapeHtml(v)}</b></div>`).join('')}${
+                depts.map((d) => `<span class="chip" style="background:${escapeHtml(d.color)};color:${textOn(d.color)}">${escapeHtml(d.name)}</span>`).join('')}${
+                people.map((p) => `<span class="chip who">${escapeHtml(p.name)}</span>`).join('')}</div>`;
+        };
+        const root = document.createElement('div'), PER_ROW = 5; // at most five columns next to each other; the others under them
+        for (let i = 0; i < pj.columns.length; i += PER_ROW) {
+            root.insertAdjacentHTML('beforeend', `<div class="cols" style="--n:${Math.min(pj.columns.length, PER_ROW)}">${pj.columns.slice(i, i + PER_ROW).map((col) => {
+                const cards = col.cards.filter(pjShown);
+                return `<div class="col"><div class="head">${escapeHtml(col.name)} <span>${cards.length}</span></div>${cards.map(cardHtml).join('')}</div>`;
+            }).join('')}</div>`);
+        }
+        docHtmlToPdf({ title: exportTitle(note), name: exportName('project'), root, css: `
+            @page { size: A4 landscape; margin: 12mm 12mm 14mm; }
+            h1.note-title { font-size: 18pt; margin-bottom: 8pt; }
+            .cols { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 8pt; margin-bottom: 12pt; font-size: 9pt; line-height: 1.4; }
+            .head { font-weight: 700; font-size: 10.5pt; border-bottom: 2px solid #7c6ff0; padding-bottom: 3pt; margin-bottom: 5pt; break-after: avoid; } .head span { color: #888; font-weight: 400; }
+            .card { border: 1px solid #d4d4d4; border-radius: 5px; padding: 4pt 6pt; margin-bottom: 4pt; break-inside: avoid; }
+            .t { white-space: pre-wrap; } .f { color: #555; font-size: 8pt; }
+            .chip { display: inline-block; border-radius: 8px; padding: 0 5pt; margin: 2pt 3pt 0 0; font-size: 7.5pt; } .who { background: #ececf4; color: #333; }` });
+    }
+    $('pjDownload').addEventListener('click', (e) => {
+        const note = exportNote();
+        if (!note) return;
+        const run = (fn) => () => { fn(); if (pjFiltering()) toast('Only the items that are shown now are in the file (a filter is on)'); };
+        showMenu(e.currentTarget, 'Download this project', [
+            { label: 'Excel (.xlsx)', icon: '📊', run: run(() => exportFile(`${exportName('project')}.xlsx`, () => projectExcel(exportName('project')))) },
+            { label: 'PDF', icon: '📄', run: run(() => projectPdf(note)) }
+        ]);
+    });
+
+    /* ---- Transcribe: what was said, per speaker with the times, as Word, PDF or plain text ---- */
+    const MTG_NO_TEXT = 'No text yet: record a meeting (or paste audio) and let it be turned into text';
+    // the recordings with text: [{ s: session, recs }]
+    const mtgWithText = (note) => meetingRead(note).map((s) => ({ s, recs: mtgRecs(s).filter((r) => mtgSegs(r).length) })).filter((x) => x.recs.length);
+    const mtgHeading = (s) => I18N.tr(`Meeting ${mtgDay(s.start)}`);
+    const mtgAllText = (note) => mtgWithText(note).map(({ s, recs }) => `${mtgHeading(s)}\n\n${recs.map((r) => mtgPlain(s, r)).join('\n')}`).join('\n\n');
+    function meetingContent(note) {
+        const line = (s, r, g) => {
+            const sp = +g.sp || 0;
+            const who = sp ? `<b><span style="color:${MTG_COLORS[(sp - 1) % MTG_COLORS.length]}">${escapeHtml(mtgSpeakerName(s, sp))}</span></b>&nbsp; ` : '';
+            return `<p>${who}<span style="color:#777777">${mtgLen((+r.off || 0) + (+g.s || 0))}</span><br>${escapeHtml(String(g.t)).replace(/\n/g, '<br>')}</p>`;
+        };
+        const root = document.createElement('div');
+        root.innerHTML = mtgWithText(note).map(({ s, recs }) => `<h2>${escapeHtml(mtgHeading(s))}</h2>${recs.map((r) => mtgSegs(r).map((g) => line(s, r, g)).join('')).join('')}`).join('');
+        return paperReady(root);
+    }
+    $('mtgDownload').addEventListener('click', (e) => {
+        const note = exportNote();
+        if (!note) return;
+        if (!mtgWithText(note).length) { toast(MTG_NO_TEXT); return; }
+        const doc = () => ({ title: exportTitle(note), name: exportName('meeting'), root: meetingContent(note) });
+        showMenu(e.currentTarget, 'Download the text', [
+            { label: 'Word (.docx)', icon: '📝', run: () => exportWord(doc()) },
+            { label: 'PDF', icon: '📄', run: () => docHtmlToPdf(doc()) },
+            { label: 'Plain text (.txt)', icon: '📋', run: () => drvSaveBlob(new Blob([`${exportTitle(note)}\n\n${mtgAllText(note)}\n`], { type: 'text/plain;charset=utf-8' }), `${exportName('meeting')}.txt`) }
         ]);
     });
 
@@ -14722,13 +15201,9 @@ RemminStore.ready.then(async () => {
     $('mtgRedo').addEventListener('click', () => mtgUndoRedo(false));
     // ⧉ Copy: all the text of the recordings of this note
     $('mtgCopyBtn').addEventListener('click', () => {
-        const note = noteById(state.currentNoteId);
-        const sessions = note && !isPrivateLocked(note) ? meetingRead(note) : [];
-        const text = sessions.map((s) => {
-            const lines = mtgRecs(s).map((r) => mtgPlain(s, r)).filter(Boolean);
-            return lines.length ? `${I18N.tr(`Meeting ${mtgDay(s.start)}`)}\n\n${lines.join('\n')}` : '';
-        }).filter(Boolean).join('\n\n');
-        if (!text) { toast('No text yet: record a meeting (or paste audio) and let it be turned into text'); return; }
+        const note = exportNote();
+        const text = note ? mtgAllText(note) : '';
+        if (!text) { toast(MTG_NO_TEXT); return; }
         mtgCopy(text);
     });
     /* 📋 Paste (or Ctrl+V): audio files, or audio copied in Remmin, become a new recording that is turned into text */

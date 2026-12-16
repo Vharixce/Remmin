@@ -2212,8 +2212,8 @@ body.touch-dragging, body.touch-dragging * { -webkit-user-select: none !importan
 .drop-outline.inline { box-shadow: none; background: rgba(var(--primary-rgb), .25); }
 .image-tools { flex-wrap: wrap; }
 
-/* download the text (PDF / Word) */
-.text-toolbar .tool-btn.text-download { margin-left: auto; width: auto; padding: 0 10px; white-space: nowrap; align-self: stretch; min-height: 32px; flex-shrink: 0; }
+/* ⬇ Download, at the right end of the toolbar */
+.draw-toolbar .tool-btn.text-download { margin-left: auto; width: auto; padding: 0 10px; white-space: nowrap; align-self: stretch; min-height: 32px; flex-shrink: 0; }
 /* folder choice sits with the title (it does not stick to the top) */
 .editor-actions { align-items: center; flex-wrap: wrap; }
 .editor-actions .folder-select { max-width: 180px; }
@@ -3638,6 +3638,7 @@ button.dictate-agenda:hover { border-color: var(--primary); }
 #collageToolbar .draw-tools { gap: 6px; }
 #gridLineSize { width: 72px; }
 .pj-bar .tool-btn { flex-shrink: 0; white-space: nowrap; width: auto; }
+@media (max-width: 760px) { .pj-bar { flex-wrap: wrap; } }
 
 /* Collage: 🪣 and filled shapes */
 .collage-board[data-tool="fill"], .collage-board[data-tool="fill"] * { cursor: var(--bucket-cursor, copy) !important; }
@@ -3676,8 +3677,8 @@ button.dictate-agenda:hover { border-color: var(--primary); }
 @keyframes mtg-pulse { 70% { box-shadow: 0 0 0 10px rgba(239, 68, 68, 0); } 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); } }
 .mtg-status { font-size: 13px; color: var(--text-dim); line-height: 1.45; flex: 1 1 240px; }
 /* ↶ ↷ ⧉ 📋 of Transcribe: on the right of the bar */
-.mtg-tools { display: flex; gap: 6px; margin-left: auto; }
-.mtg-tools .tool-btn { font-size: 13px; font-weight: 600; width: auto; min-width: 34px; padding: 0 9px; }
+.mtg-tools { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-left: auto; }
+.mtg-tools .tool-btn { font-size: 13px; font-weight: 600; width: auto; white-space: nowrap; min-width: 34px; padding: 0 9px; }
 .mtg-tools .tool-btn:disabled, .drive-btns .tool-btn:disabled { opacity: .4; cursor: default; }
 .grid-dots { width: auto; padding: 0 9px; white-space: nowrap; }
 .mtg-stime { display: inline-flex; align-items: center; gap: 7px; color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }

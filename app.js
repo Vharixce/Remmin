@@ -1254,6 +1254,24 @@ RemminStore.ready.then(async () => {
     }
 
     const pad = (n) => String(n).padStart(2, '0');
+    // a bar that glides to its place (part: 0 .. 1) when this is called every frame; tau: how slowly, in ms (0: at once).
+    // With a transform, so the page isn't laid out again each time. Gives true while it is still on its way
+    function smoothBar(el, part, tau = 0) {
+        const to = Math.max(0, Math.min(1, part || 0)), now = performance.now();
+        const dt = Math.min(50, now - (el._barAt || now));
+        let at = tau && el._bar !== undefined ? el._bar + (to - el._bar) * (1 - Math.exp(-dt / tau)) : to;
+        if (Math.abs(to - at) < 0.0005) at = to;
+        el._bar = at; el._barAt = now;
+        el.style.transform = `scaleX(${at.toFixed(4)})`;
+        return at !== to;
+    }
+    // text that changes all the time: only touched when it really is different, without making new elements
+    function tickText(el, text) {
+        if (el._tick === text) return;
+        el._tick = text;
+        const n = el.firstChild;
+        if (n && n.nodeType === 3 && !n.nextSibling) n.data = text; else el.textContent = text;
+    }
 
     function toLocalIso(date) {
         return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
@@ -2871,10 +2889,10 @@ RemminStore.ready.then(async () => {
         }
         compressBox.hidden = false;
         compressBox.querySelector('.compress-text').textContent = text;
-        compressBox.querySelector('.compress-bar > div').style.width = '0%';
+        compressBox.querySelector('.compress-bar > div').style.transform = 'scaleX(0)';
         compressBox.querySelector('.compress-cancel').onclick = onCancel;
         return {
-            set: (f, t) => { compressBox.querySelector('.compress-bar > div').style.width = `${Math.round(Math.min(1, Math.max(0, f)) * 100)}%`; if (t) compressBox.querySelector('.compress-text').textContent = t; },
+            set: (f, t) => { compressBox.querySelector('.compress-bar > div').style.transform = `scaleX(${Math.min(1, Math.max(0, f || 0)).toFixed(3)})`; if (t) compressBox.querySelector('.compress-text').textContent = t; },
             close: () => { compressBox.hidden = true; }
         };
     }
@@ -7426,10 +7444,10 @@ RemminStore.ready.then(async () => {
     const swNow = () => sw.acc + (sw.running ? Math.max(0, Date.now() - sw.start) : 0);
     const tmLeft = () => (tm.running ? Math.max(0, tm.end - Date.now()) : tm.left);
     // 83.456 s → "01:23.45", with hours "1:02:03.45"
-    function swFmt(ms, small = false) {
+    function swFmt(ms) {
         const cs = Math.floor(ms / 10), h = Math.floor(cs / 360000), m = Math.floor(cs / 6000) % 60, s = Math.floor(cs / 100) % 60, c = cs % 100;
         const main = h ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
-        return small ? `${main}<small>.${pad(c)}</small>` : `${main}.${pad(c)}`;
+        return `${main}.${pad(c)}`;
     }
     // the timer: whole seconds, rounded up (it shows 00:01 until it really is 0): "04:59", "1:00:00"
     function tmFmt(ms) {
@@ -7562,7 +7580,7 @@ RemminStore.ready.then(async () => {
             '<button type="button" class="tab sw-mode" data-mode="stopwatch">⏱ Stopwatch</button><button type="button" class="tab sw-mode" data-mode="timer">⏲ Timer</button></div>' +
             // stopwatch
             '<div class="sw-pane sw-pane-stopwatch">' +
-            '<div class="sw-time"></div><div class="sw-lapnow"></div>' +
+            '<div class="sw-time"><span></span><small></small></div><div class="sw-lapnow"></div>' +
             '<div class="sw-btns"><button type="button" class="sw-btn sw-lap"></button><button type="button" class="sw-btn sw-go"></button></div>' +
             '<div class="sw-laps" hidden><table><tbody></tbody></table></div>' +
             '<div class="sw-foot"><button type="button" class="sw-small sw-copy" title="Copy the times (to paste in a note)">⧉ Copy times</button>' +
@@ -7599,24 +7617,27 @@ RemminStore.ready.then(async () => {
         });
         return el;
     }
-    // the numbers on screen (every frame while something runs)
+    // the numbers on screen (every frame while something runs); gives true while the bar of the timer still glides
     function swTick(m) {
         const el = m.box.querySelector('.sw');
-        if (!el) return;
+        if (!el) return false;
         if (sw.mode === 'timer') {
             const left = tmLeft();
-            el.querySelector('.tm-time').textContent = tmFmt(left);
-            el.querySelector('.tm-bar > div').style.width = `${tm.set ? Math.max(0, Math.min(100, (left / Math.max(tm.set, left)) * 100)) : 0}%`;
-            return;
+            tickText(el.querySelector('.tm-time'), tmFmt(left));
+            const bar = el.querySelector('.tm-bar');
+            return smoothBar(bar.firstElementChild, tm.set ? left / Math.max(tm.set, left) : 0, bar.hidden ? 0 : 90);
         }
         const total = swNow();
-        el.querySelector('.sw-pane-stopwatch .sw-time').innerHTML = swFmt(total, true);
+        const time = el.querySelector('.sw-pane-stopwatch .sw-time'), shown = swFmt(total);
+        tickText(time.firstElementChild, shown.slice(0, -3));
+        tickText(time.lastElementChild, shown.slice(-3));
         const last = sw.laps.length ? sw.laps[sw.laps.length - 1] : 0;
-        el.querySelector('.sw-lapnow').textContent = sw.laps.length ? `Lap ${sw.laps.length + 1} · ${swFmt(total - last)}` : '';
+        tickText(el.querySelector('.sw-lapnow'), sw.laps.length ? `Lap ${sw.laps.length + 1} · ${swFmt(total - last)}` : '');
         const cur = el.querySelector('tr.now td:nth-child(2)');
-        if (cur) cur.textContent = swFmt(total - last);
+        if (cur) tickText(cur, swFmt(total - last));
         const tot = el.querySelector('tr.now td:nth-child(3)');
-        if (tot) tot.textContent = swFmt(total);
+        if (tot) tickText(tot, swFmt(total));
+        return false;
     }
     // the buttons, the list of laps, the timer fields (when something changes)
     function swRender(m) {
@@ -7677,8 +7698,8 @@ RemminStore.ready.then(async () => {
         swRender(m);
         if (miniActive === m) showMiniCtx(m); // (Start ↔ Stop in its options)
         cancelAnimationFrame(swRaf);
-        const loop = () => { if (!(sw.running || tm.running) || swWindow() !== m) return; swTick(m); swRaf = requestAnimationFrame(loop); };
-        if (sw.running || tm.running) swRaf = requestAnimationFrame(loop);
+        const loop = () => { if (swWindow() !== m) return; const gliding = swTick(m); if (sw.running || tm.running || gliding) swRaf = requestAnimationFrame(loop); };
+        swRaf = requestAnimationFrame(loop);
     }
     // the options above the window (the same as its buttons)
     function swActions() {
@@ -8223,7 +8244,7 @@ RemminStore.ready.then(async () => {
 
     function releaseVoiceStream() {
         cancelAnimationFrame(voice.levelRaf);
-        $('voiceLevelBar').style.width = '0%';
+        smoothBar($('voiceLevelBar'), 0);
         try { voice.source && voice.source.disconnect(); } catch (_) {}
         voice.source = null;
         voice.analyser = null;
@@ -8331,7 +8352,7 @@ RemminStore.ready.then(async () => {
                 voice.analyser.getByteTimeDomainData(data);
                 let peak = 0;
                 for (let i = 0; i < data.length; i++) peak = Math.max(peak, Math.abs(data[i] - 128));
-                $('voiceLevelBar').style.width = `${Math.min(100, (peak / 128) * 160)}%`;
+                smoothBar($('voiceLevelBar'), (peak / 128) * 1.6, 70);
                 voice.levelRaf = requestAnimationFrame(tick);
             };
             tick();
@@ -21556,7 +21577,7 @@ RemminStore.ready.then(async () => {
         if (dict.ctx) { dict.ctx.close().catch(() => {}); dict.ctx = null; }
         if (dict.stream) { dict.stream.getTracks().forEach((t) => t.stop()); dict.stream = null; }
         dict.recorder = null;
-        $('dictateLevelBar').style.width = '0';
+        smoothBar($('dictateLevelBar'), 0);
     }
     // cancel: throw the recording away (closing the window)
     function stopDictate(cancel = false) {
@@ -21615,7 +21636,7 @@ RemminStore.ready.then(async () => {
                 dict.analyser.getByteTimeDomainData(buf);
                 let peak = 0;
                 for (let i = 0; i < buf.length; i++) peak = Math.max(peak, Math.abs(buf[i] - 128));
-                $('dictateLevelBar').style.width = `${Math.min(100, peak / 128 * 160)}%`;
+                smoothBar($('dictateLevelBar'), (peak / 128) * 1.6, 70);
                 dict.raf = requestAnimationFrame(tick);
             };
             tick();

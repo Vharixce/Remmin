@@ -14409,13 +14409,22 @@ RemminStore.ready.then(async () => {
         try { e.dataTransfer.setData(DRV_TYPE, row.dataset.id); } catch (_) { /* touch drag */ }
         $('driveList').querySelectorAll('.drive-item').forEach((r) => { if (drv.drag.ids.has(r.dataset.id)) r.classList.add('dragging'); });
     });
-    document.addEventListener('dragend', () => {
-        if (!drv.drag) return;
+    const drvEndDrag = () => {
         drv.drag = null;
         driveBoard.querySelectorAll('.dragging').forEach((el) => el.classList.remove('dragging'));
         drvClear();
-    });
+    };
+    document.addEventListener('dragend', () => { if (drv.drag) drvEndDrag(); });
+    /* A drag of our own carries DRV_TYPE. Files that come in without it (from the computer or a website) are never
+     * ours: a drv.drag still set then is left over from a drag whose dragend never came (its row was redrawn during
+     * the drag, e.g. by a sync), and it used to block every later drop of files / web pictures on the Workspace. */
+    const drvDropStale = (e) => {
+        if (!drv.drag) return;
+        const types = Array.from(e.dataTransfer ? e.dataTransfer.types || [] : []);
+        if (types.includes('Files') && !types.includes(DRV_TYPE)) drvEndDrag();
+    };
     driveBoard.addEventListener('dragover', (e) => {
+        drvDropStale(e);
         const files = drvHasFiles(e);
         if (!files && !drv.drag) return;
         const t = drvTarget(e);
@@ -14430,6 +14439,7 @@ RemminStore.ready.then(async () => {
         if (!e.relatedTarget || !driveBoard.contains(e.relatedTarget)) drvClear();
     });
     driveBoard.addEventListener('drop', (e) => {
+        drvDropStale(e);
         const t = drvTarget(e);
         const target = t ? (t.dataset.kind === 'folder' ? t.dataset.id : t.dataset.folder || null) : drv.cwd;
         drvClear();

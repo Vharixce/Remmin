@@ -2716,6 +2716,35 @@ RemminStore.ready.then(async () => {
         const get = (type) => { try { return e.dataTransfer.getData(type) || ''; } catch (_) { return ''; } };
         return /^\s*(https?|data|blob):/im.test(`${get('text/uri-list')}\n${get('text/x-moz-url')}`) || /<img\b/i.test(get('text/html'));
     }
+    /* A picture dragged from a website does not always come with the file itself: Firefox, and a drag from one browser
+     * into another, only hand over its web address. → the addresses to try, the picture's own (<img src>) first */
+    function webPicUrls(e) {
+        const get = (type) => { try { return e.dataTransfer.getData(type) || ''; } catch (_) { return ''; } };
+        const urls = [];
+        const html = get('text/html');
+        if (html) new DOMParser().parseFromString(html, 'text/html').querySelectorAll('img[src]').forEach((img) => urls.push(img.getAttribute('src').trim()));
+        get('text/uri-list').split(/\r?\n/).forEach((l) => { if (l.trim() && !l.startsWith('#')) urls.push(l.trim()); });
+        urls.push(get('text/x-moz-url').split(/\r?\n/)[0].trim());
+        return [...new Set(urls.filter((u) => /^(https?|data):/i.test(u)))];
+    }
+    // → { file }: the picture at one of these addresses, or { blocked }: no picture (blocked: a website did not let us fetch it)
+    async function fetchWebPicture(urls) {
+        let blocked = false;
+        for (const url of urls) {
+            try {
+                const res = await fetch(url, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer' });
+                if (!res.ok) continue;
+                const blob = await res.blob();
+                if (!/^image\//i.test(blob.type)) continue; // (a link to a page, not a picture)
+                let name = '';
+                if (!/^data:/i.test(url)) { try { name = decodeURIComponent(new URL(url).pathname.split('/').pop() || ''); } catch (_) { /* no name */ } }
+                const ext = blob.type.split('/')[1].split(/[;+]/)[0].replace('jpeg', 'jpg');
+                if (!PIC_EXT_RE.test(name)) name = `${name.replace(/\.[^.]*$/, '') || 'picture'}.${ext}`;
+                return { file: new File([blob], name, { type: blob.type }) };
+            } catch (_) { blocked = true; /* blocked by the website (CORS) or offline */ }
+        }
+        return { file: null, blocked };
+    }
     function oneWebPicture(files) {
         const pics = files.filter(isPicFile);
         if (pics.length < 2) return files;
@@ -14392,7 +14421,10 @@ RemminStore.ready.then(async () => {
     // drag & drop: files from the computer to upload; items onto a folder to move them
     const DRV_TYPE = 'application/x-remmin-drive';
     const driveBoard = $('driveBoard');
-    const drvHasFiles = (e) => Array.from(e.dataTransfer ? e.dataTransfer.types || [] : []).includes('Files');
+    const drvTypes = (e) => Array.from(e.dataTransfer ? e.dataTransfer.types || [] : []);
+    const drvHasFiles = (e) => drvTypes(e).includes('Files');
+    // files, or a picture from a website that only comes as its address (see webPicUrls): not a drag of our own
+    const drvIncoming = (e) => { const ty = drvTypes(e); return !ty.includes(DRV_TYPE) && ['Files', 'text/uri-list', 'text/html'].some((x) => ty.includes(x)); };
     const drvTarget = (e) => e.target.closest && e.target.closest('.drive-item.is-folder, .drive-crumb');
     const drvClear = () => {
         driveBoard.classList.remove('drop-files');
@@ -14415,17 +14447,13 @@ RemminStore.ready.then(async () => {
         drvClear();
     };
     document.addEventListener('dragend', () => { if (drv.drag) drvEndDrag(); });
-    /* A drag of our own carries DRV_TYPE. Files that come in without it (from the computer or a website) are never
-     * ours: a drv.drag still set then is left over from a drag whose dragend never came (its row was redrawn during
-     * the drag, e.g. by a sync), and it used to block every later drop of files / web pictures on the Workspace. */
-    const drvDropStale = (e) => {
-        if (!drv.drag) return;
-        const types = Array.from(e.dataTransfer ? e.dataTransfer.types || [] : []);
-        if (types.includes('Files') && !types.includes(DRV_TYPE)) drvEndDrag();
-    };
+    /* A drag of our own carries DRV_TYPE. Files or web pictures that come in without it are never ours: a drv.drag
+     * still set then is left over from a drag whose dragend never came (its row was redrawn during the drag, e.g. by
+     * a sync), and it used to block every later drop of files / web pictures on the Workspace. */
+    const drvDropStale = (e) => { if (drv.drag && drvIncoming(e)) drvEndDrag(); };
     driveBoard.addEventListener('dragover', (e) => {
         drvDropStale(e);
-        const files = drvHasFiles(e);
+        const files = drvIncoming(e);
         if (!files && !drv.drag) return;
         const t = drvTarget(e);
         if (drv.drag && (!t || drv.drag.ids.has(t.dataset.id))) { drvClear(); return; }
@@ -14450,9 +14478,20 @@ RemminStore.ready.then(async () => {
             if (t) driveMoveMany(items, target);
             return;
         }
-        if (!drvHasFiles(e)) return;
+        if (!drvIncoming(e)) return;
         e.preventDefault();
         if (!drvNote()) return;
+        // a picture from a website that came without its file (Firefox, or from another browser): fetch it
+        if (!drvHasFiles(e)) {
+            const urls = webPicUrls(e);
+            if (!urls.length) return; // (a bit of text or a link to a page: nothing to upload)
+            fetchWebPicture(urls).then(({ file, blocked }) => {
+                if (file) driveUpload([{ file, dirs: [] }], target);
+                else if (blocked) toast('This website does not let Remmin fetch the picture. Right-click it → Copy image, then press Ctrl+V here (or save it and drop the file)');
+                else toast('No picture in what was dropped');
+            });
+            return;
+        }
         // a picture from a website: one file of it (see oneWebPicture)
         if (isWebDrop(e)) { driveUpload(droppedFiles(e).map((file) => ({ file, dirs: [] })), target); return; }
         // read the folders right away (the browser forgets them after the drop)

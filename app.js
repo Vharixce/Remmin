@@ -2867,26 +2867,173 @@ RemminStore.ready.then(async () => {
         }
         return new Blob(parts, { type: mime });
     }
-    // a playable address for a media file (made once per file; the file itself stays on the disk)
-    const mediaUrls = new Map(); // id → { url, len }
+    /* A playable address for a media file (made once per file).
+     * It is made from a copy of the file in the browser's own memory, not from the stored file itself: a video played
+     * straight from IndexedDB (or, right after it was added, from the file on your disk) stopped loading halfway when
+     * that file could no longer be read (the disk copy changed or was moved, IndexedDB rewrote it…): it froze, and a part
+     * of it never loaded. Only very big files, or when many are open at once, are still played from the disk. */
+    const mediaUrls = new Map(); // id → { url, len, mem (bytes in memory, 0: from the disk), used }
+    const mediaUrlLoading = new Map(); // "id:len" → Promise<url> (two players of the same file read it once)
+    const MEDIA_MEM_ONE = 200 * 1048576; // bigger files are played from the disk
+    const mediaMemMax = () => (isMobile() ? 150 : 400) * 1048576; // all copies together
     async function mediaUrl(ref) {
         const meta = mediaMeta(ref);
         if (!meta) throw new Error('missing');
         const ready = mediaUrlNow(ref);
         if (ready) return ready;
+        const id = ref.slice(6), key = `${id}:${meta.length}`;
+        if (!mediaUrlLoading.has(key)) mediaUrlLoading.set(key, makeMediaUrl(ref, id, meta).finally(() => mediaUrlLoading.delete(key)));
+        return mediaUrlLoading.get(key);
+    }
+    async function makeMediaUrl(ref, id, meta) {
         const blob = await mediaBlob(ref);
-        const id = ref.slice(6);
+        const play = await playableBlob(blob, mediaMime(ref));
         const again = mediaUrls.get(id);
         if (again && again.len === meta.length) return again.url;
         if (again) URL.revokeObjectURL(again.url);
-        const url = URL.createObjectURL(blob);
-        mediaUrls.set(id, { url, len: meta.length });
+        const url = URL.createObjectURL(play);
+        mediaUrls.set(id, { url, len: meta.length, mem: play === blob ? 0 : play.size, used: Date.now() });
         return url;
+    }
+    // the file as a Blob in the browser's memory (a WebM recorded in a browser gets its length written in); the file
+    // itself when it is too big, there is no room, or it cannot be read
+    async function playableBlob(blob, mime) {
+        if (!blob.size || blob.size > MEDIA_MEM_ONE || !mediaMemRoom(blob.size)) return blob;
+        let buf;
+        try { buf = await blob.arrayBuffer(); } catch (_) { return blob; }
+        let fixed = null;
+        try { fixed = webmWithDuration(buf); } catch (_) { /* played as it is */ }
+        return new Blob([fixed || buf], { type: blob.type || mime || '' });
+    }
+    // is a media address still used by a player? (then it is not let go)
+    function mediaUrlInUse(url) {
+        for (const el of document.querySelectorAll('video, audio, img, source')) if (el.getAttribute('src') === url || el.currentSrc === url) return true;
+        try { for (const v of drawVideoCache.values()) if (v.getAttribute('src') === url) return true; } catch (_) { /* not there yet */ }
+        try { if (med && med.url === url) return true; } catch (_) { /* not there yet */ }
+        return false;
+    }
+    // room for one more copy in memory: the copies used longest ago that no player uses are let go
+    function mediaMemRoom(need) {
+        const max = mediaMemMax();
+        let total = 0;
+        mediaUrls.forEach((c) => { total += c.mem || 0; });
+        if (total + need <= max) return true;
+        const old = [...mediaUrls.entries()].filter(([, c]) => c.mem).sort((a, b) => a[1].used - b[1].used);
+        for (const [id, c] of old) {
+            if (mediaUrlInUse(c.url)) continue;
+            URL.revokeObjectURL(c.url);
+            mediaUrls.delete(id);
+            total -= c.mem;
+            if (total + need <= max) return true;
+        }
+        return false;
+    }
+    /* A WebM recorded in a browser (compressed, edited, filmed) has no length in it: the player shows "Infinity", can't
+     * jump in it and often stops loading. The length is found from its last frame and written in (a new ArrayBuffer;
+     * null when it is no such WebM, or it already has its length). */
+    function webmWithDuration(buf) {
+        const b = new Uint8Array(buf), n = b.length;
+        if (n < 64 || b[0] !== 0x1a || b[1] !== 0x45 || b[2] !== 0xdf || b[3] !== 0xa3) return null;
+        const vlen = (x) => { for (let i = 0; i < 8; i++) if (x & (0x80 >> i)) return i + 1; return 0; };
+        const uint = (p, len) => { let v = 0; for (let i = 0; i < len; i++) v = v * 256 + b[p + i]; return v; };
+        // an element at p: { id, start, data (where its content starts), size (-1: unknown) }, or null
+        const head = (p) => {
+            if (p >= n) return null;
+            const il = vlen(b[p]);
+            if (!il || il > 4 || p + il >= n) return null;
+            const sp = p + il, sl = vlen(b[sp]);
+            if (!sl || sp + sl > n) return null;
+            let size = b[sp] & (0xff >> sl), unknown = size === (0xff >> sl);
+            for (let i = 1; i < sl; i++) { size = size * 256 + b[sp + i]; if (b[sp + i] !== 0xff) unknown = false; }
+            return { id: uint(p, il), start: p, sizeLen: sl, data: sp + sl, size: unknown ? -1 : size };
+        };
+        const ebml = head(0);
+        if (!ebml || ebml.size < 0) return null;
+        const seg = head(ebml.data + ebml.size);
+        if (!seg || seg.id !== 0x18538067) return null;
+        const segEnd = seg.size < 0 ? n : Math.min(n, seg.data + seg.size);
+        const LEVEL1 = [0x114d9b74, 0x1549a966, 0x1654ae6b, 0x1f43b675, 0x1c53bb6b, 0x1254c367, 0x1043a770, 0x1941a469];
+        let info = null, last = 0;
+        // the end of a (Simple)Block in a cluster with time tc
+        const block = (e, tc, extra) => {
+            const tl = vlen(b[e.data]);
+            if (!tl || e.data + tl + 2 > n) return;
+            const rel = (b[e.data + tl] << 24 >> 16) | b[e.data + tl + 1]; // (signed 16 bits)
+            last = Math.max(last, tc + rel + extra);
+        };
+        // the frames of a cluster, from p to end (end null: its size is unknown, it ends where the next level-1 element starts)
+        const cluster = (p, end) => {
+            let tc = 0;
+            while (p < (end == null ? segEnd : end)) {
+                const e = head(p);
+                if (!e || (end == null && LEVEL1.includes(e.id))) return p;
+                if (e.size < 0 || e.data + e.size > n) return n;
+                if (e.id === 0xe7) tc = uint(e.data, e.size);
+                else if (e.id === 0xa3) block(e, tc, 0);
+                else if (e.id === 0xa0) { // BlockGroup: a Block, maybe with its BlockDuration
+                    let q = e.data, blk = null, dur = 0;
+                    while (q < e.data + e.size) {
+                        const c = head(q);
+                        if (!c || c.size < 0) break;
+                        if (c.id === 0xa1) blk = c; else if (c.id === 0x9b) dur = uint(c.data, c.size);
+                        q = c.data + c.size;
+                    }
+                    if (blk) block(blk, tc, dur);
+                }
+                p = e.data + e.size;
+            }
+            return p;
+        };
+        let p = seg.data;
+        while (p < segEnd) {
+            const e = head(p);
+            if (!e) break;
+            // the places in SeekHead / Cues would be wrong after the length is put in (and such a file has one anyway)
+            if (e.id === 0x114d9b74 || e.id === 0x1c53bb6b) return null;
+            if (e.id === 0x1549a966) {
+                if (e.size < 0) return null;
+                info = e;
+                for (let q = e.data; q < e.data + e.size;) {
+                    const c = head(q);
+                    if (!c || c.size < 0) return null;
+                    if (c.id === 0x4489) return null; // it has its length
+                    q = c.data + c.size;
+                }
+            }
+            if (e.id === 0x1f43b675) { p = cluster(e.data, e.size < 0 ? null : Math.min(n, e.data + e.size)); continue; }
+            if (e.size < 0) break;
+            p = e.data + e.size;
+        }
+        if (!info || last <= 0) return null;
+        // the Duration element (a float, in TimecodeScale units: the unit the frame times are in too)
+        const durEl = new Uint8Array(11);
+        durEl.set([0x44, 0x89, 0x88]);
+        new DataView(durEl.buffer).setFloat64(3, last);
+        // Info gets an 8-byte size (room for the longer content); a Segment with a known size grows as much
+        const infoHead = new Uint8Array(12);
+        infoHead.set([0x15, 0x49, 0xa9, 0x66, 0x01]);
+        const sizeBytes = (v, into, at) => { for (let i = 6; i >= 0; i--) { into[at + i] = v % 256; v = Math.floor(v / 256); } };
+        sizeBytes(info.size + 11, infoHead, 5);
+        const grow = 12 - (info.data - info.start) + 11;
+        const parts = [];
+        if (seg.size >= 0) {
+            const segHead = new Uint8Array(12);
+            segHead.set([0x18, 0x53, 0x80, 0x67, 0x01]);
+            sizeBytes(seg.size + grow, segHead, 5);
+            parts.push(b.subarray(0, seg.start), segHead, b.subarray(seg.data, info.start));
+        } else parts.push(b.subarray(0, info.start));
+        parts.push(infoHead, b.subarray(info.data, info.data + info.size), durEl, b.subarray(info.data + info.size));
+        const out = new Uint8Array(parts.reduce((s, x) => s + x.length, 0));
+        let at = 0;
+        parts.forEach((x) => { out.set(x, at); at += x.length; });
+        return out.buffer;
     }
     // the address when it was made before ('' otherwise): a phone only plays sound right in the tap
     function mediaUrlNow(ref) {
         const meta = mediaMeta(ref), c = meta && mediaUrls.get(ref.slice(6));
-        return c && c.len === meta.length ? c.url : '';
+        if (!c || c.len !== meta.length) return '';
+        c.used = Date.now();
+        return c.url;
     }
     // a video's data changed (compressed / synced): reload every player of it
     function refreshMediaPlayers(id) {
@@ -7261,8 +7408,18 @@ RemminStore.ready.then(async () => {
             kind: m.kind, src, name: m.name || '', ...(m.html ? { html: true } : {}), ...(m.nav ? { nav: m.nav, navAt: m.navAt } : {}),
             x: Math.round(parseFloat(b.style.left) || 0), y: Math.round(parseFloat(b.style.top) || 0), w: Math.round(b.offsetWidth),
             ...(m.kind === 'text' ? { h: Math.round(body.offsetHeight), font: parseFloat(view && view.style.fontSize) || 0, scroll: view ? Math.round(view.scrollTop) : 0 } : {}),
-            ...(md ? { t: Math.round((md.currentTime || 0) * 10) / 10, loop: !!md.loop, vol: md.volume, muted: !!md.muted } : {})
+            ...(md ? { t: Math.round((md.currentTime || 0) * 10) / 10, loop: !!md.loop, vol: md.volume, muted: !!md.muted } : {}),
+            ...(m.keep && Object.keys(m.keep).length ? { keep: m.keep } : {})
         };
+    }
+    // loop / volume / sound remembered for a mini window (from a saved window: only valid values)
+    function miniKeepValid(k) {
+        const out = {};
+        if (!k || typeof k !== 'object') return out;
+        if (typeof k.loop === 'boolean') out.loop = k.loop;
+        if (typeof k.volume === 'number' && k.volume >= 0 && k.volume <= 1) out.volume = k.volume;
+        if (typeof k.muted === 'boolean') out.muted = k.muted;
+        return out;
     }
     function saveOpenMinis(now) {
         if (minisRestoring) return;
@@ -7293,7 +7450,7 @@ RemminStore.ready.then(async () => {
                         : e.kind === 'audio' ? isVoiceSrc(e.src)
                             : e.kind === 'picture' ? isMediaRef(e.src) || isPicToken(e.src) || /^data:image\/[\w.+-]+;base64,/i.test(e.src) || /^https:\/\//i.test(e.src) : false;
                 if (!ok) continue;
-                try { await openMiniPlayer(e.kind, e.src, { name: typeof e.name === 'string' ? e.name.slice(0, 200) : '', html: !!e.html, loop: !!e.loop, volume: e.vol, nav: e.nav, navAt: e.navAt, restore: e }); } catch (_) { /* skip it */ }
+                try { await openMiniPlayer(e.kind, e.src, { name: typeof e.name === 'string' ? e.name.slice(0, 200) : '', html: !!e.html, loop: !!e.loop, volume: e.vol, nav: e.nav, navAt: e.navAt, restore: e, keep: e.keep }); } catch (_) { /* skip it */ }
             }
         } finally { minisRestoring = false; }
         saveOpenMinis(); // (without the ones that could not come back, e.g. a file deleted on another device)
@@ -7868,7 +8025,9 @@ RemminStore.ready.then(async () => {
             if (f) { f.removeAttribute('loading'); f.setAttribute('allow', `${f.getAttribute('allow')}; autoplay`); }
         }
         const m = { box, media, kind, src, ref, name: opts.name || '', html: !!opts.html, nav, navAt: Math.max(0, navAt),
-            file: opts.file || (kind === 'text' ? { src, name: opts.name || 'Text' } : null) };
+            file: opts.file || (kind === 'text' ? { src, name: opts.name || 'Text' } : null),
+            // loop / volume / sound set in this window: they stay when ← → goes to the next video / audio here
+            keep: miniKeepValid(opts.keep) };
         if (old && !minis.includes(old)) old = null; // (closed in the meantime)
         if (old) { // the next / previous one: in the same place, the same size (as big as the screen too, if that one was)
             m.replacing = old;
@@ -7882,11 +8041,21 @@ RemminStore.ready.then(async () => {
         }
         if (media) {
             media.controls = true;
-            media.loop = !!opts.loop;
+            const keep = m.keep;
+            media.loop = keep.loop != null ? keep.loop : !!opts.loop;
             media._defVol = true; // its own volume (not the default of the page-wide listener)
-            media.volume = opts.volume != null && Number.isFinite(opts.volume) ? Math.max(0, Math.min(1, opts.volume)) : DEF_VOL / 100;
+            media.volume = keep.volume != null ? keep.volume : opts.volume != null && Number.isFinite(opts.volume) ? Math.max(0, Math.min(1, opts.volume)) : DEF_VOL / 100;
             body.appendChild(media);
-            if (r && r.muted) media.muted = true;
+            if (keep.muted != null ? keep.muted : r && r.muted) media.muted = true;
+            // what you change here is remembered for this window (also a change back: from then on it is yours)
+            const vol0 = media.volume, muted0 = media.muted;
+            media.addEventListener('volumechange', () => {
+                if (keep.volume != null || media.volume !== vol0) keep.volume = media.volume;
+                if (keep.muted != null || media.muted !== muted0) keep.muted = media.muted;
+                saveOpenMinis();
+            });
+            // (the loop: from the menu, or the browser's own right-click menu)
+            new MutationObserver(() => { keep.loop = media.loop; saveOpenMinis(); }).observe(media, { attributes: true, attributeFilter: ['loop'] });
             const start = () => {
                 if (m.closed || m.stepping) return; // (closed, or already going to the next one, before it had loaded)
                 const at = r ? Number(r.t) || 0 : from;
@@ -8075,7 +8244,7 @@ RemminStore.ready.then(async () => {
         const frame = m.box.querySelector('.mini-body iframe');
         const frameSrc = frame && frame.getAttribute('src');
         if (frame) frame.setAttribute('src', 'about:blank');
-        const nm = await openMiniPlayer(next.kind, next.src, { name: next.name, loop: next.loop, volume: next.volume, nav: m.nav, navAt: j, replace: m });
+        const nm = await openMiniPlayer(next.kind, next.src, { name: next.name, loop: next.loop, volume: next.volume, nav: m.nav, navAt: j, replace: m, keep: m.keep });
         if (!nm) { // (could not open it: this one stays)
             m.stepping = false;
             if (!minis.includes(m)) return;

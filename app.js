@@ -17658,8 +17658,8 @@ RemminStore.ready.then(async () => {
     const pjColW = (col) => (Number.isFinite(col.w) && col.w > 0 ? Math.round(Math.max(PJ_COL_MIN, Math.min(PJ_COL_MAX, col.w))) : 0);
     /* ---- the name of a column again further down, so you see at every height which column it is:
      * - between the items (never over one): after every third item (3|4, 6|7 …), in a gap of its own
-     * - below the last item: every 5 cm, below the column too, down to the bottom of the board ---- */
-    const PJ_MARK_STEP = 189; // 5 cm (96 px per inch)
+     * - below the last item: every 10 cm, below the column too, down to the bottom of the board ---- */
+    const PJ_MARK_STEP = 378; // 10 cm (96 px per inch)
     const PJ_GAP_EVERY = 3;
     function pjCardsHtml(col) {
         const shown = col.cards.filter(pjShown);

@@ -4895,6 +4895,42 @@ RemminStore.ready.then(async () => {
             if (after) after();
         }, 0);
     }
+    /* • List / 1. List: the browser's own command, but the cursor (or what is selected) stays on the same text.
+     * The browser puts the cursor at the start of the line, so Enter then made an empty item above it and what you
+     * typed went in front of the text. An invisible letter marks the place during the command. */
+    const LIST_MARK = '\u2063';
+    function listCommand(root, cmd) {
+        const sel = window.getSelection();
+        if (!sel.rangeCount || !root.contains(sel.anchorNode)) { document.execCommand(cmd, false, null); return; }
+        const r = sel.getRangeAt(0);
+        const mark = (atEnd) => { const x = r.cloneRange(); x.collapse(!atEnd); const n = document.createTextNode(LIST_MARK); x.insertNode(n); return n; };
+        const endMark = r.collapsed ? null : mark(true);
+        const startMark = mark(false);
+        const nr = document.createRange();
+        nr.setStartAfter(startMark);
+        if (endMark) nr.setEndBefore(endMark); else nr.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(nr);
+        document.execCommand(cmd, false, null);
+        // the marks, wherever the command put them: the cursor / selection goes there, the marks go
+        const found = [];
+        const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+            for (let i = n.data.indexOf(LIST_MARK); i >= 0; i = n.data.indexOf(LIST_MARK, i + 1)) found.push([n, i]);
+        }
+        if (!found.length) return;
+        const [s, e] = [found[0], found.length > 1 ? found[found.length - 1] : null];
+        if (e) e[0].deleteData(e[1], 1);
+        s[0].deleteData(s[1], 1);
+        found.slice(1, -1).forEach(([n]) => { n.data = n.data.split(LIST_MARK).join(''); }); // (never more than two)
+        const back = document.createRange();
+        back.setStart(s[0], s[1]);
+        if (e) back.setEnd(e[0], e[0] === s[0] ? e[1] - 1 : e[1]); else back.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(back);
+    }
+    const isListCmd = (cmd) => cmd === 'insertUnorderedList' || cmd === 'insertOrderedList';
+
     editorEl.addEventListener('keydown', (e) => keepHeadingOnEnter(e, editorEl, () => { markTextChanged(); updateToolbarState(); }));
     editorEl.addEventListener('keydown', (e) => {
         if ((e.ctrlKey || e.metaKey) && e.altKey && e.key === '2') { e.preventDefault(); toggleHeading(); }
@@ -5827,7 +5863,7 @@ RemminStore.ready.then(async () => {
         if (cmd) {
             if (!noteById(state.currentNoteId)) return;
             editorEl.focus();
-            document.execCommand(cmd.dataset.cmd, false, null);
+            if (isListCmd(cmd.dataset.cmd)) listCommand(editorEl, cmd.dataset.cmd); else document.execCommand(cmd.dataset.cmd, false, null);
             markTextChanged();
             updateToolbarState();
             return;
@@ -17621,10 +17657,10 @@ RemminStore.ready.then(async () => {
     const PJ_COL_MIN = 180, PJ_COL_MAX = 900;
     const pjColW = (col) => (Number.isFinite(col.w) && col.w > 0 ? Math.round(Math.max(PJ_COL_MIN, Math.min(PJ_COL_MAX, col.w))) : 0);
     /* ---- the name of a column again further down, so you see at every height which column it is:
-     * - between the items (never over one): after every second item (2|3, 4|5 …), in a gap of its own
-     * - below the last item: every 5 cm, down to the bottom of the board (every column is as tall as the tallest) ---- */
+     * - between the items (never over one): after every third item (3|4, 6|7 …), in a gap of its own
+     * - below the last item: every 5 cm, below the column too, down to the bottom of the board ---- */
     const PJ_MARK_STEP = 189; // 5 cm (96 px per inch)
-    const PJ_GAP_EVERY = 2;
+    const PJ_GAP_EVERY = 3;
     function pjCardsHtml(col) {
         const shown = col.cards.filter(pjShown);
         const mark = `<div class="pj-gap-mark" aria-hidden="true" translate="no"><span>${escapeHtml(col.name)}</span></div>`;
@@ -17635,7 +17671,9 @@ RemminStore.ready.then(async () => {
         const add = colEl.querySelector('.pj-add-card');
         if (!box || !add) return;
         const name = colEl.dataset.name || '';
-        const h = colEl.clientHeight, from = add.offsetTop + add.offsetHeight;
+        // (the column ends below its last item; the names go on below it, to the bottom of the board)
+        const h = Math.max(colEl.clientHeight, pjCols.getBoundingClientRect().bottom - colEl.getBoundingClientRect().top - 12);
+        const from = add.offsetTop + add.offsetHeight;
         const tops = [];
         for (let y = from + 50; y <= h - 16; y += PJ_MARK_STEP) tops.push(Math.round(y));
         const key = `${name}|${tops.join(',')}`;
@@ -17644,13 +17682,17 @@ RemminStore.ready.then(async () => {
         box.innerHTML = tops.map((y) => `<span class="pj-col-mark" style="top:${y}px">${escapeHtml(name)}</span>`).join('');
     }
     // (the column, and its items: an item that grows while you type moves where the empty part starts)
+    // (the board too: a taller column elsewhere makes the room below this one longer)
     const pjMarksRO = window.ResizeObserver ? new ResizeObserver((list) => list.forEach((x) => {
-        const col = x.target.isConnected && x.target.closest('.pj-col');
+        if (!x.target.isConnected) return;
+        if (x.target === pjCols) { pjCols.querySelectorAll('.pj-col').forEach(pjMarksFor); return; }
+        const col = x.target.closest('.pj-col');
         if (col) pjMarksFor(col);
     })) : null;
     function pjWatchMarks() {
         if (!pjMarksRO) return;
         pjMarksRO.disconnect();
+        pjMarksRO.observe(pjCols);
         pjCols.querySelectorAll('.pj-col, .pj-col > .pj-cards').forEach((c) => pjMarksRO.observe(c));
     }
 
@@ -19292,7 +19334,11 @@ RemminStore.ready.then(async () => {
             return;
         }
         const cmd = e.target.closest('[data-cb-cmd]');
-        if (cmd) { cbFormat(() => document.execCommand(cmd.dataset.cbCmd, false, null)); return; }
+        if (cmd) {
+            const c = cmd.dataset.cbCmd;
+            cbFormat((t) => { if (isListCmd(c)) listCommand(t, c); else document.execCommand(c, false, null); });
+            return;
+        }
         const tc = e.target.closest('[data-cb-text-color]');
         if (tc) { cbFormat((t) => cbTextColor(t, tc.dataset.cbTextColor)); return; }
         const col = e.target.closest('[data-cb-color]');

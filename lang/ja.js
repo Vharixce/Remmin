@@ -1781,5 +1781,15 @@ I18N.add('ja', {
     "The AI voice did not work: {0}. The browser voice reads on.": "AI 音声が使えませんでした：{0}。ブラウザの音声で続けます。",
     "The AI voice did not work. The browser voice reads on.": "AI 音声が使えませんでした。ブラウザの音声で続けます。",
     "This browser could not read it aloud ({0}). Press ▶ to try again, or choose the AI voice.": "このブラウザでは読み上げできませんでした（{0}）。▶ を押して再試行するか、AI 音声を選んでください。",
-    "This browser could not read it aloud. Press ▶ to try again, or choose the AI voice.": "このブラウザでは読み上げできませんでした。▶ を押して再試行するか、AI 音声を選んでください。"
+    "This browser could not read it aloud. Press ▶ to try again, or choose the AI voice.": "このブラウザでは読み上げできませんでした。▶ を押して再試行するか、AI 音声を選んでください。",
+    "Type to change this file": "入力するとこのファイルを変更できます",
+    "Type to change this page": "入力するとこのページを変更できます",
+    "Ctrl+click opens a link": "Ctrl+クリックでリンクを開く",
+    "Saved": "保存しました",
+    "This file is not in a Workspace any more: the change could not be saved": "このファイルはもうワークスペースにありません：変更を保存できませんでした",
+    "Add Tab ›": "タブを追加 ›",
+    "Upload files": "ファイルをアップロード",
+    "Download All (.zip)": "すべてダウンロード (.zip)",
+    "Drag to make this column wider or narrower": "ドラッグしてこの列の幅を変更",
+    "double-click: back to the standard width": "ダブルクリック：標準の幅に戻す"
 });

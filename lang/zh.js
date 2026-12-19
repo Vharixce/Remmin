@@ -1781,5 +1781,15 @@ I18N.add('zh', {
     "The AI voice did not work: {0}. The browser voice reads on.": "AI 语音无法使用：{0}。浏览器语音继续朗读。",
     "The AI voice did not work. The browser voice reads on.": "AI 语音无法使用。浏览器语音继续朗读。",
     "This browser could not read it aloud ({0}). Press ▶ to try again, or choose the AI voice.": "此浏览器无法朗读（{0}）。按 ▶ 重试，或选择 AI 语音。",
-    "This browser could not read it aloud. Press ▶ to try again, or choose the AI voice.": "此浏览器无法朗读。按 ▶ 重试，或选择 AI 语音。"
+    "This browser could not read it aloud. Press ▶ to try again, or choose the AI voice.": "此浏览器无法朗读。按 ▶ 重试，或选择 AI 语音。",
+    "Type to change this file": "输入即可修改此文件",
+    "Type to change this page": "输入即可修改此页面",
+    "Ctrl+click opens a link": "Ctrl+点击打开链接",
+    "Saved": "已保存",
+    "This file is not in a Workspace any more: the change could not be saved": "此文件已不在工作区中：无法保存更改",
+    "Add Tab ›": "添加标签页 ›",
+    "Upload files": "上传文件",
+    "Download All (.zip)": "全部下载 (.zip)",
+    "Drag to make this column wider or narrower": "拖动可加宽或缩窄此列",
+    "double-click: back to the standard width": "双击：恢复标准宽度"
 });

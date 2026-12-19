@@ -1781,5 +1781,15 @@ I18N.add('ko', {
     "The AI voice did not work: {0}. The browser voice reads on.": "AI 음성이 작동하지 않았습니다: {0}. 브라우저 음성으로 계속 읽습니다.",
     "The AI voice did not work. The browser voice reads on.": "AI 음성이 작동하지 않았습니다. 브라우저 음성으로 계속 읽습니다.",
     "This browser could not read it aloud ({0}). Press ▶ to try again, or choose the AI voice.": "이 브라우저에서 읽을 수 없습니다 ({0}). ▶를 눌러 다시 시도하거나 AI 음성을 선택하세요.",
-    "This browser could not read it aloud. Press ▶ to try again, or choose the AI voice.": "이 브라우저에서 읽을 수 없습니다. ▶를 눌러 다시 시도하거나 AI 음성을 선택하세요."
+    "This browser could not read it aloud. Press ▶ to try again, or choose the AI voice.": "이 브라우저에서 읽을 수 없습니다. ▶를 눌러 다시 시도하거나 AI 음성을 선택하세요.",
+    "Type to change this file": "입력하여 이 파일을 변경",
+    "Type to change this page": "입력하여 이 페이지를 변경",
+    "Ctrl+click opens a link": "Ctrl+클릭으로 링크 열기",
+    "Saved": "저장됨",
+    "This file is not in a Workspace any more: the change could not be saved": "이 파일은 더 이상 워크스페이스에 없습니다: 변경 사항을 저장할 수 없습니다",
+    "Add Tab ›": "탭 추가 ›",
+    "Upload files": "파일 업로드",
+    "Download All (.zip)": "모두 다운로드 (.zip)",
+    "Drag to make this column wider or narrower": "드래그하여 이 열을 넓히거나 좁히기",
+    "double-click: back to the standard width": "더블 클릭: 기본 너비로 되돌리기"
 });

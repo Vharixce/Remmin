@@ -3823,3 +3823,7 @@ button.dictate-agenda:hover { border-color: var(--primary); }
 @media (max-width: 760px) {
     .read-bar { right: 12px; left: 12px; width: auto; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
 }
+
+/* a text window that can be changed: ● in its title until the change is saved in the file */
+.mini-player.mini-unsaved .mini-title::after { content: ' ●'; color: var(--primary); }
+.mini-textview[contenteditable="true"] { caret-color: #ffffff; }

@@ -1781,5 +1781,15 @@ I18N.add('nl', {
     "The AI voice did not work: {0}. The browser voice reads on.": "De AI-stem werkte niet: {0}. De browserstem leest verder.",
     "The AI voice did not work. The browser voice reads on.": "De AI-stem werkte niet. De browserstem leest verder.",
     "This browser could not read it aloud ({0}). Press ▶ to try again, or choose the AI voice.": "Deze browser kon het niet voorlezen ({0}). Druk op ▶ om het opnieuw te proberen, of kies de AI-stem.",
-    "This browser could not read it aloud. Press ▶ to try again, or choose the AI voice.": "Deze browser kon het niet voorlezen. Druk op ▶ om het opnieuw te proberen, of kies de AI-stem."
+    "This browser could not read it aloud. Press ▶ to try again, or choose the AI voice.": "Deze browser kon het niet voorlezen. Druk op ▶ om het opnieuw te proberen, of kies de AI-stem.",
+    "Type to change this file": "Typ om dit bestand te wijzigen",
+    "Type to change this page": "Typ om deze pagina te wijzigen",
+    "Ctrl+click opens a link": "Ctrl+klik opent een link",
+    "Saved": "Opgeslagen",
+    "This file is not in a Workspace any more: the change could not be saved": "Dit bestand staat niet meer in een Workspace: de wijziging kon niet worden opgeslagen",
+    "Add Tab ›": "Tab toevoegen ›",
+    "Upload files": "Bestanden uploaden",
+    "Download All (.zip)": "Alles downloaden (.zip)",
+    "Drag to make this column wider or narrower": "Sleep om deze kolom breder of smaller te maken",
+    "double-click: back to the standard width": "dubbelklik: terug naar de standaardbreedte"
 });

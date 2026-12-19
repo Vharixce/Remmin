@@ -4284,7 +4284,14 @@ RemminStore.ready.then(async () => {
      *     camLabel: the save button of the film window */
     function addMenu(btn, to) {
         btn.addEventListener('click', () => {
-            if (to.ok && !to.ok()) return;
+            const items = addMenuItems(btn, to);
+            if (items) showMenu(btn, 'Add', items);
+        });
+    }
+    // the options of "+ Add" (null: nothing can be added now); btn: where the Video › menu opens
+    function addMenuItems(btn, to) {
+        {
+            if (to.ok && !to.ok()) return null;
             const sel = window.getSelection();
             const range = sel && sel.rangeCount && editorEl.contains(sel.anchorNode) ? sel.getRangeAt(0).cloneRange() : null;
             // put the text cursor back where it was, then add it there
@@ -4310,7 +4317,7 @@ RemminStore.ready.then(async () => {
                 { label: 'Upload video', icon: '⬆', run: go((at) => pickFiles('video/*').then((f) => vids(f, at))) },
                 ...(to.link ? [{ label: 'Embed link', icon: '🔗', run: go((at) => askVideoLink().then((src) => { if (src) to.link(src, at); })) }] : [])
             ];
-            showMenu(btn, 'Add', [
+            return [
                 { label: 'Picture', icon: '🖼', run: go((at) => pickFiles('image/*').then((f) => pics(f, at))) },
                 ...(phone ? [{ label: 'Take a photo', icon: '📷', run: go((at) => pickFiles('image/*', false, 'environment').then((f) => pics(f, at, 'Photo'))) }] : []),
                 { label: 'GIF', icon: '🎞', run: go((at) => to.gif(at)) },
@@ -4318,8 +4325,8 @@ RemminStore.ready.then(async () => {
                 { label: 'Video ›', icon: '▶', run: () => setTimeout(() => showMenu(btn, 'Video', videoItems), 0) },
                 ...(to.audio ? [{ label: 'Audio / voice note', icon: '🎤', run: go(() => to.audio()) }] : []),
                 ...(to.text ? [{ label: 'Paste text file', icon: '📝', run: go(() => to.text()) }] : [])
-            ]);
-        });
+            ];
+        }
     }
     // the same video options in Text, Collage and Draw
     function videoMenuActions(src, { remove, sizes, sizeNow, sound, playing, loop, title, edit, name, nav } = {}) {
@@ -7439,6 +7446,7 @@ RemminStore.ready.then(async () => {
         return {
             kind: m.kind, src, name: m.name || '', ...(m.html ? { html: true } : {}), ...(m.nav ? { nav: m.nav, navAt: m.navAt } : {}),
             x: Math.round(parseFloat(b.style.left) || 0), y: Math.round(parseFloat(b.style.top) || 0), w: Math.round(b.offsetWidth),
+            ...(m.kind === 'text' && m.fileId ? { fileId: m.fileId, noteId: m.noteId } : {}),
             ...(m.kind === 'text' ? { h: Math.round(body.offsetHeight), font: parseFloat(view && view.style.fontSize) || 0, scroll: view ? Math.round(view.scrollTop) : 0 } : {}),
             ...(md ? { t: Math.round((md.currentTime || 0) * 10) / 10, loop: !!md.loop, vol: md.volume, muted: !!md.muted } : {}),
             ...(m.keep && Object.keys(m.keep).length ? { keep: m.keep } : {})
@@ -7519,6 +7527,7 @@ RemminStore.ready.then(async () => {
         if (i < 0) return;
         if (m.replacing) { const o = m.replacing; m.replacing = null; closeMiniPlayer(o); }
         m.closed = true;
+        if (m.kind === 'text' && m.dirty) miniTextSave(m); // (what was typed last)
         if (m.media) {
             m.media.pause();
             m.media.removeAttribute('src');
@@ -7606,6 +7615,133 @@ RemminStore.ready.then(async () => {
         }
         navigator.clipboard.writeText(plain).then(done, fail);
     }
+    /* ---- ✎ a .txt / .html (or code) window can be changed: what you type is saved in the file in the Workspace ----
+     * Plain text stays plain text (pasting brings only the text); an .html page keeps its colours and layout (what is
+     * pasted in it goes through the same clean-up as pasted text). Saved 0.7 s after you stop typing, when the window
+     * closes, and with Ctrl+S. Ctrl+A selects only the text of the file. One ↶ in the Workspace undoes an editing session. */
+    // the text of a plain-text view: its lines as they show (the browser makes <div> / <br> of new lines)
+    function miniPlainOf(root) {
+        let out = '';
+        (function walk(node) {
+            node.childNodes.forEach((ch) => {
+                if (ch.nodeType === 3) { out += ch.nodeValue; return; }
+                if (ch.nodeType !== 1) return;
+                if (ch.tagName === 'BR') { out += '\n'; return; }
+                const block = /^(DIV|P|LI|H[1-6]|PRE|BLOCKQUOTE)$/.test(ch.tagName);
+                if (block && out && !out.endsWith('\n')) out += '\n';
+                walk(ch);
+            });
+        })(root);
+        return out;
+    }
+    // text → a data: address (in one go, also while the page closes)
+    function textDataUrl(text, mime) {
+        const bytes = new TextEncoder().encode(text);
+        let bin = '';
+        for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+        return `data:${mime};base64,${btoa(bin)}`;
+    }
+    // the file of a text window in a Workspace: { note, f } (also when it was opened in another note)
+    function miniTextFile(m) {
+        const look = (note) => {
+            if (!note || !note.drive || isPrivateLocked(note)) return null;
+            const d = driveOf(note);
+            const f = (m.fileId && drvFile(d, m.fileId)) || (d.files || []).find((x) => x.src === m.src);
+            return f ? { note, f } : null;
+        };
+        return look(noteById(m.noteId)) || state.notes.reduce((hit, n) => hit || look(n), null);
+    }
+    function miniTextSave(m, report = false) {
+        clearTimeout(m.saveTimer);
+        m.saveTimer = 0;
+        if (!m.dirty) { if (report) toast('Saved'); return; }
+        const view = m.view;
+        const hit = miniTextFile(m);
+        if (!hit) { toast('This file is not in a Workspace any more: the change could not be saved'); return; }
+        m.dirty = false;
+        m.box.classList.remove('mini-unsaved');
+        const { note, f } = hit;
+        let content;
+        if (m.html) { // the page as it was (its <head>, styles…), with the new body
+            const doc = new DOMParser().parseFromString(m.raw || '', 'text/html');
+            doc.body.innerHTML = view.innerHTML;
+            content = `<!DOCTYPE html>\n${doc.documentElement.outerHTML}\n`;
+        } else {
+            content = miniPlainOf(view);
+            if (/\r\n/.test(m.raw || '')) content = content.replace(/\r?\n/g, '\r\n'); // (a Windows file keeps its line ends)
+        }
+        m.raw = content;
+        const mime = m.html ? 'text/html' : (/^text\//.test(f.type || '') ? f.type.split(';')[0] : 'text/plain');
+        const out = textDataUrl(content, mime);
+        if (!m.snapped) { snapRecord('drive', note); m.snapped = true; } // (↶ in the Workspace: back to before this window's changes)
+        Object.assign(f, { src: mediaIdFor(out), size: sizeOfData(out), type: mime, at: new Date().toISOString() });
+        Object.assign(m, { src: f.src, file: f, fileId: f.id, noteId: note.id });
+        touch(note);
+        if (drv.noteId === note.id && state.prefs.mode === 'files') renderDrive();
+        saveOpenMinis();
+        if (report) toast('Saved');
+    }
+    function miniTextSelectAll(view) {
+        view.focus({ preventScroll: true });
+        const s = window.getSelection();
+        s.removeAllRanges();
+        const r = document.createRange();
+        r.selectNodeContents(view);
+        s.addRange(r);
+    }
+    function miniTextEdit(m, view) {
+        if (!view) return;
+        m.view = view;
+        m.raw = view._raw || '';
+        view.contentEditable = 'true';
+        view.spellcheck = !view.classList.contains('pre'); // (no red lines under code)
+        view.title = m.html ? 'Type to change this page · Ctrl+click opens a link' : 'Type to change this file';
+        view.addEventListener('input', () => {
+            m.dirty = true;
+            m.box.classList.add('mini-unsaved');
+            clearTimeout(m.saveTimer);
+            m.saveTimer = setTimeout(() => miniTextSave(m), 700);
+        });
+        view.addEventListener('keydown', (e) => {
+            const mod = (e.ctrlKey || e.metaKey) && !e.altKey, k = e.key.toLowerCase();
+            e.stopPropagation(); // the keys are for this file, not for the note behind it (Ctrl+A, Ctrl+Z, Delete…)
+            if (mod && k === 'a') { e.preventDefault(); miniTextSelectAll(view); return; }
+            if (mod && k === 's') { e.preventDefault(); miniTextSave(m, true); return; }
+            if (!m.html && mod && ['b', 'i', 'u'].includes(k)) { e.preventDefault(); return; } // (plain text has no bold)
+            if (e.key === 'Tab' && view.classList.contains('pre') && !mod) { e.preventDefault(); document.execCommand('insertText', false, '\t'); }
+        });
+        view.addEventListener('paste', (e) => {
+            e.stopPropagation();
+            const dt = e.clipboardData;
+            if (!dt) return;
+            const html = m.html ? dt.getData('text/html') : '';
+            const text = dt.getData('text/plain');
+            if (!html && !text) return;
+            e.preventDefault();
+            if (html) document.execCommand('insertHTML', false, sanitizeHtml(html));
+            else document.execCommand('insertText', false, text);
+        });
+        ['copy', 'cut', 'drop'].forEach((t) => view.addEventListener(t, (e) => e.stopPropagation()));
+        // a link in a page: Ctrl+click (⌘+click) opens it; a plain click puts the cursor in it
+        view.addEventListener('click', (e) => {
+            const a = e.target.closest && e.target.closest('a[href]');
+            if (!a || !(e.ctrlKey || e.metaKey)) return;
+            e.preventDefault();
+            const href = a.getAttribute('href');
+            if (SAFE_LINK_RE.test(href)) window.open(href, '_blank', 'noopener');
+        });
+    }
+    // Ctrl+A with a text window clicked (its bar, not the text itself): only the text of that file
+    document.addEventListener('keydown', (e) => {
+        const m = miniActive;
+        if (!m || m.kind !== 'text' || !m.view || !(e.ctrlKey || e.metaKey) || e.altKey || e.key.toLowerCase() !== 'a') return;
+        const t = e.target;
+        if (t !== document.body && !(t.closest && t.closest('.mini-player') === m.box)) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        miniTextSelectAll(m.view);
+    }, true);
+    window.addEventListener('pagehide', () => minis.forEach((m) => { if (m.kind === 'text' && m.dirty) miniTextSave(m); }));
     function showMiniCtx(m) {
         if (!miniCtx) {
             const host = document.createElement('div');
@@ -8030,6 +8166,7 @@ RemminStore.ready.then(async () => {
             const view = document.createElement('div');
             view.className = 'mini-textview';
             view.tabIndex = 0;
+            view._raw = raw; // (to save changes: see miniTextEdit)
             if (opts.html) {
                 const doc = new DOMParser().parseFromString(raw, 'text/html');
                 const own = !!doc.querySelector('meta[name="generator"][content="Remmin"]');
@@ -8059,8 +8196,12 @@ RemminStore.ready.then(async () => {
         }
         const m = { box, media, kind, src, ref, name: opts.name || '', html: !!opts.html, nav, navAt: Math.max(0, navAt),
             file: opts.file || (kind === 'text' ? { src, name: opts.name || 'Text' } : null),
+            // a text file: which file in which Workspace (changes are saved in it)
+            noteId: opts.noteId || (r && typeof r.noteId === 'string' ? r.noteId : '') || '',
+            fileId: (opts.file && opts.file.id) || (r && typeof r.fileId === 'string' ? r.fileId : '') || '',
             // loop / volume / sound set in this window: they stay when ← → goes to the next video / audio here
             keep: miniKeepValid(opts.keep) };
+        if (kind === 'text') miniTextEdit(m, body.querySelector('.mini-textview'));
         if (old && !minis.includes(old)) old = null; // (closed in the meantime)
         if (old) { // the next / previous one: in the same place, the same size (as big as the screen too, if that one was)
             m.replacing = old;
@@ -13974,7 +14115,7 @@ RemminStore.ready.then(async () => {
         if (mime.startsWith('video/')) { openMiniPlayer('video', f.src, { name: f.name, nav: drvMiniNav(f) }); return; }
         if (mime.startsWith('audio/')) { openMiniPlayer('audio', f.src, { name: f.name, nav: drvMiniNav(f) }); return; }
         // text files (also code, and the .html pages with colours from + Add → Paste text file): in a mini-view
-        if (drvIsText(f, mime) && drvSize(f) <= DRV_TEXT_MAX) { openMiniPlayer('text', f.src, { name: f.name, file: f, html: drvIsHtml(f, mime) }); return; }
+        if (drvIsText(f, mime) && drvSize(f) <= DRV_TEXT_MAX) { openMiniPlayer('text', f.src, { name: f.name, file: f, noteId: drv.noteId, html: drvIsHtml(f, mime) }); return; }
         if (mime === 'application/pdf') {
             mediaUrl(f.src).then((url) => { if (!window.open(url, '_blank')) driveDownload(f); }, () => toast('This file could not be read'));
             return;
@@ -14208,7 +14349,7 @@ RemminStore.ready.then(async () => {
             return /^https?:\/\//i.test(url) ? url : '';
         } catch (_) { return ''; }
     }
-    addMenu($('driveAddBtn'), {
+    const driveAddTo = {
         ok: () => !!drvNote(),
         pictures: (files) => driveAddFiles(files),
         gif: () => driveAddGif(),
@@ -14217,6 +14358,22 @@ RemminStore.ready.then(async () => {
         audio: () => openVoiceModal('drive'),
         text: () => openPasteText(),
         camLabel: 'Save to Workspace'
+    };
+    addMenu($('driveAddBtn'), driveAddTo);
+    // right-click in the Workspace next to the items: everything of "+ Add", + Add Tab, a new folder, upload, paste, download
+    $('driveBoard').addEventListener('contextmenu', (e) => {
+        if (e.defaultPrevented || !drvNote() || e.target.closest('.drive-item, .drive-bar button, input, a[href]')) return;
+        e.preventDefault();
+        if (drv.sel.size) drvSelect([]);
+        const later = (fn) => () => setTimeout(fn, 0); // (a second menu: after this one has closed)
+        menuAt(e.clientX, e.clientY, 'Workspace', [
+            ...(addMenuItems(pointAnchor, driveAddTo) || []),
+            { label: 'Add Tab ›', icon: '➕', run: later(() => openAddTabMenu(pointAnchor)) },
+            { label: 'New folder', icon: '📁', run: driveNewFolder },
+            { label: 'Upload files', icon: '⬆', run: () => $('driveUploadInput').click() },
+            { label: 'Paste', icon: '📋', run: () => $('drivePaste').click() },
+            { label: 'Download All (.zip)', icon: '⬇', run: driveDownloadAll }
+        ]);
     });
 
     /* ---- 📝 + Add → Paste text file: type or paste text, saved as a file in this folder ----

@@ -1781,5 +1781,15 @@ I18N.add('es', {
     "The AI voice did not work: {0}. The browser voice reads on.": "La voz de IA no funcionó: {0}. La voz del navegador sigue leyendo.",
     "The AI voice did not work. The browser voice reads on.": "La voz de IA no funcionó. La voz del navegador sigue leyendo.",
     "This browser could not read it aloud ({0}). Press ▶ to try again, or choose the AI voice.": "Este navegador no pudo leerlo en voz alta ({0}). Pulsa ▶ para intentarlo de nuevo o elige la voz de IA.",
-    "This browser could not read it aloud. Press ▶ to try again, or choose the AI voice.": "Este navegador no pudo leerlo en voz alta. Pulsa ▶ para intentarlo de nuevo o elige la voz de IA."
+    "This browser could not read it aloud. Press ▶ to try again, or choose the AI voice.": "Este navegador no pudo leerlo en voz alta. Pulsa ▶ para intentarlo de nuevo o elige la voz de IA.",
+    "Type to change this file": "Escribe para cambiar este archivo",
+    "Type to change this page": "Escribe para cambiar esta página",
+    "Ctrl+click opens a link": "Ctrl+clic abre un enlace",
+    "Saved": "Guardado",
+    "This file is not in a Workspace any more: the change could not be saved": "Este archivo ya no está en un Workspace: no se pudo guardar el cambio",
+    "Add Tab ›": "Añadir pestaña ›",
+    "Upload files": "Subir archivos",
+    "Download All (.zip)": "Descargar todo (.zip)",
+    "Drag to make this column wider or narrower": "Arrastra para hacer esta columna más ancha o más estrecha",
+    "double-click: back to the standard width": "doble clic: volver al ancho estándar"
 });

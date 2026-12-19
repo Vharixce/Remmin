@@ -1802,5 +1802,8 @@ I18N.add('zh', {
     "Read the text out loud (only what you selected, if you selected something)": "朗读文字（如果选中了内容，只朗读选中的部分）",
     "Read all the text of this meeting out loud": "朗读此会议的全部文字",
     "Click to change the text": "点击即可修改文字",
-    "Press Ctrl+V to paste": "按 Ctrl+V 粘贴"
+    "Press Ctrl+V to paste": "按 Ctrl+V 粘贴",
+    "Open in private window": "在隐私窗口中打开",
+    "Link copied. Open a private tab in your browser and paste it there": "链接已复制。请在浏览器中打开隐私标签页并粘贴",
+    "Link copied. Press {0r} for a private window, then {1r} and Enter": "链接已复制。按 {0r} 打开隐私窗口，然后按 {1r} 和 Enter"
 });

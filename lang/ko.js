@@ -1802,5 +1802,8 @@ I18N.add('ko', {
     "Read the text out loud (only what you selected, if you selected something)": "텍스트 소리 내어 읽기 (선택한 내용이 있으면 그 부분만)",
     "Read all the text of this meeting out loud": "이 회의의 모든 텍스트 읽기",
     "Click to change the text": "클릭하여 텍스트 변경",
-    "Press Ctrl+V to paste": "Ctrl+V를 눌러 붙여넣기"
+    "Press Ctrl+V to paste": "Ctrl+V를 눌러 붙여넣기",
+    "Open in private window": "비공개 창에서 열기",
+    "Link copied. Open a private tab in your browser and paste it there": "링크를 복사했습니다. 브라우저에서 비공개 탭을 열고 붙여 넣으세요",
+    "Link copied. Press {0r} for a private window, then {1r} and Enter": "링크를 복사했습니다. {0r}를 눌러 비공개 창을 연 다음 {1r}와 Enter를 누르세요"
 });

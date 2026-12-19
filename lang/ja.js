@@ -1802,5 +1802,8 @@ I18N.add('ja', {
     "Read the text out loud (only what you selected, if you selected something)": "テキストを読み上げ（選択している場合は選択部分のみ）",
     "Read all the text of this meeting out loud": "この会議のテキストをすべて読み上げ",
     "Click to change the text": "クリックしてテキストを変更",
-    "Press Ctrl+V to paste": "Ctrl+V で貼り付け"
+    "Press Ctrl+V to paste": "Ctrl+V で貼り付け",
+    "Open in private window": "プライベートウィンドウで開く",
+    "Link copied. Open a private tab in your browser and paste it there": "リンクをコピーしました。ブラウザでプライベートタブを開いて貼り付けてください",
+    "Link copied. Press {0r} for a private window, then {1r} and Enter": "リンクをコピーしました。{0r} でプライベートウィンドウを開き、{1r} を押して Enter"
 });

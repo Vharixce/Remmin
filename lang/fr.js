@@ -1802,5 +1802,8 @@ I18N.add('fr', {
     "Read the text out loud (only what you selected, if you selected something)": "Lire le texte à voix haute (seulement la sélection, s'il y en a une)",
     "Read all the text of this meeting out loud": "Lire tout le texte de cette réunion à voix haute",
     "Click to change the text": "Cliquez pour modifier le texte",
-    "Press Ctrl+V to paste": "Appuyez sur Ctrl+V pour coller"
+    "Press Ctrl+V to paste": "Appuyez sur Ctrl+V pour coller",
+    "Open in private window": "Ouvrir dans une fenêtre privée",
+    "Link copied. Open a private tab in your browser and paste it there": "Lien copié. Ouvrez un onglet privé dans votre navigateur et collez-le",
+    "Link copied. Press {0r} for a private window, then {1r} and Enter": "Lien copié. Appuyez sur {0r} pour une fenêtre privée, puis {1r} et Entrée"
 });

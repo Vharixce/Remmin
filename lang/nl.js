@@ -1802,5 +1802,8 @@ I18N.add('nl', {
     "Read the text out loud (only what you selected, if you selected something)": "De tekst voorlezen (alleen wat je hebt geselecteerd, als je iets hebt geselecteerd)",
     "Read all the text of this meeting out loud": "Alle tekst van deze vergadering voorlezen",
     "Click to change the text": "Klik om de tekst te wijzigen",
-    "Press Ctrl+V to paste": "Druk op Ctrl+V om te plakken"
+    "Press Ctrl+V to paste": "Druk op Ctrl+V om te plakken",
+    "Open in private window": "Openen in privévenster",
+    "Link copied. Open a private tab in your browser and paste it there": "Link gekopieerd. Open een privétabblad in je browser en plak hem daar",
+    "Link copied. Press {0r} for a private window, then {1r} and Enter": "Link gekopieerd. Druk op {0r} voor een privévenster, dan {1r} en Enter"
 });

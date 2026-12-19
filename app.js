@@ -4602,11 +4602,24 @@ RemminStore.ready.then(async () => {
         if (!navigator.clipboard || !navigator.clipboard.writeText) { no(); return; }
         navigator.clipboard.writeText(href.replace(/^mailto:/i, '')).then(() => toast('Link copied'), no);
     }
+    /* a private (incognito) window: a web page may not open one itself (browsers don't allow it),
+     * so the link is copied and you are told the keys that open one in your browser */
+    function openLinkPrivate(href) {
+        const ua = navigator.userAgent;
+        const mac = /Mac/i.test(navigator.platform || ua) && !('ontouchend' in document);
+        const keys = /Firefox\//i.test(ua) ? (mac ? '⌘⇧P' : 'Ctrl+Shift+P') : (mac ? '⌘⇧N' : 'Ctrl+Shift+N');
+        const done = () => toast(isMobile() || window.matchMedia('(hover: none)').matches
+            ? 'Link copied. Open a private tab in your browser and paste it there'
+            : `Link copied. Press ${keys} for a private window, then ${mac ? '⌘V' : 'Ctrl+V'} and Enter`);
+        if (!navigator.clipboard || !navigator.clipboard.writeText) { toast('Could not copy the link'); return; }
+        navigator.clipboard.writeText(href).then(done, () => toast('Could not copy the link'));
+    }
     // the menu of a link; o: { href, label, setLabel(text), select() }
     function linkActions(o) {
         const picked = window.getSelection().toString();
         return [
             { label: 'Open link', icon: '↗', run: () => openLink(o.href) },
+            ...(/^https?:/i.test(o.href) ? [{ label: 'Open in private window', icon: '🕶', run: () => openLinkPrivate(o.href) }] : []),
             { label: 'Show as other text…', icon: '✏️', run: async () => {
                 const text = await askDialog({
                     title: 'Show link as',
@@ -7122,9 +7135,14 @@ RemminStore.ready.then(async () => {
     editorEl.addEventListener('mousedown', (e) => {
         if (e.target.closest('.voice-chip') && !e.target.closest('.voice-vol, .voice-seek')) e.preventDefault();
     });
-    /* a link can be dragged to another browser window / tab while Ctrl is held. (In a text you type in that only works when
-     * the link is draggable, and then its text can't be selected: so never without Ctrl.) */
+    /* a link can be dragged to another browser window / tab, or onto the tab bar, to open it there. (In a text you type in
+     * that only works when the link is draggable, and then its text can't be selected with the mouse: so not while Shift is
+     * held, to select it, and not while the text cursor is in that link, to type in it.) */
     let dragReadyLink = null;
+    const caretInLink = (link) => {
+        const sel = window.getSelection();
+        return !!(sel.rangeCount && document.activeElement === editorEl && link.contains(sel.anchorNode));
+    };
     const dragLinkReady = (link) => {
         if (link === dragReadyLink) return;
         if (dragReadyLink) { dragReadyLink.removeAttribute('draggable'); dragReadyLink.removeAttribute('contenteditable'); }
@@ -7134,9 +7152,11 @@ RemminStore.ready.then(async () => {
     editorEl.addEventListener('pointermove', (e) => {
         if (e.pointerType !== 'mouse' || e.buttons || movingNoteLink) return;
         const link = e.target.closest && e.target.closest('a[href]');
-        dragLinkReady(e.ctrlKey && link && editorEl.contains(link) && SAFE_LINK_RE.test(link.getAttribute('href')) ? link : null);
+        const ok = link && editorEl.contains(link) && SAFE_LINK_RE.test(link.getAttribute('href')) &&
+            (e.ctrlKey || (!e.shiftKey && (link === dragReadyLink || !caretInLink(link))));
+        dragLinkReady(ok ? link : null);
     });
-    document.addEventListener('keyup', (e) => { if (e.key === 'Control' && !movingNoteLink) dragLinkReady(null); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Shift' && !movingNoteLink) dragLinkReady(null); });
     editorEl.addEventListener('pointerleave', () => { if (!movingNoteLink) dragLinkReady(null); });
     // the address of a link that shows other text
     editorEl.addEventListener('pointerover', (e) => {

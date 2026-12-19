@@ -1852,18 +1852,58 @@ RemminStore.ready.then(async () => {
         renderEditor();
     }
 
+    // the menus of a note and a folder in the Explorer: from ☰ and from a right-click (anchor: where the colours open)
+    function noteTreeActions(note, anchor) {
+        return [
+            ...(isMobile() ? [{ label: 'Open', icon: '📄', run: () => { selectNote(note.id); app.classList.remove('mobile-open'); } }] : []),
+            { label: 'Rename', icon: '✏️', run: () => renameNote(note.id) },
+            { label: 'Background colour', icon: '🎨', run: () => pickBgColor(anchor, note.bgColor, (c) => setItemBg(note, c)) },
+            { label: 'Delete', icon: '🗑', danger: true, run: () => deleteNote(note.id) }
+        ];
+    }
+    function folderTreeActions(folder, anchor) {
+        return [
+            { label: 'New note in this folder', icon: '📝', run: () => newNote({ folderId: folder.id }) },
+            { label: '+ Folder (inside this one)', icon: '📁', run: () => createFolder(folder.id) },
+            { label: 'Move to…', icon: '↪', run: () => chooseFolderDestination(folder) },
+            { label: 'Rename', icon: '✏️', run: () => renameFolder(folder.id) },
+            { label: 'Background colour', icon: '🎨', run: () => pickBgColor(anchor, folder.bgColor, (c) => setItemBg(folder, c, true)) },
+            { label: folder.hidden ? 'Show in Explorer again' : 'Hide in Explorer (the 📆 button shows it)', icon: '📆', run: () => toggleFolderHidden(folder) },
+            { label: 'Delete', icon: '🗑', danger: true, run: () => deleteFolder(folder.id) }
+        ];
+    }
+    // right-click on a note or folder (or "No folder", or the empty space): the same menu as ☰
+    treeEl.addEventListener('contextmenu', (e) => {
+        if (e.defaultPrevented) return; // (a phone picking it up to drag)
+        const noteEl = e.target.closest('.note-item');
+        const note = noteEl && noteById(noteEl.dataset.noteId);
+        if (note) {
+            e.preventDefault();
+            menuAt(e.clientX, e.clientY, note.title.trim() || 'Untitled', noteTreeActions(note, noteEl));
+            return;
+        }
+        const header = e.target.closest('.folder-header');
+        const folder = header && state.folders.find((f) => f.id === header.dataset.folderId);
+        if (folder) {
+            e.preventDefault();
+            menuAt(e.clientX, e.clientY, folder.name, folderTreeActions(folder, header));
+            return;
+        }
+        if (e.target.closest('input, textarea, a[href]')) return;
+        e.preventDefault();
+        const none = header && header.dataset.folderId === '__none';
+        menuAt(e.clientX, e.clientY, none ? 'No folder' : 'Explorer', [
+            { label: none ? 'New note without a folder' : 'New note', icon: '📝', run: () => newNote(none ? { folderId: null } : undefined) },
+            { label: 'New folder', icon: '📁', run: () => createFolder(null) }
+        ]);
+    });
     treeEl.addEventListener('click', (e) => {
         const noteMore = e.target.closest('.note-more');
         if (noteMore) {
             e.stopPropagation();
             const note = noteById(noteMore.dataset.noteId);
             if (!note) return;
-            showMenu(noteMore, note.title.trim() || 'Untitled', [
-                ...(isMobile() ? [{ label: 'Open', icon: '📄', run: () => { selectNote(note.id); app.classList.remove('mobile-open'); } }] : []),
-                { label: 'Rename', icon: '✏️', run: () => renameNote(note.id) },
-                { label: 'Background colour', icon: '🎨', run: () => pickBgColor(noteMore, note.bgColor, (c) => setItemBg(note, c)) },
-                { label: 'Delete', icon: '🗑', danger: true, run: () => deleteNote(note.id) }
-            ]);
+            showMenu(noteMore, note.title.trim() || 'Untitled', noteTreeActions(note, noteMore));
             return;
         }
         const folderMore = e.target.closest('.folder-more');
@@ -1871,15 +1911,7 @@ RemminStore.ready.then(async () => {
             e.stopPropagation();
             const folder = state.folders.find((f) => f.id === folderMore.dataset.folderId);
             if (!folder) return;
-            showMenu(folderMore, folder.name, [
-                { label: 'New note in this folder', icon: '📝', run: () => newNote({ folderId: folder.id }) },
-                { label: '+ Folder (inside this one)', icon: '📁', run: () => createFolder(folder.id) },
-                { label: 'Move to…', icon: '↪', run: () => chooseFolderDestination(folder) },
-                { label: 'Rename', icon: '✏️', run: () => renameFolder(folder.id) },
-                { label: 'Background colour', icon: '🎨', run: () => pickBgColor(folderMore, folder.bgColor, (c) => setItemBg(folder, c, true)) },
-                { label: folder.hidden ? 'Show in Explorer again' : 'Hide in Explorer (the 📆 button shows it)', icon: '📆', run: () => toggleFolderHidden(folder) },
-                { label: 'Delete', icon: '🗑', danger: true, run: () => deleteFolder(folder.id) }
-            ]);
+            showMenu(folderMore, folder.name, folderTreeActions(folder, folderMore));
             return;
         }
         const noteRename = e.target.closest('.note-rename');
@@ -7534,6 +7566,7 @@ RemminStore.ready.then(async () => {
             const view = m.box.querySelector('.mini-textview');
             const size = (d) => { const now = parseFloat(view.style.fontSize) || 13; view.style.fontSize = `${Math.max(9, Math.min(24, now + d))}px`; saveOpenMinis(); };
             return [
+                readAction(() => readableText(view), m.name),
                 { label: m.html ? 'Copy (with colours)' : 'Copy text', icon: '⧉', run: () => miniCopyText(view, m.html) },
                 ...(m.file ? [{ label: 'Download', icon: '⬇', run: () => driveDownload(m.file) }] : []),
                 { label: 'Smaller text', icon: 'A−', run: () => size(-1) },
@@ -13201,6 +13234,7 @@ RemminStore.ready.then(async () => {
         return [
             { label: 'Open', icon: WINDOW_INFO[win.type][1], run: () => openWin(id) },
             ...(openTabs(note).includes(id) ? [{ label: 'Close the tab (stays in the Workspace)', icon: '▭', run: () => closeTab(id) }] : []),
+            ...(win.type === 'text' ? [readAction(() => winReadText(note, win), win.name)] : []),
             { label: 'Copy (paste it in any Workspace)', icon: '⧉', run: () => drvCopyNow([win], []) },
             { label: 'Rename', icon: '✎', run: () => renameWindow(id) },
             ...drvMoveAction('Move to…', [drvWinItem(note, win)]),
@@ -14101,6 +14135,7 @@ RemminStore.ready.then(async () => {
             kind === 'folder'
                 ? { label: 'Open', icon: '📂', run: () => { drv.cwd = id; renderDrive(); } }
                 : { label: 'Open', icon: '👁', run: () => driveOpen(item) },
+            ...(kind === 'file' && drvIsReadable(item) ? [readAction(() => drvReadText(item), item.name)] : []),
             kind === 'folder'
                 ? { label: 'Download (.zip)', icon: '⬇', run: () => driveZip(id, item.name) }
                 : drvDownloadKind(item)
@@ -17268,6 +17303,28 @@ RemminStore.ready.then(async () => {
     // keep the text box focused when clicking the assign buttons of the item being edited
     pjBoard.addEventListener('pointerdown', (e) => { if (e.target.closest('.pj-assign, .pj-field-del')) e.preventDefault(); });
 
+    // the width of a column (see "the width of a column" below)
+    const PJ_COL_MIN = 180, PJ_COL_MAX = 900;
+    const pjColW = (col) => (Number.isFinite(col.w) && col.w > 0 ? Math.round(Math.max(PJ_COL_MIN, Math.min(PJ_COL_MAX, col.w))) : 0);
+    /* ---- the name of a column again every 5 cm down a long column (faint, over the items), so you still see which
+     * column it is far below its top; also while dragging an item (then every column is as tall as the tallest) ---- */
+    const PJ_MARK_STEP = 189; // 5 cm (96 px per inch)
+    function pjMarksFor(colEl) {
+        const box = colEl.querySelector('.pj-col-marks');
+        const name = colEl.querySelector('.pj-col-name');
+        if (!box || !name) return;
+        const h = colEl.clientHeight, n = Math.max(0, Math.floor((h - 50) / PJ_MARK_STEP));
+        if (box.childElementCount === n && box.dataset.name === name.textContent) return;
+        box.dataset.name = name.textContent;
+        box.innerHTML = Array.from({ length: n }, (_, i) => `<span class="pj-col-mark" style="top:${(i + 1) * PJ_MARK_STEP}px">${escapeHtml(name.textContent)}</span>`).join('');
+    }
+    const pjMarksRO = window.ResizeObserver ? new ResizeObserver((list) => list.forEach((x) => { if (x.target.isConnected) pjMarksFor(x.target); })) : null;
+    function pjWatchMarks() {
+        if (!pjMarksRO) return;
+        pjMarksRO.disconnect();
+        pjCols.querySelectorAll('.pj-col').forEach((c) => pjMarksRO.observe(c));
+    }
+
     function renderProject() {
         pj.sel = new Set([...pj.sel].filter((id) => pjFindCard(id)));
         $('pjSelCount').textContent = pj.sel.size > 1 ? `${pj.sel.size} items selected · Delete to remove · drag to move them together` : '';
@@ -17276,7 +17333,9 @@ RemminStore.ready.then(async () => {
         $('pjUndo').disabled = !pj.undo.length;
         $('pjRedo').disabled = !pj.redo.length;
         pjCols.innerHTML = pj.columns.map((col) => `
-            <div class="pj-col" data-col="${col.id}">
+            <div class="pj-col" data-col="${col.id}"${pjColW(col) ? ` style="flex-basis:${pjColW(col)}px"` : ''}>
+                <span class="pj-col-resize" title="Drag to make this column wider or narrower · double-click: back to the standard width"></span>
+                <div class="pj-col-marks" aria-hidden="true" translate="no"></div>
                 <div class="pj-col-head">
                     <span class="pj-col-name" title="Double-click to rename">${escapeHtml(col.name)}</span>
                     <span class="pj-count" title="${col.cards.filter(pjShown).length === col.cards.length ? '' : `${col.cards.length - col.cards.filter(pjShown).length} hidden`}">${col.cards.filter(pjShown).length === col.cards.length ? col.cards.length : `${col.cards.filter(pjShown).length}/${col.cards.length}`}</span>
@@ -17286,6 +17345,7 @@ RemminStore.ready.then(async () => {
                 <button type="button" class="pj-add-card">+ Add item</button>
             </div>`).join('') +
             '<button type="button" class="pj-add-col" id="pjAddCol">+ Add column</button>';
+        pjWatchMarks();
         if (pj.editing) {
             const ed = pj.editing;
             if (ed.kind === 'card') pjEditCard(ed.id, ed); else { pj.editing = null; pjEditColumn(ed.id); }
@@ -17497,6 +17557,51 @@ RemminStore.ready.then(async () => {
     pjBoard.addEventListener('dblclick', (e) => {
         const name = e.target.closest('.pj-col-name');
         if (name && pjActive()) pjEditColumn(name.closest('.pj-col').dataset.col);
+    });
+
+    /* ---- the width of a column: drag the handle at the right of its top (double-click: the standard width) ----
+     * col.w = its width in px (none: the standard 272 px); kept in the note, so it is the same on every device */
+    let pjSizing = null; // { col, el, x0, w0, before, pointerId }
+    pjBoard.addEventListener('pointerdown', (e) => {
+        const h = e.target.closest('.pj-col-resize');
+        if (!h || !pjActive() || e.button !== 0) return;
+        const el = h.closest('.pj-col'), col = pjCol(el.dataset.col);
+        if (!col) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (pj.editing && pj.editFinish) pj.editFinish(true);
+        pjSizing = { col, el: pjCols.querySelector(`[data-col="${col.id}"]`), x0: e.clientX, w0: el.getBoundingClientRect().width, before: pjState(), pointerId: e.pointerId };
+        pjBoard.classList.add('pj-sizing');
+    }, true);
+    document.addEventListener('pointermove', (e) => {
+        const z = pjSizing;
+        if (!z || e.pointerId !== z.pointerId) return;
+        const w = Math.round(Math.max(PJ_COL_MIN, Math.min(PJ_COL_MAX, z.w0 + e.clientX - z.x0)));
+        z.col.w = w;
+        if (z.el && z.el.isConnected) z.el.style.flexBasis = `${w}px`;
+    });
+    const pjSizeEnd = (e) => {
+        const z = pjSizing;
+        if (!z || e.pointerId !== z.pointerId) return;
+        pjSizing = null;
+        pjBoard.classList.remove('pj-sizing');
+        if (pjState() === z.before) return;
+        pj.undo.push(z.before);
+        if (pj.undo.length > 100) pj.undo.shift();
+        pj.redo = [];
+        pjSave();
+        renderProject();
+    };
+    document.addEventListener('pointerup', pjSizeEnd);
+    document.addEventListener('pointercancel', pjSizeEnd);
+    pjBoard.addEventListener('dblclick', (e) => {
+        const h = e.target.closest('.pj-col-resize');
+        const col = h && pjActive() && pjCol(h.closest('.pj-col').dataset.col);
+        if (!col || !pjColW(col)) return;
+        pjRecord();
+        delete col.w;
+        pjSave();
+        renderProject();
     });
 
     /* ---- dragging items between columns (mouse: drag the item · touch: drag its ⠿ grip) ---- */
@@ -21975,6 +22080,330 @@ RemminStore.ready.then(async () => {
         if (!speakWithBrowser(text, lang) && opts.report) toast('This browser cannot read aloud');
     }
     if (window.speechSynthesis) speechSynthesis.getVoices(); // (starts loading the voices)
+
+    /* ---------------- 🔊 Read out loud: a Text window, a .txt / .html file, or the text you selected ----------------
+     * The voice of the browser (free, offline), or the AI voice of OpenAI (the key and the voice of AI settings,
+     * a fraction of a cent per piece). The text is read in pieces of a few sentences (browsers stop long texts
+     * halfway; the AI voice gets the next piece ready while one plays). A bar at the bottom pauses, skips, stops
+     * and switches the voice; the chosen voice is kept on this device. */
+    const READ_KEY = 'remmin.readAloud.v1';
+    const READ_PIECE = 280; // letters per piece at most (cut after a sentence where possible)
+    const ra = { parts: [], at: 0, tok: 0, lang: 'en', voice: 'browser', paused: false, title: '',
+        el: null, url: '', loadedAt: -1, cache: [], abort: null, utter: null, bar: null, run: 0 };
+    const readVoicePref = () => (RemminStore.get(READ_KEY) === 'ai' ? 'ai' : 'browser');
+    const readAiOk = () => { const s = dictateService(); return !!(s && s.id === 'openai'); };
+    // the text a person sees (no pictures, videos, audio or buttons), each paragraph on its own line
+    function readableText(root) {
+        let out = '';
+        const nl = () => { if (out && !out.endsWith('\n')) out += '\n'; };
+        (function walk(node) {
+            node.childNodes.forEach((ch) => {
+                if (ch.nodeType === 3) { out += ch.nodeValue; return; }
+                if (ch.nodeType !== 1) return;
+                const tag = ch.tagName.toUpperCase();
+                if (tag === 'BR') { out += '\n'; return; }
+                if (/^(IMG|SCRIPT|STYLE|NOSCRIPT|TEMPLATE|VIDEO|AUDIO|IFRAME|SVG|CANVAS|BUTTON|SELECT|INPUT|TEXTAREA)$/.test(tag) ||
+                    ch.hasAttribute('data-voice') || (ch.classList && ch.classList.contains('video-embed')) || ch.getAttribute('aria-hidden') === 'true') { nl(); return; }
+                const block = /^(DIV|P|LI|H[1-6]|BLOCKQUOTE|UL|OL|PRE|TR|TABLE|SECTION|ARTICLE|HEADER|FOOTER|DT|DD|FIGCAPTION)$/.test(tag);
+                if (block) nl();
+                walk(ch);
+                if (block) nl(); else if (tag === 'TD' || tag === 'TH') out += ' ';
+            });
+        })(root);
+        return out.replace(/\u00a0/g, ' ').replace(/[ \t\f\v]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{2,}/g, '\n').trim();
+    }
+    const readableHtml = (html) => readableText(new DOMParser().parseFromString(html || '', 'text/html').body);
+    // the text in pieces: whole sentences together up to READ_PIECE letters; a very long sentence at a space
+    function readPieces(text) {
+        const out = [];
+        let cur = '';
+        const push = () => { if (cur.trim()) out.push(cur.trim()); cur = ''; };
+        text.split('\n').forEach((para) => {
+            para = para.trim();
+            if (!para) return;
+            if (/[\p{L}\p{N}]$/u.test(para)) para += '.'; // (a heading or a line without a full stop: a short pause after it)
+            para.split(/(?<=[.!?…。！？])\s+/u).forEach((s) => {
+                while (s.length > READ_PIECE) {
+                    push();
+                    let cut = s.lastIndexOf(' ', READ_PIECE);
+                    if (cut < READ_PIECE / 2) cut = READ_PIECE;
+                    out.push(s.slice(0, cut).trim());
+                    s = s.slice(cut).trim();
+                }
+                if (cur && cur.length + s.length + 1 > READ_PIECE) push();
+                cur += (cur ? ' ' : '') + s;
+            });
+        });
+        push();
+        return out.filter((p) => /[\p{L}\p{N}]/u.test(p)); // (pieces of only dots or dashes: nothing to say)
+    }
+    // the language of the text (for the browser voice): letters of their own, or the most common small words
+    const READ_WORDS = Object.fromEntries(Object.entries({
+        nl: 'de het een en van ik je dat niet is op te zijn met voor er maar ook wat als bij nog wel dan naar dit hij ze we wordt om',
+        en: 'the and of to is in it you that was for on are with as this be at have not but they what will an by from',
+        de: 'der die und das ist nicht ich du sie ein eine zu den mit sich auf für von dem auch es wir wird bei aus',
+        fr: 'le la les et des est un une que pas je vous il elle dans pour sur avec ce qui ne au du mais nous',
+        es: 'el la los las y que es un una no por con para se del lo como más pero su al muy está'
+    }).map(([lang, words]) => [lang, new Set(words.split(' '))]));
+    function readLang(text) {
+        const sample = text.slice(0, 4000);
+        if (/[\u3040-\u30ff]/.test(sample)) return 'ja';
+        if (/[\uac00-\ud7af]/.test(sample)) return 'ko';
+        if (/[\u4e00-\u9fff]/.test(sample)) return 'zh';
+        const words = sample.toLowerCase().match(/\p{L}+/gu) || [];
+        let best = '', score = 0;
+        Object.entries(READ_WORDS).forEach(([lang, set]) => {
+            const n = words.reduce((t, w) => t + (set.has(w) ? 1 : 0), 0);
+            if (n > score) { best = lang; score = n; }
+        });
+        return score >= 2 ? best : String(navigator.language || I18N.lang || 'en').slice(0, 2).toLowerCase();
+    }
+
+    /* ---- the bar at the bottom ---- */
+    function readBar() {
+        if (!ra.parts.length) { if (ra.bar) ra.bar.hidden = true; return; }
+        if (!ra.bar) {
+            const bar = document.createElement('div');
+            bar.className = 'read-bar';
+            bar.setAttribute('role', 'region');
+            bar.setAttribute('aria-label', 'Read out loud');
+            bar.innerHTML = '<div class="read-top"><span class="read-title" translate="no"></span><span class="read-count" translate="no"></span></div>' +
+                '<div class="read-now" aria-live="off" translate="no"></div>' +
+                '<div class="read-btns">' +
+                '<button type="button" class="read-btn" data-act="prev" title="Back to the previous piece" aria-label="Previous piece">⏮</button>' +
+                '<button type="button" class="read-btn read-play" data-act="play"></button>' +
+                '<button type="button" class="read-btn" data-act="next" title="Skip to the next piece" aria-label="Next piece">⏭</button>' +
+                '<select class="read-voice" title="The voice that reads" aria-label="Voice">' +
+                '<option value="browser">🗣️ Browser voice (free)</option><option value="ai">✨ AI voice (OpenAI)</option></select>' +
+                '<button type="button" class="read-btn" data-act="stop" title="Stop reading" aria-label="Stop">⏹</button></div>';
+            bar.addEventListener('click', (e) => {
+                const b = e.target.closest('[data-act]');
+                if (!b) return;
+                const act = b.dataset.act;
+                if (act === 'stop') readStop();
+                else if (act === 'play') { if (ra.paused) readResume(); else readPause(); }
+                else readJump(act === 'next' ? 1 : -1);
+            });
+            bar.querySelector('.read-voice').addEventListener('change', (e) => readSetVoice(e.target.value));
+            document.body.appendChild(bar);
+            I18N.now(bar);
+            ra.bar = bar;
+        }
+        const bar = ra.bar;
+        bar.hidden = false;
+        bar.querySelector('.read-title').textContent = `🔊 ${ra.title || I18N.tr('Read out loud')}`;
+        bar.querySelector('.read-count').textContent = `${Math.min(ra.at + 1, ra.parts.length)} / ${ra.parts.length}`;
+        bar.querySelector('.read-now').textContent = ra.parts[ra.at] || '';
+        const play = bar.querySelector('.read-play');
+        play.textContent = ra.paused ? '▶' : '⏸';
+        play.title = I18N.tr(ra.paused ? 'Go on reading' : 'Pause');
+        play.setAttribute('aria-label', play.title);
+        bar.querySelector('[data-act="prev"]').disabled = ra.at <= 0;
+        bar.querySelector('[data-act="next"]').disabled = ra.at >= ra.parts.length - 1;
+        bar.querySelector('.read-voice').value = ra.voice;
+    }
+
+    /* ---- reading ---- */
+    // what is being said stops (the place in the text stays)
+    function readHush() {
+        ra.tok++;
+        if (window.speechSynthesis) { try { speechSynthesis.cancel(); } catch (_) { /* fine */ } }
+        if (ra.el) ra.el.pause();
+        ra.loadedAt = -1;
+    }
+    function readStop() {
+        readHush();
+        if (ra.abort) ra.abort.abort();
+        ra.abort = null;
+        ra.cache = [];
+        ra.parts = [];
+        ra.at = 0;
+        ra.paused = false;
+        if (ra.url) { URL.revokeObjectURL(ra.url); ra.url = ''; }
+        readBar();
+    }
+    function readGo() {
+        if (!ra.parts.length) return;
+        if (ra.at >= ra.parts.length) { readStop(); return; }
+        const tok = ++ra.tok;
+        ra.paused = false;
+        readBar();
+        if (ra.voice === 'ai') readSpeakAi(tok); else readSpeakBrowser(tok);
+    }
+    function readSpeakBrowser(tok) {
+        if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) { toast('This browser cannot read aloud'); readStop(); return; }
+        const u = new SpeechSynthesisUtterance(ra.parts[ra.at]);
+        const v = browserVoiceFor(ra.lang);
+        if (v) { u.voice = v; u.lang = v.lang; } else u.lang = ra.lang;
+        const next = () => { if (tok !== ra.tok || ra.paused) return; ra.at++; readGo(); };
+        u.onend = next;
+        u.onerror = (e) => {
+            const why = (e && e.error) || '';
+            if (why === 'interrupted' || why === 'canceled' || tok !== ra.tok) return;
+            // it can't be said (no voice, not allowed yet…): wait for ▶ rather than skip the whole text
+            ra.paused = true;
+            readBar();
+            toast(why === 'not-allowed' ? 'Press ▶ to start reading' : `This browser could not read it aloud${why ? ` (${why})` : ''}. Press ▶ to try again, or choose the AI voice.`);
+        };
+        ra.utter = u; // (Chrome forgets an utterance nothing points to: its "end" then never comes)
+        try { speechSynthesis.resume(); } catch (_) { /* fine */ }
+        speechSynthesis.speak(u);
+    }
+    // the mp3 of piece i from the AI voice (asked once; the next one is asked while this one plays)
+    function readAiPiece(i) {
+        if (!ra.cache[i]) {
+            const svc = dictateService(), cfg = dictateCfg();
+            if (!ra.abort) ra.abort = new AbortController();
+            ra.cache[i] = dictateWithModels(svc, 'tts', DICTATE_TTS, (model) => dictateFetch(svc, '/audio/speech', {
+                model, voice: cfg.voice, input: ra.parts[i], response_format: 'mp3',
+                ...(model === 'gpt-4o-mini-tts' ? { instructions: 'Read this text aloud clearly and naturally at a calm pace, like an audiobook narrator, in the language of the text with a native accent.' } : {})
+            }, ra.abort.signal, true));
+            ra.cache[i].catch(() => { /* (asked ahead: nobody may wait for it) */ });
+        }
+        return ra.cache[i];
+    }
+    async function readSpeakAi(tok) {
+        if (!readAiOk()) { readNoAi(); ra.voice = 'browser'; readGo(); return; }
+        const at = ra.at;
+        let blob;
+        try { blob = await readAiPiece(at); } catch (err) {
+            if (tok !== ra.tok || (err && err.name === 'AbortError')) return;
+            ra.cache = [];
+            toast(`The AI voice did not work${err && err.message ? `: ${err.message}` : ''}. The browser voice reads on.`);
+            ra.voice = 'browser';
+            readGo();
+            return;
+        }
+        if (tok !== ra.tok) return;
+        if (at + 1 < ra.parts.length) readAiPiece(at + 1);
+        if (!ra.el) ra.el = new Audio();
+        const el = ra.el;
+        if (ra.url) URL.revokeObjectURL(ra.url);
+        ra.url = URL.createObjectURL(blob);
+        el.src = ra.url;
+        ra.loadedAt = at;
+        el.onended = () => { if (tok !== ra.tok) return; ra.cache[at] = null; ra.at++; readGo(); };
+        if (ra.paused) return; // (paused while it was being made: ▶ plays it)
+        try { await el.play(); } catch (err) {
+            if (tok !== ra.tok) return;
+            ra.paused = true;
+            readBar();
+            if (err && err.name === 'NotAllowedError') toast('Press ▶ to start reading');
+        }
+    }
+    function readPause() {
+        if (!ra.parts.length || ra.paused) return;
+        ra.paused = true;
+        if (ra.voice === 'ai' && ra.el && ra.loadedAt === ra.at) ra.el.pause();
+        else if (ra.voice !== 'ai') readHush(); // (the browser voice: this piece again from its start)
+        readBar();
+    }
+    function readResume() {
+        if (!ra.parts.length) return;
+        if (ra.voice === 'ai' && ra.el && ra.loadedAt === ra.at && !ra.el.ended) {
+            ra.paused = false;
+            readBar();
+            ra.el.play().catch(() => { ra.paused = true; readBar(); });
+            return;
+        }
+        readGo();
+    }
+    function readJump(d) {
+        const to = Math.max(0, Math.min(ra.parts.length - 1, ra.at + d));
+        if (to === ra.at) return;
+        readHush();
+        ra.at = to;
+        if (ra.paused) readBar(); else readGo();
+    }
+    function readNoAi() {
+        toast('The AI voice needs an OpenAI key (Mistral has no voice): add it in AI settings. The browser voice reads now.',
+            { label: 'AI settings', onClick: () => openSettings('dictate') });
+    }
+    function readSetVoice(v) {
+        if (v === 'ai' && !readAiOk()) { readNoAi(); v = 'browser'; }
+        RemminStore.set(READ_KEY, v);
+        if (v === ra.voice) { readBar(); return; }
+        readHush();
+        ra.voice = v;
+        if (ra.paused) readBar(); else readGo();
+    }
+    // the audio may only start in a click: start a silent sound in it, the AI voice plays later in the same element
+    function readPrime() {
+        if (!ra.el) ra.el = new Audio();
+        try {
+            const el = ra.el;
+            el.src = URL.createObjectURL(dictateSilentWav());
+            el.play().then(() => el.pause(), () => {});
+        } catch (_) { /* later */ }
+        if (window.speechSynthesis) { try { speechSynthesis.cancel(); speechSynthesis.resume(); } catch (_) { /* fine */ } }
+    }
+    /* Read out loud: text, or a promise of it (a file that is still being read). Call it in a click. */
+    async function readAloud(text, title = '') {
+        const run = ++ra.run;
+        stopDictateSpeech();
+        readStop();
+        ra.voice = readVoicePref();
+        if (ra.voice === 'ai' && !readAiOk()) ra.voice = 'browser';
+        if (ra.voice === 'ai') readPrime();
+        try { text = String((await text) || '').trim(); } catch (_) { text = ''; }
+        if (run !== ra.run) return; // (another text was started meanwhile)
+        if (!text) { toast('There is no text to read'); return; }
+        ra.parts = readPieces(text);
+        if (!ra.parts.length) { toast('There is no text to read'); return; }
+        ra.lang = readLang(text);
+        ra.title = String(title || '').trim();
+        ra.at = 0;
+        readGo();
+    }
+    const readAction = (text, title) => ({ label: 'Read out loud', icon: '🔊', run: () => readAloud(typeof text === 'function' ? text() : text, title) });
+    // the text of a Text window (the one shown in the note: as it is now, with what was just typed)
+    function winReadText(note, win) {
+        if (isPrivateLocked(note)) return '';
+        const act = activeWin(note, 'text');
+        if (act && act.id === win.id) return note.id === state.currentNoteId ? readableText(editorEl) : readableHtml(note.html);
+        return readableHtml((win.data && win.data.html) || '');
+    }
+    // a .txt / .md / .html file of the Workspace (read from the device)
+    const drvIsReadable = (f) => { const m = drvMime(f); return !!mediaMeta(f.src) && drvSize(f) <= DRV_TEXT_MAX && (drvIsHtml(f, m) || m === 'text/plain' || m === 'text/markdown' || /\.(txt|md|markdown)$/i.test(f.name)); };
+    async function drvReadText(f) {
+        let raw = '';
+        try { raw = await (await mediaBlob(f.src)).text(); } catch (_) { toast('Could not read this file'); return ''; }
+        return drvIsHtml(f, drvMime(f)) ? readableHtml(raw) : raw;
+    }
+
+    /* right-click on selected text (anywhere: Text, a .txt / .html window, transcripts…): Read out loud, Copy,
+     * and in text you can change also Cut and Paste. Pictures, links, videos… keep their own menus. */
+    document.addEventListener('contextmenu', (e) => {
+        if (e.defaultPrevented || e.shiftKey || window.matchMedia('(hover: none)').matches) return; // (phones: their own selection menu)
+        if (e.target.closest && e.target.closest('input, textarea, select, .tree-menu')) return;
+        const sel = window.getSelection();
+        if (!sel || sel.isCollapsed || !sel.rangeCount) return;
+        const range = sel.getRangeAt(0).cloneRange();
+        const on = [...range.getClientRects()].some((r) => e.clientX >= r.left - 2 && e.clientX <= r.right + 2 && e.clientY >= r.top - 2 && e.clientY <= r.bottom + 2);
+        if (!on) return;
+        const frag = range.cloneContents();
+        const box = document.createElement('div');
+        box.appendChild(frag);
+        const text = readableText(box) || String(sel).trim();
+        if (!text) return;
+        e.preventDefault();
+        const node = range.commonAncestorContainer;
+        const host = (node.nodeType === 1 ? node : node.parentElement);
+        const editable = host && host.isContentEditable ? host.closest('[contenteditable="true"], [contenteditable=""]') || host : null;
+        const back = () => { // the selection as it was (the menu may have taken it away)
+            if (editable) editable.focus({ preventScroll: true });
+            const s = window.getSelection();
+            s.removeAllRanges();
+            s.addRange(range);
+        };
+        menuAt(e.clientX, e.clientY, 'Selected text', [
+            readAction(text, I18N.tr('Selected text')),
+            ...(editable ? [{ label: 'Cut', icon: '✂', run: () => { back(); try { document.execCommand('cut'); } catch (_) { toast('Press Ctrl+X to cut'); } } }] : []),
+            { label: 'Copy', icon: '⧉', run: () => { back(); if (!copyButton()) navigator.clipboard && navigator.clipboard.writeText(text).then(() => toast('Copied'), () => {}); } },
+            ...(editable && editable === editorEl ? [{ label: 'Paste', icon: '📋', run: () => { back(); pasteButton(); } }] : [])
+        ]);
+    });
+    window.addEventListener('pagehide', () => { if (ra.parts.length) readStop(); });
 
     /* ---- the AI ---- */
     // body: null = GET

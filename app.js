@@ -17620,23 +17620,38 @@ RemminStore.ready.then(async () => {
     // the width of a column (see "the width of a column" below)
     const PJ_COL_MIN = 180, PJ_COL_MAX = 900;
     const pjColW = (col) => (Number.isFinite(col.w) && col.w > 0 ? Math.round(Math.max(PJ_COL_MIN, Math.min(PJ_COL_MAX, col.w))) : 0);
-    /* ---- the name of a column again every 5 cm down a long column (faint, over the items), so you still see which
-     * column it is far below its top; also while dragging an item (then every column is as tall as the tallest) ---- */
+    /* ---- the name of a column again further down, so you see at every height which column it is:
+     * - between the items (never over one): after every second item (2|3, 4|5 …), in a gap of its own
+     * - below the last item: every 5 cm, down to the bottom of the board (every column is as tall as the tallest) ---- */
     const PJ_MARK_STEP = 189; // 5 cm (96 px per inch)
+    const PJ_GAP_EVERY = 2;
+    function pjCardsHtml(col) {
+        const shown = col.cards.filter(pjShown);
+        const mark = `<div class="pj-gap-mark" aria-hidden="true" translate="no"><span>${escapeHtml(col.name)}</span></div>`;
+        return shown.map((c, i) => pjCardHtml(c) + ((i + 1) % PJ_GAP_EVERY === 0 && i < shown.length - 1 ? mark : '')).join('');
+    }
     function pjMarksFor(colEl) {
         const box = colEl.querySelector('.pj-col-marks');
-        const name = colEl.querySelector('.pj-col-name');
-        if (!box || !name) return;
-        const h = colEl.clientHeight, n = Math.max(0, Math.floor((h - 50) / PJ_MARK_STEP));
-        if (box.childElementCount === n && box.dataset.name === name.textContent) return;
-        box.dataset.name = name.textContent;
-        box.innerHTML = Array.from({ length: n }, (_, i) => `<span class="pj-col-mark" style="top:${(i + 1) * PJ_MARK_STEP}px">${escapeHtml(name.textContent)}</span>`).join('');
+        const add = colEl.querySelector('.pj-add-card');
+        if (!box || !add) return;
+        const name = colEl.dataset.name || '';
+        const h = colEl.clientHeight, from = add.offsetTop + add.offsetHeight;
+        const tops = [];
+        for (let y = from + 50; y <= h - 16; y += PJ_MARK_STEP) tops.push(Math.round(y));
+        const key = `${name}|${tops.join(',')}`;
+        if (box.dataset.key === key) return;
+        box.dataset.key = key;
+        box.innerHTML = tops.map((y) => `<span class="pj-col-mark" style="top:${y}px">${escapeHtml(name)}</span>`).join('');
     }
-    const pjMarksRO = window.ResizeObserver ? new ResizeObserver((list) => list.forEach((x) => { if (x.target.isConnected) pjMarksFor(x.target); })) : null;
+    // (the column, and its items: an item that grows while you type moves where the empty part starts)
+    const pjMarksRO = window.ResizeObserver ? new ResizeObserver((list) => list.forEach((x) => {
+        const col = x.target.isConnected && x.target.closest('.pj-col');
+        if (col) pjMarksFor(col);
+    })) : null;
     function pjWatchMarks() {
         if (!pjMarksRO) return;
         pjMarksRO.disconnect();
-        pjCols.querySelectorAll('.pj-col').forEach((c) => pjMarksRO.observe(c));
+        pjCols.querySelectorAll('.pj-col, .pj-col > .pj-cards').forEach((c) => pjMarksRO.observe(c));
     }
 
     function renderProject() {
@@ -17647,7 +17662,7 @@ RemminStore.ready.then(async () => {
         $('pjUndo').disabled = !pj.undo.length;
         $('pjRedo').disabled = !pj.redo.length;
         pjCols.innerHTML = pj.columns.map((col) => `
-            <div class="pj-col" data-col="${col.id}"${pjColW(col) ? ` style="flex-basis:${pjColW(col)}px"` : ''}>
+            <div class="pj-col" data-col="${col.id}" data-name="${escapeHtml(col.name)}"${pjColW(col) ? ` style="flex-basis:${pjColW(col)}px"` : ''}>
                 <span class="pj-col-resize" title="Drag to make this column wider or narrower · double-click: back to the standard width"></span>
                 <div class="pj-col-marks" aria-hidden="true" translate="no"></div>
                 <div class="pj-col-head">
@@ -17655,7 +17670,7 @@ RemminStore.ready.then(async () => {
                     <span class="pj-count" title="${col.cards.filter(pjShown).length === col.cards.length ? '' : `${col.cards.length - col.cards.filter(pjShown).length} hidden`}">${col.cards.filter(pjShown).length === col.cards.length ? col.cards.length : `${col.cards.filter(pjShown).length}/${col.cards.length}`}</span>
                     <button type="button" class="pj-col-menu" title="Column options" aria-label="Column options">⋯</button>
                 </div>
-                <div class="pj-cards">${col.cards.filter(pjShown).map(pjCardHtml).join('')}</div>
+                <div class="pj-cards">${pjCardsHtml(col)}</div>
                 <button type="button" class="pj-add-card">+ Add item</button>
             </div>`).join('') +
             '<button type="button" class="pj-add-col" id="pjAddCol">+ Add column</button>';
@@ -22403,18 +22418,20 @@ RemminStore.ready.then(async () => {
     const READ_KEY = 'remmin.readAloud.v1';
     const READ_PIECE = 280; // letters per piece at most (cut after a sentence where possible)
     const READ_RATE_KEY = 'remmin.readRate.v1';
+    const READ_VOL_KEY = 'remmin.readVolume.v1';
     const READ_RATES = [0.5, 0.75, 0.8, 0.9, 1, 1.1, 1.2, 1.5, 2, 3]; // how fast it is said (1 = normal)
     const READ_CPS = 14; // letters said per second at normal speed (to turn ⏪ ⏩ 15 seconds into letters for the browser voice)
     const READ_SKIP = 15; // seconds ⏪ ⏩ go back / forward
     /* where it is: piece `at`, from letter `off` of it (the browser voice: it starts there; ⏸ keeps the word it was at).
      * `seek`: where the AI voice starts in the next piece it plays (seconds; below 0: counted from its end).
      * `done`: the end was reached (the bar stays: ▶ or ⏮ reads it again). */
-    const ra = { parts: [], at: 0, off: 0, pos: 0, bound: false, t0: 0, seek: null, done: false, rate: 1,
+    const ra = { parts: [], at: 0, off: 0, pos: 0, bound: false, t0: 0, seek: null, done: false, rate: 1, vol: 1, spokenVol: 1,
         tok: 0, lang: 'en', voice: 'browser', paused: false, title: '',
         el: null, url: '', loadedAt: -1, cache: [], abort: null, utter: null, bar: null, run: 0 };
     const readVoicePref = () => (RemminStore.get(READ_KEY) === 'ai' ? 'ai' : 'browser');
     const readRatePref = () => { const r = Number(RemminStore.get(READ_RATE_KEY)); return READ_RATES.includes(r) ? r : 1; };
     const readRateName = (r) => `${r}×`;
+    const readVolPref = () => { const v = Number(RemminStore.get(READ_VOL_KEY)); return RemminStore.get(READ_VOL_KEY) != null && Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 1; };
     const readAiOk = () => { const s = dictateService(); return !!(s && s.id === 'openai'); };
     // the text a person sees (no pictures, videos, audio or buttons), each paragraph on its own line
     function readableText(root) {
@@ -22501,8 +22518,10 @@ RemminStore.ready.then(async () => {
                 `<button type="button" class="read-btn read-skip" data-act="fwd" title="${READ_SKIP} seconds forward" aria-label="${READ_SKIP} seconds forward">${READ_SKIP}s ⏩</button>` +
                 '<select class="read-rate" title="How fast it is read (1× is normal)" aria-label="Speed" translate="no">' +
                 READ_RATES.map((r) => `<option value="${r}">${readRateName(r)}</option>`).join('') + '</select></div>' +
+                '<div class="read-row2"><span class="read-vol-ico" aria-hidden="true">🔊</span>' +
+                '<input type="range" class="read-vol" min="0" max="100" step="1" title="Volume" aria-label="Volume">' +
                 '<select class="read-voice" title="The voice that reads" aria-label="Voice">' +
-                '<option value="browser">🗣️ Browser voice (free)</option><option value="ai">✨ AI voice (OpenAI)</option></select>';
+                '<option value="browser">🗣️ Browser voice (free)</option><option value="ai">✨ AI voice (OpenAI)</option></select></div>';
             bar.addEventListener('click', (e) => {
                 const b = e.target.closest('[data-act]');
                 if (!b || b.disabled) return;
@@ -22513,6 +22532,9 @@ RemminStore.ready.then(async () => {
                 else readSkip(act === 'fwd' ? READ_SKIP : -READ_SKIP);
             });
             bar.querySelector('.read-voice').addEventListener('change', (e) => readSetVoice(e.target.value));
+            const vol = bar.querySelector('.read-vol');
+            vol.addEventListener('input', () => readSetVol(Number(vol.value) / 100, false));
+            vol.addEventListener('change', () => readSetVol(Number(vol.value) / 100, true));
             bar.querySelector('.read-rate').addEventListener('change', (e) => readSetRate(Number(e.target.value)));
             document.body.appendChild(bar);
             I18N.now(bar);
@@ -22529,6 +22551,9 @@ RemminStore.ready.then(async () => {
         play.setAttribute('aria-label', play.title);
         bar.querySelector('[data-act="fwd"]').disabled = ra.done;
         bar.querySelector('.read-voice').value = ra.voice;
+        const vol = bar.querySelector('.read-vol');
+        if (document.activeElement !== vol) vol.value = String(Math.round(ra.vol * 100));
+        bar.querySelector('.read-vol-ico').textContent = ra.vol === 0 ? '🔇' : ra.vol < 0.5 ? '🔉' : '🔊';
         bar.querySelector('.read-rate').value = String(ra.rate);
     }
 
@@ -22599,6 +22624,8 @@ RemminStore.ready.then(async () => {
         const v = browserVoiceFor(ra.lang);
         if (v) { u.voice = v; u.lang = v.lang; } else u.lang = ra.lang;
         u.rate = ra.rate;
+        u.volume = ra.vol;
+        ra.spokenVol = ra.vol; // (the volume this piece is being said at)
         ra.pos = off;
         ra.bound = false;
         ra.t0 = 0;
@@ -22656,6 +22683,7 @@ RemminStore.ready.then(async () => {
         el.src = ra.url;
         el.defaultPlaybackRate = ra.rate; // (a new sound starts at the default speed)
         el.playbackRate = ra.rate;
+        el.volume = ra.vol;
         ra.loadedAt = at;
         // (the piece before this one goes; this one stays a while, for ⏪)
         el.onended = () => { if (tok !== ra.tok) return; if (at > 0) ra.cache[at - 1] = null; ra.at++; ra.off = 0; ra.seek = null; readGo(); };
@@ -22778,6 +22806,21 @@ RemminStore.ready.then(async () => {
         if (ra.el) { ra.el.defaultPlaybackRate = r; ra.el.playbackRate = r; }
         if (speaking) { readHush(); ra.off = pos; readGo(); } else readBar();
     }
+    /* the volume (kept on this device): the AI voice right away while the slider moves; the browser voice can't
+     * change it while it speaks, so when the slider is let go it goes on from the word it is at, at the new volume */
+    function readSetVol(v, done) {
+        v = Math.max(0, Math.min(1, Number.isFinite(v) ? v : 1));
+        ra.vol = v;
+        if (ra.el) ra.el.volume = v;
+        if (!done) { readBar(); return; }
+        RemminStore.set(READ_VOL_KEY, String(v));
+        if (ra.voice !== 'ai' && !ra.paused && ra.parts.length && ra.spokenVol !== v) {
+            const pos = readWordAt(ra.parts[ra.at], readPosNow());
+            readHush();
+            ra.off = pos;
+            readGo();
+        } else readBar();
+    }
     // the audio may only start in a click: start a silent sound in it, the AI voice plays later in the same element
     function readPrime() {
         if (!ra.el) ra.el = new Audio();
@@ -22795,6 +22838,8 @@ RemminStore.ready.then(async () => {
         readStop();
         ra.voice = readVoicePref();
         ra.rate = readRatePref();
+        ra.vol = readVolPref();
+        if (ra.el) ra.el.volume = ra.vol;
         if (ra.voice === 'ai' && !readAiOk()) ra.voice = 'browser';
         if (ra.voice === 'ai') readPrime();
         try { text = String((await text) || '').trim(); } catch (_) { text = ''; }

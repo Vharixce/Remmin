@@ -2335,7 +2335,7 @@ body.touch-dragging, body.touch-dragging * { -webkit-user-select: none !importan
 .pj-bar { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
 .pj-tip { font-size: 11px; color: var(--text-dim); margin-left: 6px; }
 .pj-columns {
-    display: flex; align-items: flex-start; gap: 10px; overflow-x: auto; padding-bottom: 10px;
+    display: flex; align-items: stretch; gap: 10px; overflow-x: auto; padding-bottom: 10px;
     min-height: max(360px, calc(100dvh - 300px));
 }
 .pj-col {
@@ -2355,7 +2355,14 @@ body.touch-dragging, body.touch-dragging * { -webkit-user-select: none !importan
 .pj-col-resize:hover::after, .project-board.pj-sizing .pj-col-resize::after { opacity: 1; }
 .project-board.pj-sizing, .project-board.pj-sizing * { cursor: col-resize !important; }
 @media (hover: none) { .pj-col-resize { width: 22px; right: -12px; } .pj-col-resize::after { left: 9px; opacity: .35; } }
-/* the name of the column again every 5 cm down a long column: faint, over the items, never in the way of the mouse */
+/* the name of the column again further down: between every second and third item (a gap of its own, never over an
+ * item), and every 5 cm in the empty part below the last item, down to the bottom of the board */
+.pj-gap-mark { display: flex; justify-content: center; margin: 2px 0; pointer-events: none; }
+.pj-gap-mark > span {
+    max-width: calc(100% - 16px); padding: 1px 10px; border-radius: 9px; font-size: 11px; font-weight: 600; line-height: 1.5;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    color: var(--text-dim); background: var(--card); box-shadow: 0 0 0 1px rgba(var(--primary-rgb), .35); opacity: .82;
+}
 .pj-col-marks { position: absolute; inset: 0; pointer-events: none; z-index: 2; overflow: hidden; border-radius: inherit; }
 .pj-col-mark {
     position: absolute; left: 50%; transform: translate(-50%, -50%); max-width: calc(100% - 24px);
@@ -2390,9 +2397,8 @@ body.touch-dragging, body.touch-dragging * { -webkit-user-select: none !importan
 .pj-holder { border: 1px dashed var(--primary); border-radius: 7px; background: rgba(var(--primary-rgb), .08); }
 .pj-ghost { position: fixed; left: 0; top: 0; z-index: 10000; pointer-events: none; cursor: grabbing; box-shadow: 0 10px 28px rgba(0, 0, 0, .5); opacity: .95; }
 .project-board.dragging, .project-board.dragging * { cursor: grabbing !important; }
-/* while dragging every column is as tall as the tallest one: drop anywhere in (or above / below) it */
-.project-board.dragging .pj-columns { align-items: stretch; }
-.project-board.dragging .pj-add-col { align-self: flex-start; }
+/* every column is as tall as the tallest one (the board): while dragging, drop anywhere in it */
+.pj-add-col { align-self: flex-start; }
 .pj-col.drop-col { border-color: var(--primary); background: linear-gradient(rgba(var(--primary-rgb), .08), rgba(var(--primary-rgb), .08)), var(--card); }
 @media (max-width: 760px) { .pj-col { flex-basis: 240px; } .pj-tip { display: none; } }
 .pj-grip { display: none; position: absolute; left: 0; top: 0; bottom: 0; width: 26px; align-items: center; justify-content: center; color: var(--text-dim); font-size: 14px; touch-action: none; cursor: grab; }
@@ -3849,6 +3855,11 @@ button.dictate-agenda:hover { border-color: var(--primary); }
     color: var(--text); font: inherit; font-size: 12px; padding: 0 6px; cursor: pointer;
 }
 .read-voice:focus { outline: none; border-color: var(--primary); }
+/* the second row: volume, then the voice */
+.read-row2 { display: flex; align-items: center; gap: 6px; }
+.read-row2 .read-voice { width: auto; flex: 1; }
+.read-vol-ico { flex: none; width: 18px; text-align: center; font-size: 13px; }
+.read-vol { flex: 0 1 120px; min-width: 60px; accent-color: var(--primary); cursor: pointer; }
 @media (max-width: 760px) {
     .read-bar { right: 12px; left: 12px; width: auto; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
 }

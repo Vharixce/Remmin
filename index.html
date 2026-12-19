@@ -247,6 +247,8 @@
                             <button class="tool-btn" data-cmd="italic" title="Italic (Ctrl+I)"><i>I</i></button>
                             <button class="tool-btn" data-cmd="underline" title="Underline (Ctrl+U)"><u>U</u></button>
                             <button class="tool-btn" data-cmd="strikeThrough" title="Strikethrough (Ctrl+Shift+X)"><s>S</s></button>
+                            <button class="tool-btn font-btn" id="textFontBtn" type="button" title="Font: select text, then pick a font (nothing selected: for what you type next)"><span class="font-name">Default font</span><span class="font-caret">▾</span></button>
+                            <button class="tool-btn size-btn" id="textSizeBtn" type="button" title="Font size (Ctrl+Shift+&gt; bigger, Ctrl+Shift+&lt; smaller)"><span class="font-size">–</span><span class="font-caret">▾</span></button>
                             <span class="text-colors" id="textColors" title="Text colour"></span>
                             <button class="tool-btn hilite-btn" id="textHiliteBtn" type="button" title="Text background colour (like the highlighter in Word): select text, then pick a colour – ∅ takes it away"><span class="hilite-ico">ab</span><span class="hilite-caret">▾</span></button>
                             <button class="tool-btn marker-btn" id="textMarkerBtn" type="button" aria-pressed="false" title="Marker (Ctrl+Alt+M): drag over text to give it the marker colour – click again (or Esc) to stop. Choose the colour with the button on the left">🖍 Marker</button>
@@ -300,6 +302,8 @@
                             <button class="tool-btn" type="button" data-cb-cmd="italic" title="Italic (Ctrl+I)"><i>I</i></button>
                             <button class="tool-btn" type="button" data-cb-cmd="underline" title="Underline (Ctrl+U)"><u>U</u></button>
                             <button class="tool-btn" type="button" data-cb-cmd="strikeThrough" title="Strikethrough"><s>S</s></button>
+                            <button class="tool-btn font-btn" type="button" id="cbFontBtn" title="Font of the selected text, or of all the text of the selected sticky notes / texts"><span class="font-name">Default font</span><span class="font-caret">▾</span></button>
+                            <button class="tool-btn size-btn" type="button" id="cbSizeBtn" title="Font size of the selected text, or of all the text of the selected sticky notes / texts (Ctrl+Shift+&gt; / &lt;)"><span class="font-size">–</span><span class="font-caret">▾</span></button>
                             <span class="text-colors" id="cbTextColors" title="Text colour"></span>
                             <button class="tool-btn hilite-btn" type="button" id="cbHiliteBtn" title="Text background colour (like the highlighter in Word): select text, then pick a colour – ∅ takes it away"><span class="hilite-ico">ab</span><span class="hilite-caret">▾</span></button>
                             <button class="tool-btn" type="button" data-cb-cmd="insertUnorderedList" title="Bullet list">&bull; List</button>
@@ -385,6 +389,7 @@
                         <div class="meeting-board" id="meetingBoard" style="display:none;">
                             <div class="mtg-bar">
                                 <button class="mtg-rec-btn" type="button" id="mtgRecBtn">● Start Meeting Recording</button>
+                                <select class="rec-source mtg-source" id="mtgSource" title="Record from: the microphone, what this device plays (a video call, a video…) – you choose a tab or the entire screen and switch on “Also share … audio” – or both" hidden></select>
                                 <span class="mtg-status" id="mtgStatus"></span>
                                 <span class="mtg-tools">
                                     <button class="tool-btn" type="button" id="mtgUndo" title="Undo (Ctrl+Z)" disabled>↶</button>
@@ -668,6 +673,11 @@
                 <div>Voice note</div>
                 <button class="icon-btn" id="voiceClose" title="Close">&times;</button>
             </div>
+            <div class="plan-row rec-source-row" hidden>
+                <label for="voiceSource">Record</label>
+                <select class="rec-source" id="voiceSource" title="Where the sound comes from: the microphone, what this device plays (a video, a call…), or both"></select>
+            </div>
+            <div class="rec-source-hint" id="voiceSourceHint" hidden>When you press ●, choose a tab or the entire screen and switch on “Also share … audio”. Only the sound is recorded. Tip: use headphones when you record the microphone too.</div>
             <div class="voice-recorder">
                 <button class="voice-rec-btn" id="voiceRecBtn" type="button" title="Start recording">●</button>
                 <div class="voice-rec-info">

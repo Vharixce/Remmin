@@ -1726,18 +1726,20 @@ RemminStore.ready.then(async () => {
     }
     // Desktop: small drop-down under the ☰ button. Phone: the big action sheet.
     // an action can have bg: a background colour for its row (the colours of the windows in "Add a window")
-    function showMenu(anchor, title, actions) {
+    // keepFocus: the menu does not take the focus (the text you are typing in stays selected, e.g. Font / size)
+    function showMenu(anchor, title, actions, { keepFocus = false } = {}) {
         if (isMobile() || window.matchMedia('(hover: none)').matches) { showActionSheet(title, actions); return; }
         if (menuAnchor === anchor && !menuEl.hidden) { closeMenu(); return; }
         closeMenu();
         menuActions = actions;
+        menuEl.classList.toggle('keep-focus', !!keepFocus);
         menuEl.innerHTML = actions.map((a, i) =>
-            `<button type="button" role="menuitem" class="tree-menu-item${a.danger ? ' danger' : ''}${a.bg ? ' has-bg' : ''}" data-i="${i}"${a.bg ? ` style="--menu-bg:${a.bg}"` : ''}><span class="tree-menu-icon">${a.icon || ''}</span>${escapeHtml(a.label)}</button>`).join('');
+            `<button type="button" role="menuitem" class="tree-menu-item${a.danger ? ' danger' : ''}${a.bg ? ' has-bg' : ''}" data-i="${i}"${a.bg || a.font ? ` style="${a.bg ? `--menu-bg:${a.bg};` : ''}${a.font ? `font-family:${escapeHtml(a.font)}` : ''}"` : ''}><span class="tree-menu-icon">${a.icon || ''}</span>${escapeHtml(a.label)}</button>`).join('');
         menuEl.hidden = false;
         menuAnchor = anchor;
         anchor.classList.add('open');
         placeMenu(anchor);
-        menuEl.querySelector('button').focus({ preventScroll: true });
+        if (!keepFocus) menuEl.querySelector('button').focus({ preventScroll: true });
     }
     // a colour set in a small menu next to a button (folders / notes, project, collage)
     function pickBgColor(anchor, current, onPick) { pickColor(anchor, 'Background colour', PAL_FOLDER, 'pal-folder', current, onPick); }
@@ -2697,6 +2699,20 @@ RemminStore.ready.then(async () => {
     let textDirty = false;   // true once the user changed the text since it was loaded
     let selectedImg = null;
 
+    // the fonts and sizes of the Font / size buttons in Text and Collage (see applyFont)
+    const FONTS = [
+        ['arial', 'Arial', 'Arial, Helvetica, sans-serif'],
+        ['verdana', 'Verdana', 'Verdana, Geneva, sans-serif'],
+        ['trebuchet', 'Trebuchet MS', '"Trebuchet MS", Helvetica, sans-serif'],
+        ['georgia', 'Georgia', 'Georgia, "Times New Roman", serif'],
+        ['times', 'Times New Roman', '"Times New Roman", Times, serif'],
+        ['courier', 'Courier New', '"Courier New", Courier, monospace'],
+        ['comic', 'Comic Sans MS', '"Comic Sans MS", "Comic Neue", cursive'],
+        ['impact', 'Impact', 'Impact, "Arial Black", sans-serif']
+    ];
+    const FONT_SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 72];
+    const fontByKey = (k) => FONTS.find((f) => f[0] === k) || null;
+    const okFontSize = (v) => { const n = Math.round(Number(v)); return n >= 6 && n <= 96 ? n : 0; };
     const RICH_TAGS = new Set(['DIV', 'P', 'BR', 'B', 'STRONG', 'I', 'EM', 'U', 'UL', 'OL', 'LI',
         'IMG', 'SPAN', 'H1', 'H2', 'H3', 'BLOCKQUOTE', 'S', 'STRIKE', 'DEL', 'A', 'FONT']);
     const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
@@ -4472,10 +4488,20 @@ RemminStore.ready.then(async () => {
                     const bgOk = bg && HILITE_SET.has(bg) ? bg : '';
                     // the normal text colour (or the old "back to normal" marker) needs no colour tag
                     if (color === COLOR_MARK || color === plainTextHex()) color = '';
-                    if (!color && !bgOk) { child.replaceWith(...child.childNodes); return; }
+                    // the font and size from the Font / size buttons (only those)
+                    const font = child.tagName === 'SPAN' ? fontByKey(child.getAttribute('data-font')) : null;
+                    const size = child.tagName === 'SPAN' ? okFontSize(child.getAttribute('data-size')) : 0;
+                    if (!color && !bgOk && !font && !size) { child.replaceWith(...child.childNodes); return; }
                     const span = doc.createElement('span');
-                    span.setAttribute('style', [color && `color:${color}`, bgOk && `background-color:${bgOk}`].filter(Boolean).join(';'));
+                    if (font) span.setAttribute('data-font', font[0]);
+                    if (size) span.setAttribute('data-size', String(size));
+                    span.setAttribute('style', [color && `color:${color}`, bgOk && `background-color:${bgOk}`, font && `font-family:${font[2]}`, size && `font-size:${size}pt`].filter(Boolean).join(';'));
                     span.append(...child.childNodes);
+                    // the invisible character that held the cursor is not needed once there is text
+                    if ((font || size) && span.textContent.replace(/\u200B/g, '')) {
+                        const w = doc.createTreeWalker(span, NodeFilter.SHOW_TEXT);
+                        while (w.nextNode()) if (w.currentNode.data.includes('\u200B')) w.currentNode.data = w.currentNode.data.replace(/\u200B/g, '');
+                    }
                     child.replaceWith(span);
                     return;
                 }
@@ -4959,6 +4985,7 @@ RemminStore.ready.then(async () => {
             btn.classList.toggle('active', !!on);
         });
         $('headingBtn').classList.toggle('active', !!inside && /^H[123]$/.test(currentBlockTag()));
+        if (inside) updateFontBtnsText();
     }
     document.addEventListener('selectionchange', () => {
         if (state.prefs.mode === 'text') updateToolbarState();
@@ -5006,7 +5033,7 @@ RemminStore.ready.then(async () => {
         pickColor(anchor, 'Text background (marker)', PAL_HILITE, 'pal-hilite', hiliteColor, (c) => { setHiliteColor(c); if (onPick) onPick(c); });
     }
     // picking a colour keeps the text selected (the menu does not take the focus)
-    menuEl.addEventListener('mousedown', (e) => { if (e.target.closest('[data-bg]')) e.preventDefault(); });
+    menuEl.addEventListener('mousedown', (e) => { if (e.target.closest('[data-bg]') || menuEl.classList.contains('keep-focus')) e.preventDefault(); });
 
     $('textHiliteBtn').addEventListener('click', () => {
         if (!noteById(state.currentNoteId) || editorEl.contentEditable === 'false') return;
@@ -5028,6 +5055,152 @@ RemminStore.ready.then(async () => {
         editorEl.classList.toggle('marker-mode', textMarker);
     }
     $('textMarkerBtn').addEventListener('click', () => setTextMarker(!textMarker));
+
+    /* ---- font and font size (Text and Collage), like in Word ----
+     * Kept as <span data-font="georgia" data-size="14" style="font-family:…;font-size:14pt">: only these fonts and
+     * sizes are kept (see sanitizeHtml), so pasted web pages keep the normal look of the note. */
+    const FONT_MARK = 'remmin-font-mark';
+    // kind 'font' | 'size' on a span ('' = take it off)
+    function setFontAttr(el, kind, value) {
+        if (kind === 'font') {
+            const f = value && fontByKey(value);
+            if (f) { el.setAttribute('data-font', f[0]); el.style.fontFamily = f[2]; } else { el.removeAttribute('data-font'); el.style.removeProperty('font-family'); }
+        } else {
+            const n = okFontSize(value);
+            if (n) { el.setAttribute('data-size', String(n)); el.style.fontSize = `${n}pt`; } else { el.removeAttribute('data-size'); el.style.removeProperty('font-size'); }
+        }
+        // a span with nothing left on it is not needed
+        if (el.getAttribute('style') === '') el.removeAttribute('style');
+        if (el.tagName === 'SPAN' && !el.attributes.length && el.parentNode) el.replaceWith(...el.childNodes);
+    }
+    // anc holds el: anc's font / size no longer reaches el (anc is split around it, like Word does)
+    function splitAround(anc, el, kind) {
+        const before = document.createRange(), after = document.createRange();
+        before.setStart(anc, 0); before.setEndBefore(el);
+        after.setStartAfter(el); after.setEnd(anc, anc.childNodes.length);
+        const a = before.extractContents(), b = after.extractContents();
+        if (a.textContent || a.querySelector && a.querySelector('img, br')) { const c = anc.cloneNode(false); c.append(a); anc.before(c); }
+        if (b.textContent || b.querySelector && b.querySelector('img, br')) { const c = anc.cloneNode(false); c.append(b); anc.after(c); }
+        setFontAttr(anc, kind, '');
+    }
+    // the selected text in root gets this font / size ('' = the normal one); nothing selected: the text you type next
+    function applyFont(root, kind, value) {
+        const sel = window.getSelection();
+        if (!sel.rangeCount || !root.contains(sel.getRangeAt(0).commonAncestorContainer)) return false;
+        const attr = kind === 'font' ? 'data-font' : 'data-size';
+        if (sel.isCollapsed) {
+            // a little span to type in (an invisible character keeps the cursor in it)
+            const span = document.createElement('span');
+            setFontAttr(span, kind, value);
+            const r = sel.getRangeAt(0);
+            const out = r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement;
+            const anc = out && out.closest(`[${attr}]`);
+            if (!value && !(anc && root.contains(anc))) return true; // already the normal one
+            span.textContent = '\u200B';
+            r.insertNode(span);
+            if (!value && anc && root.contains(anc)) splitAround(anc, span, kind);
+            const caret = document.createRange();
+            caret.setStart(span.firstChild, 1);
+            caret.collapse(true);
+            sel.removeAllRanges();
+            sel.addRange(caret);
+            return true;
+        }
+        try { document.execCommand('styleWithCSS', false, false); } catch (_) { /* ignore */ }
+        document.execCommand('fontName', false, FONT_MARK);
+        let first = null, last = null; // the changed text, selected again afterwards (like Word: pick a size, then a font)
+        root.querySelectorAll(`font[face="${FONT_MARK}"], span[style*="${FONT_MARK}"]`).forEach((m) => {
+            const span = document.createElement('span');
+            span.append(...m.childNodes);
+            m.replaceWith(span);
+            // the new one counts for all the text inside (also where it had its own)
+            span.querySelectorAll(`[${attr}]`).forEach((x) => setFontAttr(x, kind, ''));
+            if (!value) {
+                // the normal one: also not the one of a span around it
+                let anc = span.parentElement && span.parentElement.closest(`[${attr}]`);
+                while (anc && root.contains(anc) && anc !== root) { splitAround(anc, span, kind); anc = span.parentElement && span.parentElement.closest(`[${attr}]`); }
+                if (span.firstChild) { first = first || span.firstChild; last = span.lastChild; }
+                span.replaceWith(...span.childNodes);
+            } else {
+                setFontAttr(span, kind, value);
+                first = first || span;
+                last = span;
+            }
+        });
+        if (first && first.isConnected && last.isConnected) {
+            const r = document.createRange();
+            r.setStartBefore(first);
+            r.setEndAfter(last);
+            sel.removeAllRanges();
+            sel.addRange(r);
+        }
+        return true;
+    }
+    // what the buttons show: the font and size where the cursor is (in pt, like Word)
+    function fontAt(root) {
+        const sel = window.getSelection();
+        const r = sel.rangeCount ? sel.getRangeAt(0) : null;
+        if (!r || !root || !root.contains(r.commonAncestorContainer)) return null;
+        let n = r.startContainer;
+        if (!r.collapsed) {
+            // the first selected letter (the start can be at the very end of the text before it)
+            const top = r.commonAncestorContainer.nodeType === 3 ? r.commonAncestorContainer.parentNode : r.commonAncestorContainer;
+            const w = document.createTreeWalker(top, NodeFilter.SHOW_TEXT);
+            for (let t = w.nextNode(); t; t = w.nextNode()) {
+                if (!r.intersectsNode(t) || (t === r.startContainer && r.startOffset >= t.length) || !t.data.replace(/\u200B/g, '').trim()) continue;
+                n = t;
+                break;
+            }
+        }
+        const el = n.nodeType === 1 ? n : n.parentElement;
+        if (!el) return null;
+        const f = el.closest('[data-font]');
+        return { font: f && root.contains(f) ? f.getAttribute('data-font') : '', size: Math.round(parseFloat(getComputedStyle(el).fontSize) * 0.75 * 2) / 2 };
+    }
+    function showFontBtns(fontBtn, sizeBtn, now) {
+        const f = now && now.font ? fontByKey(now.font) : null;
+        fontBtn.querySelector('.font-name').textContent = f ? f[1] : I18N.tr('Default font');
+        fontBtn.style.fontFamily = f ? f[2] : '';
+        sizeBtn.querySelector('.font-size').textContent = now ? String(now.size) : '–';
+    }
+    // the two menus; pick(kind, value)
+    function fontMenu(btn, now, pick) {
+        showMenu(btn, 'Font', [
+            { label: `${I18N.tr('Default font')}${now && !now.font ? ' ✓' : ''}`, icon: 'Aa', run: () => pick('font', '') },
+            ...FONTS.map(([k, name, stack]) => ({ label: `${name}${now && now.font === k ? ' ✓' : ''}`, icon: 'Aa', font: stack, run: () => pick('font', k) }))
+        ], { keepFocus: true });
+    }
+    function sizeMenu(btn, now, pick) {
+        showMenu(btn, 'Font size', [
+            { label: `${I18N.tr('Normal size')}`, icon: '↺', run: () => pick('size', '') },
+            ...FONT_SIZES.map((n) => ({ label: `${n}${now && now.size === n ? ' ✓' : ''}`, icon: '', run: () => pick('size', n) }))
+        ], { keepFocus: true });
+    }
+    // a step bigger / smaller (Ctrl+Shift+> / <, like Word)
+    const nextFontSize = (now, up) => (up ? FONT_SIZES.find((n) => n > now) || FONT_SIZES[FONT_SIZES.length - 1] : [...FONT_SIZES].reverse().find((n) => n < now) || FONT_SIZES[0]);
+
+    // Text
+    function textFont(kind, value, saved) {
+        if (!noteById(state.currentNoteId) || editorEl.contentEditable === 'false') return;
+        editorEl.focus();
+        if (saved) restoreRange(saved);
+        recordText();
+        if (applyFont(editorEl, kind, value)) markTextChanged();
+        updateFontBtnsText();
+    }
+    function updateFontBtnsText() { showFontBtns($('textFontBtn'), $('textSizeBtn'), fontAt(editorEl)); }
+    ['textFontBtn', 'textSizeBtn'].forEach((id) => $(id).addEventListener('click', () => {
+        if (!noteById(state.currentNoteId) || editorEl.contentEditable === 'false') return;
+        const saved = window.getSelection().rangeCount && editorEl.contains(window.getSelection().anchorNode) ? window.getSelection().getRangeAt(0).cloneRange() : null;
+        if (!saved) { toast('Click in the text (or select text) first'); return; }
+        (id === 'textFontBtn' ? fontMenu : sizeMenu)($(id), fontAt(editorEl), (kind, value) => textFont(kind, value, saved));
+    }));
+    editorEl.addEventListener('keydown', (e) => {
+        if (!(e.ctrlKey || e.metaKey) || !e.shiftKey || (e.key !== '>' && e.key !== '<' && e.key !== '.' && e.key !== ',')) return;
+        e.preventDefault();
+        const now = fontAt(editorEl);
+        if (now) textFont('size', nextFontSize(now.size, e.key === '>' || e.key === '.'));
+    });
     editorEl.addEventListener('pointerdown', (e) => { textMarkerDown = textMarker && e.button === 0; });
     document.addEventListener('pointerup', () => {
         if (!textMarkerDown) return;
@@ -5867,7 +6040,7 @@ RemminStore.ready.then(async () => {
     });
     $('textToolbar').addEventListener('click', (e) => {
         const b = e.target.closest('button');
-        if (b && b.id !== 'textUndo' && b.id !== 'textRedo' && !b.classList.contains('ctx-act') && b.id !== 'textAddBtn' && b.id !== 'textPasteBtn') recordText();
+        if (b && b.id !== 'textUndo' && b.id !== 'textRedo' && !b.classList.contains('ctx-act') && b.id !== 'textAddBtn' && b.id !== 'textPasteBtn' && b.id !== 'textFontBtn' && b.id !== 'textSizeBtn') recordText();
     }, true);
     $('textUndo').addEventListener('click', undoText);
     $('textRedo').addEventListener('click', redoText);
@@ -6092,15 +6265,17 @@ RemminStore.ready.then(async () => {
         let picNo = 0;
 
         const runXml = (text, f) => {
-            const rp = [f.link && '<w:rStyle w:val="Hyperlink"/>', f.b && '<w:b/>', f.i && '<w:i/>', f.s && '<w:strike/>', f.color && `<w:color w:val="${f.color.slice(1)}"/>`,
-                f.u && '<w:u w:val="single"/>', f.bg && `<w:shd w:val="clear" w:color="auto" w:fill="${f.bg.slice(1)}"/>`].filter(Boolean).join('');
+            const font = f.font && fontByKey(f.font);
+            const rp = [f.link && '<w:rStyle w:val="Hyperlink"/>', font && `<w:rFonts w:ascii="${xmlEsc(font[1])}" w:hAnsi="${xmlEsc(font[1])}" w:cs="${xmlEsc(font[1])}"/>`,
+                f.b && '<w:b/>', f.i && '<w:i/>', f.s && '<w:strike/>', f.color && `<w:color w:val="${f.color.slice(1)}"/>`,
+                f.size && `<w:sz w:val="${f.size * 2}"/><w:szCs w:val="${f.size * 2}"/>`, f.u && '<w:u w:val="single"/>', f.bg && `<w:shd w:val="clear" w:color="auto" w:fill="${f.bg.slice(1)}"/>`].filter(Boolean).join('');
             const xml = `<w:r>${rp ? `<w:rPr>${rp}</w:rPr>` : ''}<w:t xml:space="preserve">${xmlEsc(text)}</w:t></w:r>`;
             return f.link ? `<w:hyperlink r:id="${f.link}">${xml}</w:hyperlink>` : xml;
         };
         const linkId = (href) => `rIdLink${links.push(href)}`;
         // spaces as a browser shows them: several are one, none at the start of a line
         const addText = (text, f) => {
-            text = text.replace(/[ \t\r\n\f]+/g, ' ');
+            text = text.replace(/\u200B/g, '').replace(/[ \t\r\n\f]+/g, ' ');
             if (endSpace) text = text.replace(/^ /, '');
             if (!text) return;
             endSpace = text.endsWith(' ');
@@ -6166,6 +6341,8 @@ RemminStore.ready.then(async () => {
             if (tag === 'A') nf.link = linkId(node.href);
             nf.color = cssColorToHex(node.style.color) || nf.color;
             nf.bg = cssColorToHex(node.style.backgroundColor) || nf.bg;
+            if (node.hasAttribute('data-font')) nf.font = node.getAttribute('data-font');
+            if (okFontSize(node.getAttribute('data-size'))) nf.size = okFontSize(node.getAttribute('data-size'));
             if (tag === 'UL' || tag === 'OL') {
                 flush(ctx);
                 // every list counts by itself; its look depends on the lists of the same kind around it
@@ -8748,13 +8925,92 @@ RemminStore.ready.then(async () => {
         }[stateName] || '';
     }
 
+    /* ---- where a recording takes its sound from (voice notes and Transcribe) ----
+     *   mic: 🎤 the microphone · device: 🔊 what this device plays (a video, a call, music…) · both: the two mixed
+     * The device sound comes from the browser's "share" window: pick a tab or the entire screen and switch on
+     * "Also share tab audio" / "Also share system audio" (only the sound is used). Only on a computer. */
+    const REC_SOURCES = [['mic', '🎤 Microphone'], ['device', '🔊 Device audio'], ['both', '🎤+🔊 Microphone + device audio']];
+    const canDeviceAudio = () => !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) && !isPhoneLike();
+    const recSource = () => (canDeviceAudio() && (state.prefs.recSource === 'device' || state.prefs.recSource === 'both') ? state.prefs.recSource : 'mic');
+    function setRecSource(v) {
+        state.prefs.recSource = v === 'device' || v === 'both' ? v : 'mic';
+        savePrefs(); // (this device only: a phone has no device audio)
+        syncRecSourceUi();
+    }
+    // the choice in the voice note window and in Transcribe (hidden where only the microphone can be used)
+    function syncRecSourceUi() {
+        document.querySelectorAll('.rec-source').forEach((sel) => {
+            if (!sel.options.length) sel.innerHTML = REC_SOURCES.map(([v, label]) => `<option value="${v}">${escapeHtml(I18N.tr(label))}</option>`).join('');
+            sel.value = recSource();
+            const row = sel.closest('.rec-source-row') || sel;
+            row.hidden = !canDeviceAudio();
+        });
+        const hint = $('voiceSourceHint');
+        if (hint) hint.hidden = recSource() === 'mic';
+    }
+    const recStreamStops = new WeakMap(); // a mixed stream → lets go of everything behind it
+    // a stream to record from (as chosen); the error has a name: NotAllowedError (microphone), DeviceDenied, NoDeviceAudio
+    async function openRecStream(micOpts) {
+        const src = recSource();
+        if (src === 'mic') return navigator.mediaDevices.getUserMedia({ audio: micOpts });
+        let shared;
+        try {
+            shared = await navigator.mediaDevices.getDisplayMedia({
+                video: true, // (browsers only share sound together with a picture; the picture is let go right away)
+                audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+                systemAudio: 'include', windowAudio: 'system', selfBrowserSurface: 'include', surfaceSwitching: 'exclude'
+            });
+        } catch (err) {
+            const e = new Error('device'); e.name = err && err.name === 'NotAllowedError' ? 'DeviceDenied' : 'DeviceFailed'; throw e;
+        }
+        const sound = shared.getAudioTracks();
+        if (!sound.length) { shared.getTracks().forEach((t) => t.stop()); const e = new Error('no sound'); e.name = 'NoDeviceAudio'; throw e; }
+        shared.getVideoTracks().forEach((t) => t.stop());
+        let mic = null;
+        if (src === 'both') {
+            try { mic = await navigator.mediaDevices.getUserMedia({ audio: micOpts }); } catch (err) { sound.forEach((t) => t.stop()); throw err; }
+        }
+        // the sound (and the microphone) mixed into one stream
+        const actx = new (window.AudioContext || window.webkitAudioContext)();
+        try { await actx.resume(); } catch (_) { /* it starts by itself */ }
+        const dest = actx.createMediaStreamDestination();
+        actx.createMediaStreamSource(new MediaStream(sound)).connect(dest);
+        if (mic) actx.createMediaStreamSource(mic).connect(dest);
+        const out = dest.stream, all = [...sound, ...(mic ? mic.getTracks() : [])];
+        recStreamStops.set(out, () => { all.forEach((t) => t.stop()); actx.close().catch(() => {}); });
+        // "Stop sharing" in the browser, or the microphone went away: the recording's own track ends too
+        let ended = false;
+        all.forEach((t) => t.addEventListener('ended', () => {
+            if (ended) return;
+            ended = true;
+            out.getTracks().forEach((o) => o.dispatchEvent(new Event('ended')));
+        }));
+        return out;
+    }
+    function stopRecStream(stream) {
+        if (!stream) return;
+        stream.getTracks().forEach((t) => t.stop());
+        const more = recStreamStops.get(stream);
+        if (more) { recStreamStops.delete(stream); more(); }
+    }
+    // what went wrong, for a toast
+    function recStreamError(err) {
+        const n = err && err.name;
+        if (n === 'NoDeviceAudio') return 'No sound was shared: choose a tab or the entire screen and switch on “Also share … audio”';
+        if (n === 'DeviceDenied') return 'Sharing the device audio was cancelled';
+        if (n === 'DeviceFailed') return 'Could not record the device audio in this browser';
+        if (n === 'NotAllowedError') return 'No access to the microphone: allow it in your browser settings';
+        return 'Could not start the recording';
+    }
+    document.addEventListener('change', (e) => { if (e.target.classList && e.target.classList.contains('rec-source')) setRecSource(e.target.value); });
+
     function releaseVoiceStream() {
         cancelAnimationFrame(voice.levelRaf);
         smoothBar($('voiceLevelBar'), 0);
         try { voice.source && voice.source.disconnect(); } catch (_) {}
         voice.source = null;
         voice.analyser = null;
-        if (voice.stream) voice.stream.getTracks().forEach((t) => t.stop());
+        if (voice.stream) stopRecStream(voice.stream);
         voice.stream = null;
     }
 
@@ -8789,6 +9045,7 @@ RemminStore.ready.then(async () => {
         $('voiceInsert').textContent = voiceTarget === 'drive' ? 'Save to Workspace' : 'Insert';
         saveEditorSelection();
         resetVoiceModal();
+        syncRecSourceUi();
         $('voiceName').value = `${I18N.tr('Voice note')} ${formatTime(toLocalIso(new Date()))}`;
         if (!window.MediaRecorder || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
             $('voiceStatus').textContent = 'Recording is not supported in this browser. You can still upload an audio file.';
@@ -8802,12 +9059,22 @@ RemminStore.ready.then(async () => {
     async function startVoiceRecording() {
         resetVoiceModal();
         try {
-            voice.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+            voice.stream = await openRecStream({ echoCancellation: true, noiseSuppression: true });
         } catch (err) {
-            setVoiceUi('denied');
+            if (err && err.name === 'NotAllowedError') { setVoiceUi('denied'); return; }
+            setVoiceUi('idle');
+            toast(recStreamError(err));
             return;
         }
         if (!$('voiceModal').classList.contains('active')) { releaseVoiceStream(); return; }
+        // the shared sound stopped ("Stop sharing"): the recording stops, what was recorded is kept
+        const recStream = voice.stream;
+        recStream.getAudioTracks().forEach((t) => t.addEventListener('ended', () => {
+            if (voice.stream === recStream && voice.recorder && voice.recorder.state === 'recording') {
+                voice.duration = (Date.now() - voice.startedAt) / 1000;
+                stopVoiceRecording(false);
+            }
+        }));
         const mimeType = pickVoiceMime();
         try {
             voice.recorder = new MediaRecorder(voice.stream, { ...(mimeType ? { mimeType } : {}), audioBitsPerSecond: 32000 });
@@ -15209,20 +15476,20 @@ RemminStore.ready.then(async () => {
         renderMeetingBar();
         let stream;
         try {
-            stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+            stream = await openRecStream({ echoCancellation: true, noiseSuppression: true, autoGainControl: true });
         } catch (err) {
             mtg.starting = false;
             renderMeetingBar();
-            toast(err && err.name === 'NotAllowedError' ? 'No access to the microphone: allow it in your browser settings' : 'Could not start the microphone');
+            toast(err && err.name === 'NotAllowedError' ? 'No access to the microphone: allow it in your browser settings' : recStreamError(err));
             return;
         }
         mtg.starting = false;
         const now = noteById(note.id);
-        if (!now) { stream.getTracks().forEach((t) => t.stop()); renderMeetingBar(); return; } // deleted meanwhile
+        if (!now) { stopRecStream(stream); renderMeetingBar(); return; } // deleted meanwhile
         const session = { id: uid(), start: Date.now(), recs: [] };
         Object.assign(mtg, { noteId: now.id, sessionId: session.id, sessionStart: session.start, stream });
         try { mtgSegment(); } catch (_) {
-            stream.getTracks().forEach((t) => t.stop());
+            stopRecStream(stream);
             Object.assign(mtg, { noteId: null, sessionId: null, stream: null, cur: null });
             renderMeeting();
             toast('This browser cannot record audio');
@@ -15230,9 +15497,9 @@ RemminStore.ready.then(async () => {
         }
         meetingOf(now).push(session);
         touch(now);
-        // the microphone went away (unplugged, permission taken back): stop, keeping what was recorded
+        // the microphone went away (unplugged, permission taken back) or the sound is no longer shared: stop, keeping what was recorded
         stream.getAudioTracks().forEach((t) => t.addEventListener('ended', () => {
-            if (mtg.stream === stream) { toast('The microphone stopped: the meeting recording ended'); stopMeeting(); }
+            if (mtg.stream === stream) { toast(recSource() === 'mic' ? 'The microphone stopped: the meeting recording ended' : 'The sound stopped (sharing ended): the meeting recording ended'); stopMeeting(); }
         }));
         mtg.timer = setInterval(mtgTick, 250);
         mtgWakeLock();
@@ -15255,7 +15522,7 @@ RemminStore.ready.then(async () => {
         rec.onstop = () => {
             if (!seg.end) seg.end = Date.now();
             mtgSave(seg);
-            if (seg.last) seg.stream.getTracks().forEach((t) => t.stop());
+            if (seg.last) stopRecStream(seg.stream);
         };
         rec.onerror = () => {
             if (mtg.cur !== seg) return;
@@ -15293,8 +15560,8 @@ RemminStore.ready.then(async () => {
         if (seg) {
             seg.end = Date.now();
             seg.last = true; // the microphone is let go once this piece is complete
-            if (seg.rec.state !== 'inactive') { try { seg.rec.stop(); } catch (_) { mtgSave(seg); stream.getTracks().forEach((t) => t.stop()); } } else { mtgSave(seg); stream.getTracks().forEach((t) => t.stop()); }
-        } else stream.getTracks().forEach((t) => t.stop());
+            if (seg.rec.state !== 'inactive') { try { seg.rec.stop(); } catch (_) { mtgSave(seg); stopRecStream(stream); } } else { mtgSave(seg); stopRecStream(stream); }
+        } else stopRecStream(stream);
         if (mtg.wake) { mtg.wake.release().catch(() => {}); mtg.wake = null; }
         renderMeeting();
     }
@@ -15571,9 +15838,11 @@ RemminStore.ready.then(async () => {
         const other = mtg.stream && !here ? noteById(mtg.noteId) : null;
         b.disabled = mtg.starting || (!note && !mtg.stream);
         b.classList.toggle('recording', !!mtg.stream);
-        b.textContent = mtg.starting ? 'Starting the microphone…' : here ? '■ Stop Meeting Recording'
+        b.textContent = mtg.starting ? (recSource() === 'mic' ? 'Starting the microphone…' : 'Choose what to share…') : here ? '■ Stop Meeting Recording'
             : mtg.stream ? `■ Stop the recording in “${(other && other.title.trim()) || 'Untitled'}”` : '● Start Meeting Recording';
         $('modeMeeting').classList.toggle('recording', here);
+        syncRecSourceUi();
+        $('mtgSource').disabled = !!mtg.stream || mtg.starting; // (the choice counts for the next recording)
         const recTab = here ? (activeWin(note, 'meeting') || {}).id : null;
         document.querySelectorAll('#viewNote .win-tab').forEach((t) => t.classList.toggle('recording', !!recTab && t.dataset.win === recTab));
         const svc = dictateService();
@@ -19527,6 +19796,16 @@ RemminStore.ready.then(async () => {
                 break;
             }
             case 'cbMarkerColorBtn': pickHilite(btn); break;
+            case 'cbFontBtn':
+            case 'cbSizeBtn': {
+                const t = cb.editing && cbEls.get(cb.editing) && cbEls.get(cb.editing).querySelector('.cb-text');
+                const s = window.getSelection();
+                const saved = t && s.rangeCount && t.contains(s.anchorNode) ? s.getRangeAt(0).cloneRange() : null;
+                const whole = !cb.editing && [...cb.sel].some((id) => { const it = cbById(id); return it && (it.type === 'sticky' || it.type === 'text'); });
+                if (!t && !whole) { toast('Select a sticky note or text first (double-click to type in it)'); break; }
+                (btn.id === 'cbFontBtn' ? fontMenu : sizeMenu)(btn, t ? fontAt(t) : cbSelFont(), (kind, value) => cbFont(kind, value, saved));
+                break;
+            }
             case 'cbImageBtn': $('cbImageFile').click(); break;
             case 'cbGifBtn': {
                 const at = cbViewCenter();
@@ -20236,7 +20515,35 @@ RemminStore.ready.then(async () => {
         const el = cb.editing && cbEls.get(cb.editing);
         const t = el && el.querySelector('.cb-text');
         $('cbHeading').classList.toggle('active', cb.editing ? !!(t && headingAt(t)) : cbSelHeadingAll());
+        showFontBtns($('cbFontBtn'), $('cbSizeBtn'), t ? fontAt(t) : cbSelFont());
     }
+    // the font and size of the first selected sticky note / text (at the start of its text)
+    function cbSelFont() {
+        const id = [...cb.sel].find((x) => { const it = cbById(x); return it && (it.type === 'sticky' || it.type === 'text'); });
+        const t = id && cbEls.get(id) && cbEls.get(id).querySelector('.cb-text');
+        if (!t) return null;
+        const first = document.createTreeWalker(t, NodeFilter.SHOW_TEXT).nextNode();
+        const el = first ? first.parentElement : t;
+        const f = el.closest('[data-font]');
+        return { font: f && t.contains(f) ? f.getAttribute('data-font') : '', size: Math.round(parseFloat(getComputedStyle(el).fontSize) * 0.75 * 2) / 2 };
+    }
+    // typing in a sticky note / text: the selected text (or what you type next); selected notes / texts: all of their text
+    function cbFont(kind, value, saved) {
+        cbFormat((t) => { if (saved && t.contains(saved.commonAncestorContainer)) restoreRange(saved); applyFont(t, kind, value); });
+        if (cb.editing) {
+            const el = cbEls.get(cb.editing);
+            if (el) cbFitSticky(cbById(cb.editing), el);
+        }
+        updateCbHeadingBtn();
+    }
+    cbBoard.addEventListener('keydown', (e) => {
+        if (!cb.editing || !(e.ctrlKey || e.metaKey) || !e.shiftKey || !['>', '<', '.', ','].includes(e.key)) return;
+        const el = cbEls.get(cb.editing), t = el && el.querySelector('.cb-text');
+        const now = t && fontAt(t);
+        if (!now) return;
+        e.preventDefault();
+        cbFont('size', nextFontSize(now.size, e.key === '>' || e.key === '.'), null);
+    });
     document.addEventListener('selectionchange', () => { if (state.prefs.mode === 'collage') updateCbHeadingBtn(); });
     // Ctrl (+ scroll) over a video must zoom the board, not the page: the video stops catching the mouse
     const setCtrlHeld = (on) => document.body.classList.toggle('ctrl-held', on);

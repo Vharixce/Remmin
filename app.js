@@ -8782,10 +8782,10 @@ RemminStore.ready.then(async () => {
         setVoiceUi('idle');
     }
 
-    let voiceTarget = 'text'; // where the recording / audio file goes: 'text', 'collage' or 'drive' (Workspace)
+    let voiceTarget = 'text'; // where the recording / audio file goes: 'text', 'collage', 'drive' (Workspace) or 'project' (an item, pjVoiceCard)
     function openVoiceModal(target) {
         if (!noteById(state.currentNoteId)) return;
-        voiceTarget = target === 'collage' || target === 'drive' ? target : 'text';
+        voiceTarget = ['collage', 'drive', 'project'].includes(target) ? target : 'text';
         $('voiceInsert').textContent = voiceTarget === 'drive' ? 'Save to Workspace' : 'Insert';
         saveEditorSelection();
         resetVoiceModal();
@@ -8911,6 +8911,11 @@ RemminStore.ready.then(async () => {
         $('voiceModal').classList.remove('active');
         resetVoiceModal();
         if (voiceTarget === 'collage') { cbAddAudio({ src: result, name, duration }); return; }
+        if (voiceTarget === 'project') {
+            if (result.length > VOICE_MAX_CHARS) { toast('This recording is too large to store. Keep voice notes under a few minutes.'); return; }
+            pjAddMedia(pjVoiceCard, [{ kind: 'audio', src: audioRef(result), name, duration: Math.round(duration || 0) }]);
+            return;
+        }
         if (voiceTarget === 'drive') {
             const blob = dataUrlToBlob(result);
             const ext = ({ 'audio/mp4': 'm4a', 'audio/aac': 'aac', 'audio/ogg': 'ogg', 'audio/mpeg': 'mp3' })[blob.type] || 'webm';
@@ -8931,6 +8936,7 @@ RemminStore.ready.then(async () => {
         if (!files.length) return;
         closeVoiceModal();
         if (voiceTarget === 'collage') { cbAddAudioFiles(files); return; }
+        if (voiceTarget === 'project') { const id = pjVoiceCard; pjAddMedia(id, await pjAudioFilesToMedia(files)); return; }
         if (voiceTarget === 'drive') { driveUpload(files.map((file) => ({ file, dirs: [] }))); return; }
         restoreEditorSelection();
         await insertAudioFiles(files);
@@ -17221,7 +17227,7 @@ RemminStore.ready.then(async () => {
         return `
                     <div class="pj-card${depts.length ? ' has-edge' : ''}${pj.sel.has(card.id) ? ' selected' : ''}" data-card="${card.id}">${edge}
                         <span class="pj-grip" title="Drag to move" aria-hidden="true">⠿</span>
-                        <div class="pj-card-text">${card.text ? linkifyText(card.text) : '<span class="pj-untitled">Untitled</span>'}</div>${fieldsHtml}
+                        <div class="pj-card-text">${card.text ? linkifyText(card.text) : '<span class="pj-untitled">Untitled</span>'}</div>${pjMediaHtml(card)}${fieldsHtml}
                         <div class="pj-card-foot">
                             ${depts.map((d) => `<span class="pj-chip" style="background:${escapeHtml(d.color)};color:${textOn(d.color)}">${escapeHtml(d.name)}</span>`).join('')}
                             ${people.map((p) => `<span class="pj-avatar" title="${escapeHtml(p.name)}">${escapeHtml(initials(p.name))}</span>`).join('')}
@@ -17229,10 +17235,108 @@ RemminStore.ready.then(async () => {
                                 <button type="button" class="pj-assign-dept" title="Department" aria-label="Department"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9-9-9z"/><circle cx="7.5" cy="7.5" r="1.6" fill="currentColor"/></svg></button>
                                 <button type="button" class="pj-assign-person" title="Assign a person" aria-label="Assign a person">👤</button>
                                 <button type="button" class="pj-assign-field" title="Add a dropdown" aria-label="Add a dropdown">▾</button>
+                                <button type="button" class="pj-add-media" title="Add a picture, GIF, video or audio">+ Add</button>
                                 <button type="button" class="pj-done" title="Save this item (Enter)">Done</button>
                             </span>
                         </div>
                     </div>`;
+    }
+
+    /* ---- pictures, GIFs, videos and audio in an item ("+ Add" while you edit it) ----
+     * card.media = [{ kind: 'image' | 'video' | 'audio', src, name?, duration? }]
+     *   image: data:image (stored as a picture of its own, like in Collage) or the web address of a GIF
+     *   video: "media:<id>" (a file) or a YouTube / Vimeo embed address · audio: "media:<id>" */
+    const pjMediaOk = (m) => !!m && typeof m.src === 'string' && (
+        m.kind === 'image' ? /^(?:data:image\/|https:\/\/)/i.test(m.src) || isPicToken(m.src)
+            : m.kind === 'video' ? isMediaRef(m.src) || /^https:\/\//i.test(m.src)
+                : m.kind === 'audio' && isVoiceSrc(m.src));
+    function pjMediaHtml(card) {
+        const list = (card.media || []).map((m, i) => [m, i]).filter(([m]) => pjMediaOk(m));
+        if (!list.length) return '';
+        return `<div class="pj-media-list">${list.map(([m, i]) => {
+            const name = m.name ? escapeHtml(m.name) : '';
+            let inner;
+            if (m.kind === 'image') {
+                inner = isPicToken(m.src) ? `<img data-pic="${escapeHtml(m.src)}" alt="${name}" draggable="false">`
+                    : `<img src="${escapeHtml(m.src)}" alt="${name}" draggable="false" title="Click to open">`;
+            } else if (m.kind === 'video') {
+                inner = videoFrameHtml(m.src);
+            } else {
+                inner = `<span class="pj-audio-name">🎤 ${name || 'Audio'}</span><audio controls preload="none" data-src="${escapeHtml(m.src)}"></audio>`;
+            }
+            return `<div class="pj-media pj-media-${m.kind}" data-i="${i}">${inner}<button type="button" class="pj-media-del" title="Remove from this item" aria-label="Remove">✕</button></div>`;
+        }).join('')}</div>`;
+    }
+    // the audio players get their sound, pictures that are not in memory are read from the disk
+    function pjHydrateMedia() {
+        pjCols.querySelectorAll('.pj-media audio[data-src]:not([src])').forEach((a) => {
+            setAudioSrc(a, a.dataset.src).catch(() => { a.title = 'This audio is not on this device yet (sync to get it)'; });
+        });
+        pjCols.querySelectorAll('.pj-media img[data-pic]:not([src])').forEach((img) => {
+            picUrl(img.dataset.pic).then((url) => { img.src = url; }).catch(() => { img.alt = 'Picture not on this device yet'; });
+        });
+    }
+    const pjEditingCard = (id) => !!(pj.editing && pj.editing.kind === 'card' && pj.editing.id === id);
+    // add to an item: while you edit it, saved with Enter / Done (Esc takes it away again); otherwise saved right away
+    function pjAddMedia(cardId, items) {
+        items = items.filter(pjMediaOk);
+        if (!items.length) return;
+        const f = pjFindCard(cardId);
+        const note = noteById(pj.noteId);
+        if (!f || !note || isPrivateLocked(note)) { toast('That item is not open any more'); return; }
+        const editing = pjEditingCard(cardId);
+        if (!editing) pjRecord();
+        f.card.media = [...(f.card.media || []), ...items];
+        renderProject();
+        if (!editing) pjSave();
+    }
+    function pjRemoveMedia(cardId, i) {
+        const f = pjFindCard(cardId);
+        if (!f || !f.card.media || !f.card.media[i]) return;
+        const editing = pjEditingCard(cardId);
+        if (!editing) pjRecord();
+        f.card.media.splice(i, 1);
+        if (!f.card.media.length) delete f.card.media;
+        renderProject();
+        if (!editing) pjSave();
+    }
+    async function pjImagesToMedia(files) {
+        const out = [];
+        for (const file of [...files].filter((f) => typeof f === 'string' || (f.type && f.type.startsWith('image/')))) {
+            try {
+                const src = await pictureFileToStorable(file);
+                if (src) out.push({ kind: 'image', src, ...(typeof file !== 'string' && file.name ? { name: cleanFileName(file.name) } : {}) });
+            } catch (_) { toast(`Could not load image: ${file.name || 'picture'}`); }
+        }
+        return out;
+    }
+    async function pjAudioFilesToMedia(files) {
+        const out = [];
+        for (const file of [...files].filter((f) => f.type.startsWith('audio/'))) {
+            try {
+                const src = await audioFileToStorable(file);
+                if (!src) continue;
+                if (!isVoiceSrc(src)) throw new Error('unsupported');
+                out.push({ kind: 'audio', src: audioRef(src), name: file.name.replace(/\.[^.]+$/, ''), duration: Math.round(await audioDuration(src)) });
+            } catch (_) { toast(`Could not add audio: ${file.name}`); }
+        }
+        return out;
+    }
+    let pjVoiceCard = null; // the item a recording / audio file from the voice window goes to
+    // "+ Add" of an item: the same menu as in Text, Collage and Draw
+    function pjAddMenu(btn, cardId) {
+        const add = (items) => pjAddMedia(cardId, items);
+        const items = addMenuItems(btn, {
+            ok: () => !!pjFindCard(cardId),
+            pictures: (files) => pjImagesToMedia(files).then(add),
+            gif: () => openGifPicker(async (url) => { const file = await fetchGifFile(url); pjImagesToMedia([file || url]).then(add); },
+                (files) => pjImagesToMedia(files).then(add)),
+            videos: (files) => readVideoFiles(files).then((srcs) => add(srcs.map((src) => ({ kind: 'video', src, ...(mediaFileNames.get(src) ? { name: mediaFileNames.get(src) } : {}) })))),
+            link: (src) => add([{ kind: 'video', src }]),
+            audio: () => { pjVoiceCard = cardId; openVoiceModal('project'); },
+            camLabel: 'Add to item'
+        });
+        if (items) showMenu(btn, 'Add', items);
     }
 
     // the eye: hide / show all items with this department or person
@@ -17737,6 +17841,7 @@ RemminStore.ready.then(async () => {
             </div>`).join('') +
             '<button type="button" class="pj-add-col" id="pjAddCol">+ Add column</button>';
         pjWatchMarks();
+        pjHydrateMedia();
         if (pj.editing) {
             const ed = pj.editing;
             if (ed.kind === 'card') pjEditCard(ed.id, ed); else { pj.editing = null; pjEditColumn(ed.id); }
@@ -17774,7 +17879,7 @@ RemminStore.ready.then(async () => {
             if (f) {
                 if (keep) {
                     f.card.text = (ed.draft !== null ? ed.draft : f.card.text).trim();
-                    const empty = !f.card.text && !(f.card.people || []).length && !(f.card.depts || []).length;
+                    const empty = !f.card.text && !(f.card.people || []).length && !(f.card.depts || []).length && !(f.card.media || []).length;
                     if (empty) f.col.cards.splice(f.i, 1);
                     const changed = ed.isNew ? !empty : JSON.stringify(empty ? null : f.card) !== ed.orig;
                     if (changed) { pj.undo.push(ed.before); pj.redo = []; pjSave(); }
@@ -17784,6 +17889,7 @@ RemminStore.ready.then(async () => {
                     Object.assign(f.card, JSON.parse(ed.orig)); // back to how it was
                     if (!JSON.parse(ed.orig).people) delete f.card.people;
                     if (!JSON.parse(ed.orig).depts) delete f.card.depts;
+                    if (!JSON.parse(ed.orig).media) delete f.card.media;
                 }
             }
             renderProject();
@@ -17915,6 +18021,19 @@ RemminStore.ready.then(async () => {
             return;
         }
         if (t.closest('.pj-done')) { if (pj.editFinish) pj.editFinish(true); return; }
+        const addMedia = t.closest('.pj-add-media');
+        if (addMedia) { pjAddMenu(addMedia, addMedia.closest('.pj-card').dataset.card); return; }
+        const mediaDel = t.closest('.pj-media-del');
+        if (mediaDel) { pjRemoveMedia(mediaDel.closest('.pj-card').dataset.card, Number(mediaDel.closest('.pj-media').dataset.i)); return; }
+        const mediaEl = t.closest('.pj-media');
+        if (mediaEl) {
+            // a picture opens in a window of its own; a video / audio player is used where it is (the item is not edited)
+            const img = t.closest('.pj-media-image img');
+            const f = pjFindCard(mediaEl.closest('.pj-card').dataset.card);
+            const m = f && f.card.media && f.card.media[Number(mediaEl.dataset.i)];
+            if (img && m) openMiniPlayer('picture', m.src, { name: m.name || '' });
+            return;
+        }
         const fieldDel = t.closest('.pj-field-del');
         if (fieldDel) {
             const cardId = fieldDel.closest('.pj-card').dataset.card;
@@ -18077,7 +18196,7 @@ RemminStore.ready.then(async () => {
     pjBoard.addEventListener('pointerdown', (e) => {
         if (!pjActive() || e.button !== 0) return;
         const card = e.target.closest('.pj-card');
-        if (!card || card.classList.contains('editing') || e.target.closest('.pj-card-del, .pj-assign, .pj-field, a[href]')) return; // a link: click opens it, drag takes it to another window
+        if (!card || card.classList.contains('editing') || e.target.closest('.pj-card-del, .pj-assign, .pj-field, a[href], .pj-media video, .pj-media audio, .pj-media iframe, .pj-media-del')) return; // a link: click opens it, drag takes it to another window
         const grip = e.target.closest('.pj-grip');
         if (e.shiftKey && !grip) return; // Shift + click selects
         if (e.pointerType !== 'mouse' && !grip) return; // on a touch screen the card itself scrolls / opens

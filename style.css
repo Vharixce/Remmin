@@ -2433,6 +2433,23 @@ body.touch-dragging, body.touch-dragging * { -webkit-user-select: none !importan
 .pj-assign .pj-done { display: none; filter: none; color: var(--on-primary); background: var(--primary); font-size: 11px; font-weight: 600; padding: 2px 9px; margin-left: 2px; }
 .pj-assign .pj-done:hover { background: var(--primary); filter: brightness(1.15); }
 .pj-card.editing .pj-done { display: inline-block; }
+/* "+ Add" of an item: shown while you edit it (and on hover), like Done */
+.pj-assign .pj-add-media { filter: none; color: var(--text-dim); font-size: 11px; font-weight: 600; white-space: nowrap; }
+.pj-assign .pj-add-media:hover { color: var(--text); }
+/* pictures, GIFs, videos and audio in an item */
+.pj-media-list { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.pj-media { position: relative; border-radius: 6px; overflow: hidden; }
+.pj-media-image { width: fit-content; max-width: 100%; }
+.pj-media-image img { display: block; max-width: 100%; max-height: 220px; border-radius: 6px; cursor: zoom-in; object-fit: contain; }
+.pj-media-video video, .pj-media-video iframe { display: block; width: 100%; border: 0; border-radius: 6px; background: #000; }
+.pj-media-video video { max-height: 240px; }
+.pj-media-video iframe { aspect-ratio: 16 / 9; height: auto; }
+.pj-media-audio { display: flex; flex-direction: column; gap: 3px; background: rgba(255, 255, 255, .04); border: 1px solid var(--border); padding: 5px 6px; }
+.pj-media-audio audio { width: 100%; height: 32px; }
+.pj-audio-name { font-size: 12px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 22px; }
+.pj-media-del { display: none; position: absolute; top: 4px; right: 4px; z-index: 1; background: rgba(0, 0, 0, .65); color: #fff; border: 0; border-radius: 50%; width: 20px; height: 20px; font-size: 11px; line-height: 20px; padding: 0; cursor: pointer; }
+.pj-media-del:hover { background: #ef4444; }
+.pj-card.editing .pj-media-del { display: block; }
 .pj-untitled { color: var(--text-dim); font-style: italic; }
 .pj-edge { position: absolute; left: -1px; top: -1px; bottom: -1px; width: 5px; border-radius: 7px 0 0 7px; pointer-events: none; }
 .pj-card.has-edge { padding-left: 14px; }

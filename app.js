@@ -4367,6 +4367,54 @@ RemminStore.ready.then(async () => {
         if (remove) items.push({ label: 'Remove video', icon: '🗑', danger: true, run: remove });
         return items;
     }
+
+    /* ⏪ ⏩ 15 seconds back / forward in a video or audio. The windows have the buttons in their bar; every other
+     * video / audio with the browser's own controls (in a note, in Transcribe…) shows them over it while the mouse
+     * is on it (on a phone: for a few seconds after a tap on it). */
+    const MEDIA_SKIP = 15;
+    function mediaSkip(el, sec) {
+        if (!el) return;
+        const end = Number.isFinite(el.duration) ? el.duration : Infinity;
+        try { el.currentTime = Math.max(0, Math.min(end, (el.currentTime || 0) + sec)); } catch (_) { /* (not loaded yet) */ }
+    }
+    const skipBox = document.createElement('div');
+    skipBox.className = 'media-skip';
+    skipBox.hidden = true;
+    skipBox.innerHTML = `<button type="button" data-d="-1" title="${MEDIA_SKIP} seconds back" aria-label="${MEDIA_SKIP} seconds back">⏪ ${MEDIA_SKIP}s</button>` +
+        `<button type="button" data-d="1" title="${MEDIA_SKIP} seconds forward" aria-label="${MEDIA_SKIP} seconds forward">${MEDIA_SKIP}s ⏩</button>`;
+    document.body.appendChild(skipBox);
+    let skipFor = null, skipHide = 0;
+    function skipShow(el) {
+        const r = el.getBoundingClientRect();
+        if (r.width < 140 || r.height < 20) return;
+        skipFor = el;
+        clearTimeout(skipHide);
+        skipBox.hidden = false;
+        const w = skipBox.offsetWidth, h = skipBox.offsetHeight;
+        // a video: at the top inside it (its own controls are at the bottom); audio: right above it
+        const top = el.tagName === 'VIDEO' && r.height > 100 ? r.top + 8 : r.top - h - 4;
+        skipBox.style.left = `${Math.round(Math.max(4, Math.min(window.innerWidth - w - 4, r.left + (r.width - w) / 2)))}px`;
+        skipBox.style.top = `${Math.round(Math.max(4, top))}px`;
+    }
+    function skipLater(ms) {
+        clearTimeout(skipHide);
+        skipHide = setTimeout(() => { skipBox.hidden = true; skipFor = null; }, ms);
+    }
+    document.addEventListener('pointerover', (e) => {
+        if (skipBox.contains(e.target)) { clearTimeout(skipHide); return; }
+        const el = e.target.closest && e.target.closest('video[controls], audio[controls]');
+        if (el && !el.closest('.mini-player')) { skipShow(el); if (e.pointerType === 'touch') skipLater(4000); }
+        else if (!skipBox.hidden) skipLater(500);
+    }, true);
+    document.addEventListener('scroll', () => { if (!skipBox.hidden) { clearTimeout(skipHide); skipBox.hidden = true; skipFor = null; } }, true);
+    skipBox.addEventListener('mousedown', (e) => e.preventDefault()); // (the cursor in the note stays where it was)
+    skipBox.addEventListener('click', (e) => {
+        const b = e.target.closest('button[data-d]');
+        if (!b || !skipFor || !skipFor.isConnected) return;
+        mediaSkip(skipFor, Number(b.dataset.d) * MEDIA_SKIP);
+        if (matchMedia('(hover: none)').matches) skipLater(4000);
+    });
+
     const DROP_TAGS = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'TEMPLATE', 'META', 'LINK', 'TITLE', 'svg', 'SVG']);
 
     // "Default colour": the normal (white) text colour of the notes
@@ -6138,6 +6186,17 @@ RemminStore.ready.then(async () => {
         exportFile(`${doc.name}.docx`, () => docHtmlToWord(doc), 'Could not make the Word file');
     }
 
+    // 🔊 in the bar of a Text window: all of its text (the selected text, when there is some)
+    $('textReadBtn').addEventListener('mousedown', (e) => e.preventDefault());
+    $('textReadBtn').addEventListener('click', () => {
+        const note = noteById(state.currentNoteId);
+        if (!note || isPrivateLocked(note)) { toast('There is no text to read'); return; }
+        const sel = window.getSelection();
+        const picked = sel && !sel.isCollapsed && editorEl.contains(sel.anchorNode) ? String(sel).trim() : '';
+        if (picked) { readAloud(picked, I18N.tr('Selected text')); return; }
+        readAloud(readableText(editorEl), ((activeWin(note, 'text') || {}).name) || note.title || 'Text');
+    });
+
     $('textDownload').addEventListener('click', (e) => {
         const note = exportNote();
         if (!note) return;
@@ -7542,7 +7601,7 @@ RemminStore.ready.then(async () => {
     // drag a part of a window: move(dx, dy, start, box) is called while the finger / mouse moves
     function miniDrag(m, handle, move) {
         handle.addEventListener('pointerdown', (e) => {
-            if (e.button > 0 || e.target.closest('.mini-close, .mini-maxbtn, .mini-nav')) return;
+            if (e.button > 0 || e.target.closest('.mini-close, .mini-maxbtn, .mini-nav, .mini-read, .mini-skip')) return;
             e.preventDefault();
             const box = m.box;
             const s = { px: e.clientX, py: e.clientY, x: parseFloat(box.style.left) || 0, y: parseFloat(box.style.top) || 0, w: box.offsetWidth,
@@ -8151,6 +8210,10 @@ RemminStore.ready.then(async () => {
             (stepper ? '<button type="button" class="mini-nav" data-dir="-1" title="Previous (←, or swipe right)" aria-label="Previous">‹</button>' +
                 `<span class="mini-count">${navAt + 1}/${navList.length}</span>` +
                 '<button type="button" class="mini-nav" data-dir="1" title="Next (→, or swipe left)" aria-label="Next">›</button>' : '') +
+            (kind === 'audio' || (kind === 'video' && isMediaRef(src)) ?
+                `<button type="button" class="mini-skip" data-skip="-1" title="${MEDIA_SKIP} seconds back" aria-label="${MEDIA_SKIP} seconds back">⏪ ${MEDIA_SKIP}s</button>` +
+                `<button type="button" class="mini-skip" data-skip="1" title="${MEDIA_SKIP} seconds forward" aria-label="${MEDIA_SKIP} seconds forward">${MEDIA_SKIP}s ⏩</button>` : '') +
+            (kind === 'text' ? '<button type="button" class="mini-read" title="Read out loud (only what you selected, if you selected something)" aria-label="Read out loud">🔊</button>' : '') +
             '<button type="button" class="mini-maxbtn" title="As big as the screen" aria-label="Maximize">⤢</button>' +
             '<button type="button" class="mini-close" title="Close" aria-label="Close mini-player">✕</button></div>' +
             '<div class="mini-body"></div><span class="mini-resize" title="Drag to resize"></span>';
@@ -8304,6 +8367,21 @@ RemminStore.ready.then(async () => {
         box.querySelector('.mini-close').addEventListener('click', () => closeMiniPlayer(m));
         // ⤢ or a double click on the bar: as big as the screen; again: back to how it was
         box.querySelector('.mini-maxbtn').addEventListener('click', () => miniToggleMax(m));
+        // ⏪ ⏩ an audio / video window: 15 seconds back / forward
+        box.querySelectorAll('.mini-skip').forEach((b) => b.addEventListener('click', () => mediaSkip(m.media, Number(b.dataset.skip) * MEDIA_SKIP)));
+        // 🔊 a text window: what is selected in it, or else all of it
+        const readBtn = box.querySelector('.mini-read');
+        if (readBtn) {
+            readBtn.addEventListener('mousedown', (e) => e.preventDefault()); // (the selection stays)
+            readBtn.addEventListener('click', () => {
+                const view = box.querySelector('.mini-textview');
+                if (!view) return;
+                const sel = window.getSelection();
+                const picked = sel && !sel.isCollapsed && view.contains(sel.anchorNode) ? String(sel).trim() : '';
+                if (picked) readAloud(picked, I18N.tr('Selected text'));
+                else readAloud(readableText(view), m.name || 'Text');
+            });
+        }
         box.querySelector('.mini-bar').addEventListener('dblclick', (e) => { if (!e.target.closest('button')) miniToggleMax(m); });
         // (as big as the screen: a few pixels of movement, as in a double click, don't count)
         const held = (dx, dy) => m.max && Math.abs(dx) + Math.abs(dy) < 6;
@@ -22324,9 +22402,19 @@ RemminStore.ready.then(async () => {
      * and switches the voice; the chosen voice is kept on this device. */
     const READ_KEY = 'remmin.readAloud.v1';
     const READ_PIECE = 280; // letters per piece at most (cut after a sentence where possible)
-    const ra = { parts: [], at: 0, tok: 0, lang: 'en', voice: 'browser', paused: false, title: '',
+    const READ_RATE_KEY = 'remmin.readRate.v1';
+    const READ_RATES = [0.5, 0.75, 0.8, 0.9, 1, 1.1, 1.2, 1.5, 2, 3]; // how fast it is said (1 = normal)
+    const READ_CPS = 14; // letters said per second at normal speed (to turn ⏪ ⏩ 15 seconds into letters for the browser voice)
+    const READ_SKIP = 15; // seconds ⏪ ⏩ go back / forward
+    /* where it is: piece `at`, from letter `off` of it (the browser voice: it starts there; ⏸ keeps the word it was at).
+     * `seek`: where the AI voice starts in the next piece it plays (seconds; below 0: counted from its end).
+     * `done`: the end was reached (the bar stays: ▶ or ⏮ reads it again). */
+    const ra = { parts: [], at: 0, off: 0, pos: 0, bound: false, t0: 0, seek: null, done: false, rate: 1,
+        tok: 0, lang: 'en', voice: 'browser', paused: false, title: '',
         el: null, url: '', loadedAt: -1, cache: [], abort: null, utter: null, bar: null, run: 0 };
     const readVoicePref = () => (RemminStore.get(READ_KEY) === 'ai' ? 'ai' : 'browser');
+    const readRatePref = () => { const r = Number(RemminStore.get(READ_RATE_KEY)); return READ_RATES.includes(r) ? r : 1; };
+    const readRateName = (r) => `${r}×`;
     const readAiOk = () => { const s = dictateService(); return !!(s && s.id === 'openai'); };
     // the text a person sees (no pictures, videos, audio or buttons), each paragraph on its own line
     function readableText(root) {
@@ -22403,24 +22491,29 @@ RemminStore.ready.then(async () => {
             bar.className = 'read-bar';
             bar.setAttribute('role', 'region');
             bar.setAttribute('aria-label', 'Read out loud');
-            bar.innerHTML = '<div class="read-top"><span class="read-title" translate="no"></span><span class="read-count" translate="no"></span></div>' +
+            bar.innerHTML = '<div class="read-top"><span class="read-title" translate="no"></span><span class="read-count" translate="no"></span>' +
+                '<button type="button" class="read-close" data-act="close" title="Close (stops reading)" aria-label="Close">✕</button></div>' +
                 '<div class="read-now" aria-live="off" translate="no"></div>' +
                 '<div class="read-btns">' +
-                '<button type="button" class="read-btn" data-act="prev" title="Back to the previous piece" aria-label="Previous piece">⏮</button>' +
+                '<button type="button" class="read-btn" data-act="restart" title="From the start again" aria-label="From the start">⏮</button>' +
+                `<button type="button" class="read-btn read-skip" data-act="back" title="${READ_SKIP} seconds back" aria-label="${READ_SKIP} seconds back">⏪ ${READ_SKIP}s</button>` +
                 '<button type="button" class="read-btn read-play" data-act="play"></button>' +
-                '<button type="button" class="read-btn" data-act="next" title="Skip to the next piece" aria-label="Next piece">⏭</button>' +
+                `<button type="button" class="read-btn read-skip" data-act="fwd" title="${READ_SKIP} seconds forward" aria-label="${READ_SKIP} seconds forward">${READ_SKIP}s ⏩</button>` +
+                '<select class="read-rate" title="How fast it is read (1× is normal)" aria-label="Speed" translate="no">' +
+                READ_RATES.map((r) => `<option value="${r}">${readRateName(r)}</option>`).join('') + '</select></div>' +
                 '<select class="read-voice" title="The voice that reads" aria-label="Voice">' +
-                '<option value="browser">🗣️ Browser voice (free)</option><option value="ai">✨ AI voice (OpenAI)</option></select>' +
-                '<button type="button" class="read-btn" data-act="stop" title="Stop reading" aria-label="Stop">⏹</button></div>';
+                '<option value="browser">🗣️ Browser voice (free)</option><option value="ai">✨ AI voice (OpenAI)</option></select>';
             bar.addEventListener('click', (e) => {
                 const b = e.target.closest('[data-act]');
-                if (!b) return;
+                if (!b || b.disabled) return;
                 const act = b.dataset.act;
-                if (act === 'stop') readStop();
+                if (act === 'close') readStop();
+                else if (act === 'restart') readRestart();
                 else if (act === 'play') { if (ra.paused) readResume(); else readPause(); }
-                else readJump(act === 'next' ? 1 : -1);
+                else readSkip(act === 'fwd' ? READ_SKIP : -READ_SKIP);
             });
             bar.querySelector('.read-voice').addEventListener('change', (e) => readSetVoice(e.target.value));
+            bar.querySelector('.read-rate').addEventListener('change', (e) => readSetRate(Number(e.target.value)));
             document.body.appendChild(bar);
             I18N.now(bar);
             ra.bar = bar;
@@ -22428,15 +22521,15 @@ RemminStore.ready.then(async () => {
         const bar = ra.bar;
         bar.hidden = false;
         bar.querySelector('.read-title').textContent = `🔊 ${ra.title || I18N.tr('Read out loud')}`;
-        bar.querySelector('.read-count').textContent = `${Math.min(ra.at + 1, ra.parts.length)} / ${ra.parts.length}`;
+        bar.querySelector('.read-count').textContent = ra.done ? `✓ ${ra.parts.length} / ${ra.parts.length}` : `${Math.min(ra.at + 1, ra.parts.length)} / ${ra.parts.length}`;
         bar.querySelector('.read-now').textContent = ra.parts[ra.at] || '';
         const play = bar.querySelector('.read-play');
         play.textContent = ra.paused ? '▶' : '⏸';
-        play.title = I18N.tr(ra.paused ? 'Go on reading' : 'Pause');
+        play.title = I18N.tr(ra.done ? 'Read it again from the start' : ra.paused ? 'Go on reading' : 'Pause');
         play.setAttribute('aria-label', play.title);
-        bar.querySelector('[data-act="prev"]').disabled = ra.at <= 0;
-        bar.querySelector('[data-act="next"]').disabled = ra.at >= ra.parts.length - 1;
+        bar.querySelector('[data-act="fwd"]').disabled = ra.done;
         bar.querySelector('.read-voice').value = ra.voice;
+        bar.querySelector('.read-rate').value = String(ra.rate);
     }
 
     /* ---- reading ---- */
@@ -22446,6 +22539,7 @@ RemminStore.ready.then(async () => {
         if (window.speechSynthesis) { try { speechSynthesis.cancel(); } catch (_) { /* fine */ } }
         if (ra.el) ra.el.pause();
         ra.loadedAt = -1;
+        ra.t0 = 0;
     }
     function readStop() {
         readHush();
@@ -22454,24 +22548,66 @@ RemminStore.ready.then(async () => {
         ra.cache = [];
         ra.parts = [];
         ra.at = 0;
+        ra.off = 0;
+        ra.seek = null;
+        ra.done = false;
         ra.paused = false;
         if (ra.url) { URL.revokeObjectURL(ra.url); ra.url = ''; }
         readBar();
     }
+    // the end of the text: the bar stays (▶ or ⏮ reads it again, ⏪ goes back a bit, ✕ closes it)
+    function readEnd() {
+        readHush();
+        ra.at = ra.parts.length - 1;
+        ra.off = (ra.parts[ra.at] || '').length;
+        ra.seek = null;
+        ra.paused = true;
+        ra.done = true;
+        readBar();
+    }
     function readGo() {
         if (!ra.parts.length) return;
-        if (ra.at >= ra.parts.length) { readStop(); return; }
+        if (ra.at >= ra.parts.length) { readEnd(); return; }
         const tok = ++ra.tok;
         ra.paused = false;
+        ra.done = false;
         readBar();
         if (ra.voice === 'ai') readSpeakAi(tok); else readSpeakBrowser(tok);
     }
+    // the letter of this piece that is being said now (the browser voice tells the word it is at; when it does
+    // not, it is guessed from the time; the AI voice: from the time in its sound)
+    function readPosNow() {
+        const part = ra.parts[ra.at] || '';
+        if (ra.voice === 'ai') {
+            const el = ra.el;
+            return el && ra.loadedAt === ra.at && Number.isFinite(el.currentTime) ? Math.min(part.length, Math.round(el.currentTime * READ_CPS)) : ra.off;
+        }
+        if (ra.paused || !ra.t0) return ra.off;
+        if (ra.bound) return Math.min(part.length, ra.pos);
+        return Math.min(part.length, ra.off + Math.round((performance.now() - ra.t0) / 1000 * READ_CPS * ra.rate));
+    }
+    // the start of the word letter i is in (reading never starts halfway a word)
+    const readWordAt = (part, i) => (i <= 0 ? 0 : i >= part.length ? part.length : part.lastIndexOf(' ', i) + 1);
     function readSpeakBrowser(tok) {
         if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) { toast('This browser cannot read aloud'); readStop(); return; }
-        const u = new SpeechSynthesisUtterance(ra.parts[ra.at]);
+        const part = ra.parts[ra.at];
+        const off = Math.max(0, Math.min(part.length, ra.off));
+        const text = part.slice(off);
+        const next = () => { if (tok !== ra.tok || ra.paused) return; ra.at++; ra.off = 0; readGo(); };
+        if (!/[\p{L}\p{N}]/u.test(text)) { next(); return; } // (nothing left to say in this piece)
+        const u = new SpeechSynthesisUtterance(text);
         const v = browserVoiceFor(ra.lang);
         if (v) { u.voice = v; u.lang = v.lang; } else u.lang = ra.lang;
-        const next = () => { if (tok !== ra.tok || ra.paused) return; ra.at++; readGo(); };
+        u.rate = ra.rate;
+        ra.pos = off;
+        ra.bound = false;
+        ra.t0 = 0;
+        u.onstart = () => { if (tok === ra.tok) ra.t0 = performance.now(); };
+        u.onboundary = (e) => {
+            if (tok !== ra.tok || !e || typeof e.charIndex !== 'number') return;
+            ra.bound = true;
+            ra.pos = off + e.charIndex;
+        };
         u.onend = next;
         u.onerror = (e) => {
             const why = (e && e.error) || '';
@@ -22499,7 +22635,7 @@ RemminStore.ready.then(async () => {
         return ra.cache[i];
     }
     async function readSpeakAi(tok) {
-        if (!readAiOk()) { readNoAi(); ra.voice = 'browser'; readGo(); return; }
+        if (!readAiOk()) { readNoAi(); ra.voice = 'browser'; ra.seek = null; readGo(); return; }
         const at = ra.at;
         let blob;
         try { blob = await readAiPiece(at); } catch (err) {
@@ -22507,6 +22643,7 @@ RemminStore.ready.then(async () => {
             ra.cache = [];
             toast(`The AI voice did not work${err && err.message ? `: ${err.message}` : ''}. The browser voice reads on.`);
             ra.voice = 'browser';
+            ra.seek = null;
             readGo();
             return;
         }
@@ -22517,8 +22654,22 @@ RemminStore.ready.then(async () => {
         if (ra.url) URL.revokeObjectURL(ra.url);
         ra.url = URL.createObjectURL(blob);
         el.src = ra.url;
+        el.defaultPlaybackRate = ra.rate; // (a new sound starts at the default speed)
+        el.playbackRate = ra.rate;
         ra.loadedAt = at;
-        el.onended = () => { if (tok !== ra.tok) return; ra.cache[at] = null; ra.at++; readGo(); };
+        // (the piece before this one goes; this one stays a while, for ⏪)
+        el.onended = () => { if (tok !== ra.tok) return; if (at > 0) ra.cache[at - 1] = null; ra.at++; ra.off = 0; ra.seek = null; readGo(); };
+        // ⏪ ⏩ went into this piece: start at that time in it
+        const seek = ra.seek;
+        ra.seek = null;
+        if (seek != null) {
+            if (!(el.readyState >= 1)) {
+                await new Promise((ok) => { el.addEventListener('loadedmetadata', ok, { once: true }); el.addEventListener('error', ok, { once: true }); });
+            }
+            if (tok !== ra.tok) return;
+            const d = Number.isFinite(el.duration) ? el.duration : 0;
+            try { el.currentTime = Math.max(0, Math.min(Math.max(0, d - 0.1), seek < 0 ? d + seek : seek)); } catch (_) { /* from its start */ }
+        }
         if (ra.paused) return; // (paused while it was being made: ▶ plays it)
         try { await el.play(); } catch (err) {
             if (tok !== ra.tok) return;
@@ -22529,13 +22680,19 @@ RemminStore.ready.then(async () => {
     }
     function readPause() {
         if (!ra.parts.length || ra.paused) return;
-        ra.paused = true;
-        if (ra.voice === 'ai' && ra.el && ra.loadedAt === ra.at) ra.el.pause();
-        else if (ra.voice !== 'ai') readHush(); // (the browser voice: this piece again from its start)
+        if (ra.voice === 'ai') {
+            ra.paused = true;
+            if (ra.el && ra.loadedAt === ra.at) ra.el.pause();
+        } else {
+            ra.off = readWordAt(ra.parts[ra.at], readPosNow());
+            readHush(); // (the browser voice: ▶ goes on from the word it was at)
+            ra.paused = true;
+        }
         readBar();
     }
     function readResume() {
         if (!ra.parts.length) return;
+        if (ra.done) { readRestart(); return; }
         if (ra.voice === 'ai' && ra.el && ra.loadedAt === ra.at && !ra.el.ended) {
             ra.paused = false;
             readBar();
@@ -22544,24 +22701,82 @@ RemminStore.ready.then(async () => {
         }
         readGo();
     }
-    function readJump(d) {
-        const to = Math.max(0, Math.min(ra.parts.length - 1, ra.at + d));
-        if (to === ra.at) return;
+    // ⏮ the whole text again, from its start
+    function readRestart() {
+        if (!ra.parts.length) return;
         readHush();
-        ra.at = to;
+        ra.at = 0;
+        ra.off = 0;
+        ra.seek = null;
+        ra.done = false;
+        readGo();
+    }
+    // ⏪ ⏩ some seconds back / forward (into the piece before / after it, when needed)
+    function readSkip(sec) {
+        if (!ra.parts.length || (ra.done && sec > 0)) return;
+        if (ra.voice === 'ai') { readSkipAi(sec); return; }
+        let at = ra.at, pos = readPosNow() + Math.round(sec * READ_CPS);
+        while (pos < 0 && at > 0) { at--; pos += ra.parts[at].length + 1; }
+        while (pos >= ra.parts[at].length && at < ra.parts.length - 1) { pos -= ra.parts[at].length + 1; at++; }
+        if (pos >= ra.parts[at].length) { readEnd(); return; } // (past the end)
+        readHush();
+        ra.at = at;
+        ra.off = readWordAt(ra.parts[at], Math.max(0, pos));
+        ra.done = false;
+        if (ra.paused) readBar(); else readGo();
+    }
+    function readSkipAi(sec) {
+        const el = ra.el, last = ra.parts.length - 1;
+        if (ra.done) { // (the end: back into the last piece, counted from its end)
+            ra.at = last;
+            ra.seek = sec;
+        } else if (el && ra.loadedAt === ra.at && Number.isFinite(el.duration) && el.duration > 0) {
+            const t = el.currentTime + sec;
+            if (t >= 0 && t < el.duration) { el.currentTime = t; readBar(); return; }
+            if (t < 0 && ra.at === 0) { el.currentTime = 0; readBar(); return; }
+            if (t >= el.duration && ra.at >= last) { readEnd(); return; }
+            readHush();
+            ra.seek = t < 0 ? t : t - el.duration;
+            ra.at += t < 0 ? -1 : 1;
+        } else { // (this piece is still being made: a whole piece back / forward)
+            const to = ra.at + (sec < 0 ? -1 : 1);
+            if (to < 0) return;
+            if (to > last) { readEnd(); return; }
+            readHush();
+            ra.at = to;
+            ra.seek = null;
+        }
+        ra.done = false;
         if (ra.paused) readBar(); else readGo();
     }
     function readNoAi() {
         toast('The AI voice needs an OpenAI key (Mistral has no voice): add it in AI settings. The browser voice reads now.',
             { label: 'AI settings', onClick: () => openSettings('dictate') });
     }
+    // another voice: on from about the same place in this piece
     function readSetVoice(v) {
         if (v === 'ai' && !readAiOk()) { readNoAi(); v = 'browser'; }
         RemminStore.set(READ_KEY, v);
         if (v === ra.voice) { readBar(); return; }
+        const part = ra.parts[ra.at] || '';
+        const pos = Math.min(part.length, readPosNow());
         readHush();
         ra.voice = v;
+        if (ra.done) { readBar(); return; }
+        if (v === 'ai') { ra.seek = pos > 0 ? pos / READ_CPS : null; ra.off = 0; }
+        else { ra.seek = null; ra.off = readWordAt(part, pos); }
         if (ra.paused) readBar(); else readGo();
+    }
+    // how fast it is read (kept on this device): the AI voice right away, the browser voice from the word it is at
+    function readSetRate(r) {
+        if (!READ_RATES.includes(r)) r = 1;
+        RemminStore.set(READ_RATE_KEY, String(r));
+        if (r === ra.rate) { readBar(); return; }
+        const speaking = ra.voice !== 'ai' && !ra.paused && ra.parts.length > 0;
+        const pos = speaking ? readWordAt(ra.parts[ra.at], readPosNow()) : 0;
+        ra.rate = r;
+        if (ra.el) { ra.el.defaultPlaybackRate = r; ra.el.playbackRate = r; }
+        if (speaking) { readHush(); ra.off = pos; readGo(); } else readBar();
     }
     // the audio may only start in a click: start a silent sound in it, the AI voice plays later in the same element
     function readPrime() {
@@ -22579,6 +22794,7 @@ RemminStore.ready.then(async () => {
         stopDictateSpeech();
         readStop();
         ra.voice = readVoicePref();
+        ra.rate = readRatePref();
         if (ra.voice === 'ai' && !readAiOk()) ra.voice = 'browser';
         if (ra.voice === 'ai') readPrime();
         try { text = String((await text) || '').trim(); } catch (_) { text = ''; }
@@ -22589,6 +22805,7 @@ RemminStore.ready.then(async () => {
         ra.lang = readLang(text);
         ra.title = String(title || '').trim();
         ra.at = 0;
+        ra.off = 0;
         readGo();
     }
     const readAction = (text, title) => ({ label: 'Read out loud', icon: '🔊', run: () => readAloud(typeof text === 'function' ? text() : text, title) });

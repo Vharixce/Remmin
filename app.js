@@ -13375,7 +13375,7 @@ RemminStore.ready.then(async () => {
         return [
             { label: 'Open', icon: WINDOW_INFO[win.type][1], run: () => openWin(id) },
             ...(openTabs(note).includes(id) ? [{ label: 'Close the tab (stays in the Workspace)', icon: '▭', run: () => closeTab(id) }] : []),
-            ...(win.type === 'text' ? [readAction(() => winReadText(note, win), win.name)] : []),
+            ...(win.type === 'text' || win.type === 'meeting' ? [readAction(() => winReadText(note, win), win.name)] : []),
             { label: 'Copy (paste it in any Workspace)', icon: '⧉', run: () => drvCopyNow([win], []) },
             { label: 'Rename', icon: '✎', run: () => renameWindow(id) },
             ...drvMoveAction('Move to…', [drvWinItem(note, win)]),
@@ -15362,14 +15362,14 @@ RemminStore.ready.then(async () => {
         }
         return html;
     }
-    function mtgLineHtml(session, off, g) {
+    function mtgLineHtml(session, off, g, i) {
         const sp = +g.sp || 0;
         const who = sp ? `<button type="button" class="mtg-who" data-act="name" data-sp="${sp}" title="Give this speaker a name">
                 <span class="mtg-badge" style="background:${MTG_COLORS[(sp - 1) % MTG_COLORS.length]}">S${sp}</span>${escapeHtml(mtgSpeakerName(session, sp))}</button>` : '';
         return `<div class="mtg-line" data-s="${Math.max(0, +g.s || 0)}">
             <button type="button" class="mtg-play" data-act="play" title="Play from here">▷</button>
             <span class="mtg-at">${mtgLen(off + (+g.s || 0))}</span>
-            <div class="mtg-say">${who}<div class="mtg-words">${escapeHtml(String(g.t || ''))}</div></div>
+            <div class="mtg-say">${who}<div class="mtg-words" contenteditable="true" spellcheck="true" data-i="${i}" title="Click to change the text">${escapeHtml(String(g.t || ''))}</div></div>
         </div>`;
     }
     function mtgRecHtml(s, r) {
@@ -15377,7 +15377,7 @@ RemminStore.ready.then(async () => {
         const id = escapeHtml(String(r.id));
         const segs = mtgSegs(r);
         const body = mtgBusy.has(r.id) ? '<div class="mtg-note">Turning the speech into text…</div>'
-            : segs.length ? `<div class="mtg-lines">${segs.map((g) => mtgLineHtml(s, off, g)).join('')}</div>`
+            : segs.length ? `<div class="mtg-lines">${segs.map((g, i) => mtgLineHtml(s, off, g, i)).join('')}</div>`
                 : r.ts === 'empty' ? '<div class="mtg-note">(no speech heard)</div>'
                     : r.ts === 'err' ? `<div class="mtg-note err">${escapeHtml(String(r.err || 'Could not turn this into text'))} <button type="button" class="link-btn" data-act="tr">Try again</button></div>`
                         : '<div class="mtg-note">No text yet · <button type="button" class="link-btn" data-act="tr">Make text</button></div>';
@@ -15387,6 +15387,7 @@ RemminStore.ready.then(async () => {
                 <div class="mtg-rhead"><span class="mtg-clock">${mtgClock((+s.start || 0) + off * 1000)}</span><span class="mtg-dur">${mtgLen(off)} – ${mtgLen(off + dur)}</span>
                     <audio controls preload="metadata" data-id="${id}" data-ref="${escapeHtml(String(r.src || ''))}"></audio>
                     <span class="mtg-racts">
+                        ${segs.length ? '<button type="button" class="mtg-act" data-act="read" title="Read out loud">🔊</button>' : ''}
                         ${segs.length ? '<button type="button" class="mtg-act" data-act="copy" title="Copy the text">📋</button>' : ''}
                         <button type="button" class="mtg-act" data-act="tr" title="Make the text again">↻</button>
                         <button type="button" class="mtg-act" data-act="dl" title="Download the audio">⬇</button>
@@ -15408,6 +15409,7 @@ RemminStore.ready.then(async () => {
                 <span class="mtg-stitle">🎙 ${escapeHtml(mtgDay(+s.start || 0))}</span>
                 <span class="mtg-slen">${live ? '' : mtgLen(end)}</span>
                 <span class="mtg-sacts">
+                    ${hasText ? '<button type="button" class="tool-btn" data-act="readall" title="Read all the text of this meeting out loud">🔊 Read out loud</button>' : ''}
                     ${hasText ? '<button type="button" class="tool-btn" data-act="copyall" title="Copy all the text of this meeting, with the times and speakers">📋 Copy text</button>' : ''}
                     ${live ? '' : '<button type="button" class="mtg-act danger" data-act="delsession" title="Delete this meeting recording">🗑</button>'}
                 </span>
@@ -15631,7 +15633,11 @@ RemminStore.ready.then(async () => {
     $('mtgUndo').addEventListener('click', () => mtgUndoRedo(true));
     $('mtgRedo').addEventListener('click', () => mtgUndoRedo(false));
     // ⧉ Copy: all the text of the recordings of this note
+    $('mtgCopyBtn').addEventListener('mousedown', (e) => e.preventDefault()); // (the selection stays)
     $('mtgCopyBtn').addEventListener('click', () => {
+        const sel = window.getSelection();
+        const picked = sel && !sel.isCollapsed && $('mtgList').contains(sel.anchorNode) ? String(sel).trim() : '';
+        if (picked) { mtgCopy(picked); return; } // what you selected; nothing selected: all the text
         const note = exportNote();
         const text = note ? mtgAllText(note) : '';
         if (!text) { toast(MTG_NO_TEXT); return; }
@@ -15682,6 +15688,66 @@ RemminStore.ready.then(async () => {
         mtgPasteAudio([...files.map((file) => ({ file })), ...own.map((x) => ({ src: x.src, duration: x.duration }))]);
     });
     $('mtgPasteBtn').addEventListener('click', pasteButton);
+    // 🔊 in the bar: all the text of this window (the selected text, when there is some)
+    $('mtgReadBtn').addEventListener('mousedown', (e) => e.preventDefault());
+    $('mtgReadBtn').addEventListener('click', () => {
+        const sel = window.getSelection();
+        const picked = sel && !sel.isCollapsed && $('mtgList').contains(sel.anchorNode) ? String(sel).trim() : '';
+        const note = noteById(state.currentNoteId);
+        if (picked) { readAloud(picked, I18N.tr('Selected text')); return; }
+        const text = note && !isPrivateLocked(note) ? meetingRead(note).map((s) => mtgReadText(s, mtgRecs(s))).filter(Boolean).join('\n') : '';
+        if (!text) { toast(MTG_NO_TEXT); return; }
+        readAloud(text, ((activeWin(note, 'meeting') || {}).name) || 'Transcribe');
+    });
+    /* ✎ the text of a piece can be changed (a word that was heard wrong, a name…): typed, pasted, cut. Saved as you
+     * type; ↶ undoes it. Enter: done (Shift+Enter: a new line). Emptied completely: that part is gone. */
+    let mtgEditing = null; // { el, snapped } the text being changed
+    function mtgSaveWords(el) {
+        const sec = el.closest('.mtg-session'), recEl = el.closest('.mtg-rec');
+        const note = noteById(state.currentNoteId);
+        const f = sec && recEl && note && !isPrivateLocked(note) ? mtgFind(note.id, sec.dataset.id, recEl.dataset.id) : null;
+        if (!f || !f.rec) return;
+        const text = miniPlainOf(el).replace(/\s+$/, '');
+        const i = +el.dataset.i || 0;
+        const segs = Array.isArray(f.rec.segs) && f.rec.segs.length ? f.rec.segs.filter((g) => g && g.t) : null;
+        const g = segs ? segs[i] : null;
+        if (segs ? !g || g.t === text : (f.rec.text || '') === text) return;
+        if (mtgEditing && mtgEditing.el === el && !mtgEditing.snapped) { snapRecord('meeting', f.note); mtgEditing.snapped = true; }
+        if (g) g.t = text; else f.rec.text = text;
+        touch(f.note);
+    }
+    const mtgWordsOf = (e) => e.target.closest && e.target.closest('#mtgList .mtg-words');
+    $('mtgList').addEventListener('focusin', (e) => { const el = mtgWordsOf(e); if (el) mtgEditing = { el, snapped: false, timer: 0 }; });
+    $('mtgList').addEventListener('input', (e) => {
+        const el = mtgWordsOf(e);
+        if (!el) return;
+        if (!mtgEditing || mtgEditing.el !== el) mtgEditing = { el, snapped: false, timer: 0 };
+        clearTimeout(mtgEditing.timer);
+        mtgEditing.timer = setTimeout(() => mtgSaveWords(el), 500);
+    });
+    $('mtgList').addEventListener('focusout', (e) => {
+        const el = mtgWordsOf(e);
+        if (!el) return;
+        if (mtgEditing && mtgEditing.el === el) clearTimeout(mtgEditing.timer);
+        mtgSaveWords(el);
+        mtgEditing = null;
+        if (!miniPlainOf(el).trim()) renderMeeting(); // (an emptied part goes away)
+    });
+    $('mtgList').addEventListener('keydown', (e) => {
+        const el = mtgWordsOf(e);
+        if (!el) return;
+        if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); el.blur(); return; }
+        if (e.key === 'Escape') { e.preventDefault(); el.blur(); return; }
+        if ((e.ctrlKey || e.metaKey) && ['b', 'i', 'u'].includes(e.key.toLowerCase())) e.preventDefault(); // (plain text)
+    });
+    $('mtgList').addEventListener('paste', (e) => {
+        const el = mtgWordsOf(e);
+        if (!el || !e.clipboardData) return;
+        const text = e.clipboardData.getData('text/plain');
+        e.preventDefault();
+        e.stopPropagation();
+        if (text) document.execCommand('insertText', false, text);
+    });
     /* a voice note (or other audio) of a note → a new Transcribe window in that note, with the audio and its text.
      * Done before for this audio: that window is opened again (it isn't sent, and paid for, twice) */
     let mtgFromAudioBusy = false;
@@ -15743,6 +15809,15 @@ RemminStore.ready.then(async () => {
         if (!navigator.clipboard || !navigator.clipboard.writeText) { toast('Could not copy'); return; }
         navigator.clipboard.writeText(text).then(() => toast('Text copied'), () => toast('Could not copy'));
     };
+    function mtgReadText(session, recs) {
+        let last = 0;
+        return recs.map((r) => mtgSegs(r).map((g) => {
+            const sp = +g.sp || 0;
+            const who = sp && sp !== last ? `${mtgSpeakerName(session, sp)}: ` : '';
+            last = sp;
+            return who + String(g.t || '').trim();
+        }).join('\n')).filter(Boolean).join('\n');
+    }
     const mtgPlain = (session, r) => mtgSegs(r).map((g) => `[${mtgLen((+r.off || 0) + (+g.s || 0))}]${g.sp > 0 ? ` ${mtgSpeakerName(session, g.sp)}:` : ''} ${g.t}`).join('\n');
     $('mtgList').addEventListener('click', async (e) => {
         const b = e.target.closest('[data-act]');
@@ -15754,7 +15829,11 @@ RemminStore.ready.then(async () => {
         let f = mtgFind(note.id, sessionId, recId);
         if (!f) return;
         const act = b.dataset.act;
-        if (act === 'copyall') {
+        if (act === 'readall') {
+            readAloud(mtgReadText(f.session, mtgRecs(f.session)), I18N.tr(`Meeting ${mtgDay(f.session.start)}`));
+        } else if (f.rec && act === 'read') {
+            readAloud(mtgReadText(f.session, [f.rec]), `${mtgClock(f.session.start + (+f.rec.off || 0) * 1000)}`);
+        } else if (act === 'copyall') {
             mtgCopy(`${I18N.tr(`Meeting ${mtgDay(f.session.start)}`)}\n\n${mtgRecs(f.session).map((r) => mtgPlain(f.session, r)).filter(Boolean).join('\n')}`);
         } else if (act === 'name') {
             const sp = +b.dataset.sp;
@@ -22516,6 +22595,11 @@ RemminStore.ready.then(async () => {
     // the text of a Text window (the one shown in the note: as it is now, with what was just typed)
     function winReadText(note, win) {
         if (isPrivateLocked(note)) return '';
+        if (win.type === 'meeting') {
+            const act = activeWin(note, 'meeting');
+            const src = act && act.id === win.id ? note : (win.data || {});
+            return meetingRead(src).map((s) => mtgReadText(s, mtgRecs(s))).filter(Boolean).join('\n');
+        }
         const act = activeWin(note, 'text');
         if (act && act.id === win.id) return note.id === state.currentNoteId ? readableText(editorEl) : readableHtml(note.html);
         return readableHtml((win.data && win.data.html) || '');
@@ -22557,7 +22641,12 @@ RemminStore.ready.then(async () => {
             readAction(text, I18N.tr('Selected text')),
             ...(editable ? [{ label: 'Cut', icon: '✂', run: () => { back(); try { document.execCommand('cut'); } catch (_) { toast('Press Ctrl+X to cut'); } } }] : []),
             { label: 'Copy', icon: '⧉', run: () => { back(); if (!copyButton()) navigator.clipboard && navigator.clipboard.writeText(text).then(() => toast('Copied'), () => {}); } },
-            ...(editable && editable === editorEl ? [{ label: 'Paste', icon: '📋', run: () => { back(); pasteButton(); } }] : [])
+            ...(editable && editable === editorEl ? [{ label: 'Paste', icon: '📋', run: () => { back(); pasteButton(); } }]
+                : editable ? [{ label: 'Paste', icon: '📋', run: () => {
+                    if (!navigator.clipboard || !navigator.clipboard.readText) { toast('Press Ctrl+V to paste'); return; }
+                    back(); // (in the click: then the browser may read the clipboard)
+                    navigator.clipboard.readText().then((t) => { if (t) { back(); document.execCommand('insertText', false, t); } }, () => toast('Press Ctrl+V to paste'));
+                } }] : [])
         ]);
     });
     window.addEventListener('pagehide', () => { if (ra.parts.length) readStop(); });

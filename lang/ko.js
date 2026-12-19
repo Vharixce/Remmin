@@ -1791,5 +1791,10 @@ I18N.add('ko', {
     "Upload files": "파일 업로드",
     "Download All (.zip)": "모두 다운로드 (.zip)",
     "Drag to make this column wider or narrower": "드래그하여 이 열을 넓히거나 좁히기",
-    "double-click: back to the standard width": "더블 클릭: 기본 너비로 되돌리기"
+    "double-click: back to the standard width": "더블 클릭: 기본 너비로 되돌리기",
+    "Read": "읽기",
+    "Read the text out loud (only what you selected, if you selected something)": "텍스트 소리 내어 읽기 (선택한 내용이 있으면 그 부분만)",
+    "Read all the text of this meeting out loud": "이 회의의 모든 텍스트 읽기",
+    "Click to change the text": "클릭하여 텍스트 변경",
+    "Press Ctrl+V to paste": "Ctrl+V를 눌러 붙여넣기"
 });

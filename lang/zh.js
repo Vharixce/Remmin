@@ -1791,5 +1791,10 @@ I18N.add('zh', {
     "Upload files": "上传文件",
     "Download All (.zip)": "全部下载 (.zip)",
     "Drag to make this column wider or narrower": "拖动可加宽或缩窄此列",
-    "double-click: back to the standard width": "双击：恢复标准宽度"
+    "double-click: back to the standard width": "双击：恢复标准宽度",
+    "Read": "朗读",
+    "Read the text out loud (only what you selected, if you selected something)": "朗读文字（如果选中了内容，只朗读选中的部分）",
+    "Read all the text of this meeting out loud": "朗读此会议的全部文字",
+    "Click to change the text": "点击即可修改文字",
+    "Press Ctrl+V to paste": "按 Ctrl+V 粘贴"
 });

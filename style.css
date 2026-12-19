@@ -3827,3 +3827,8 @@ button.dictate-agenda:hover { border-color: var(--primary); }
 /* a text window that can be changed: ● in its title until the change is saved in the file */
 .mini-player.mini-unsaved .mini-title::after { content: ' ●'; color: var(--primary); }
 .mini-textview[contenteditable="true"] { caret-color: #ffffff; }
+
+/* Transcribe: the text of a piece can be changed (click in it) */
+.mtg-words[contenteditable="true"] { cursor: text; border-radius: 5px; margin: -2px -4px; padding: 2px 4px; outline: none; }
+.mtg-words[contenteditable="true"]:hover { background: rgba(255, 255, 255, .035); }
+.mtg-words[contenteditable="true"]:focus { background: rgba(var(--primary-rgb), .08); box-shadow: 0 0 0 1px rgba(var(--primary-rgb), .45); }

@@ -1791,5 +1791,10 @@ I18N.add('nl', {
     "Upload files": "Bestanden uploaden",
     "Download All (.zip)": "Alles downloaden (.zip)",
     "Drag to make this column wider or narrower": "Sleep om deze kolom breder of smaller te maken",
-    "double-click: back to the standard width": "dubbelklik: terug naar de standaardbreedte"
+    "double-click: back to the standard width": "dubbelklik: terug naar de standaardbreedte",
+    "Read": "Voorlezen",
+    "Read the text out loud (only what you selected, if you selected something)": "De tekst voorlezen (alleen wat je hebt geselecteerd, als je iets hebt geselecteerd)",
+    "Read all the text of this meeting out loud": "Alle tekst van deze vergadering voorlezen",
+    "Click to change the text": "Klik om de tekst te wijzigen",
+    "Press Ctrl+V to paste": "Druk op Ctrl+V om te plakken"
 });

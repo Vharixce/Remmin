@@ -1791,5 +1791,10 @@ I18N.add('ja', {
     "Upload files": "ファイルをアップロード",
     "Download All (.zip)": "すべてダウンロード (.zip)",
     "Drag to make this column wider or narrower": "ドラッグしてこの列の幅を変更",
-    "double-click: back to the standard width": "ダブルクリック：標準の幅に戻す"
+    "double-click: back to the standard width": "ダブルクリック：標準の幅に戻す",
+    "Read": "読み上げ",
+    "Read the text out loud (only what you selected, if you selected something)": "テキストを読み上げ（選択している場合は選択部分のみ）",
+    "Read all the text of this meeting out loud": "この会議のテキストをすべて読み上げ",
+    "Click to change the text": "クリックしてテキストを変更",
+    "Press Ctrl+V to paste": "Ctrl+V で貼り付け"
 });

@@ -1791,5 +1791,10 @@ I18N.add('de', {
     "Upload files": "Dateien hochladen",
     "Download All (.zip)": "Alles herunterladen (.zip)",
     "Drag to make this column wider or narrower": "Ziehen, um diese Spalte breiter oder schmaler zu machen",
-    "double-click: back to the standard width": "Doppelklick: zurück zur Standardbreite"
+    "double-click: back to the standard width": "Doppelklick: zurück zur Standardbreite",
+    "Read": "Vorlesen",
+    "Read the text out loud (only what you selected, if you selected something)": "Den Text vorlesen (nur das Markierte, wenn du etwas markiert hast)",
+    "Read all the text of this meeting out loud": "Den ganzen Text dieser Besprechung vorlesen",
+    "Click to change the text": "Klicke, um den Text zu ändern",
+    "Press Ctrl+V to paste": "Drücke Strg+V zum Einfügen"
 });

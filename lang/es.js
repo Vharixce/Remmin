@@ -1791,5 +1791,10 @@ I18N.add('es', {
     "Upload files": "Subir archivos",
     "Download All (.zip)": "Descargar todo (.zip)",
     "Drag to make this column wider or narrower": "Arrastra para hacer esta columna más ancha o más estrecha",
-    "double-click: back to the standard width": "doble clic: volver al ancho estándar"
+    "double-click: back to the standard width": "doble clic: volver al ancho estándar",
+    "Read": "Leer",
+    "Read the text out loud (only what you selected, if you selected something)": "Leer el texto en voz alta (solo lo seleccionado, si has seleccionado algo)",
+    "Read all the text of this meeting out loud": "Leer en voz alta todo el texto de esta reunión",
+    "Click to change the text": "Haz clic para cambiar el texto",
+    "Press Ctrl+V to paste": "Pulsa Ctrl+V para pegar"
 });

@@ -23547,7 +23547,8 @@ RemminStore.ready.then(async () => {
         push();
         return out.filter((p) => /[\p{L}\p{N}]/u.test(p)); // (pieces of only dots or dashes: nothing to say)
     }
-    // the language of the text (for the browser voice): letters of their own, or the most common small words
+    // the language of the text (for the voice): letters of their own, or the most common small words;
+    // when that is unsure the website language of the settings is assumed (titles are usually in that language)
     const READ_WORDS = Object.fromEntries(Object.entries({
         nl: 'de het een en van ik je dat niet is op te zijn met voor er maar ook wat als bij nog wel dan naar dit hij ze we wordt om',
         en: 'the and of to is in it you that was for on are with as this be at have not but they what will an by from',
@@ -23579,7 +23580,7 @@ RemminStore.ready.then(async () => {
             const n = words.reduce((t, w) => t + (set.has(w) ? 1 : 0), 0);
             if (n > score) { best = lang; score = n; }
         });
-        return score >= 2 ? best : String(navigator.language || I18N.lang || 'en').slice(0, 2).toLowerCase();
+        return score >= 2 ? best : String(I18N.lang || navigator.language || 'en').slice(0, 2).toLowerCase();
     }
 
     /* ---- the bar at the bottom ---- */
@@ -25905,6 +25906,8 @@ RemminStore.ready.then(async () => {
     function speakAlarmTitle(note, times = 0, o = {}) {
         stopAlarmSpeech();
         const text = `${o.final ? `${I18N.tr('Final Alarm.')} ` : ''}${alarmTitleText(note)}`;
+        // the voice follows the language of the title (readLang falls back to the website language of the settings)
+        const lang = readLang(alarmTitleText(note));
         const run = { stopped: false, el: null, url: '', timer: null, intro: null, onDone: o.onDone || null };
         alarmSpeech = run;
         if (o.intro) run.intro = playAlarmIntro();
@@ -25929,8 +25932,8 @@ RemminStore.ready.then(async () => {
             said = 0;
             const sayOnce = () => {
                 const u = new SpeechSynthesisUtterance(text);
-                const voice = browserVoiceFor(navigator.language);
-                if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = navigator.language || 'en';
+                const voice = browserVoiceFor(lang);
+                if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = lang;
                 u.onend = () => pause(sayOnce);
                 // not allowed / no voice at the first time: the beeps instead
                 u.onerror = () => { if (!run.stopped) { if (said <= 1) fail(); else pause(sayOnce); } };

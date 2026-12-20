@@ -5089,6 +5089,42 @@ RemminStore.ready.then(async () => {
         }
         return div;
     }
+    // Wrap the content that sits directly in the host (the first line before the first Enter: text and
+    // inline elements between the blocks) in its own aligning block. The browser puts the text-align of
+    // such a line on the host itself, and innerHTML does not save the host's own style — without this
+    // wrap that line falls back to the left, on screen and in the save. Blocks are left untouched.
+    function wrapHostInline(host, align) {
+        const sel = window.getSelection();
+        const anchor = sel && sel.rangeCount ? sel.anchorNode : null;
+        const focus = sel && sel.rangeCount ? sel.focusNode : null;
+        const aOff = sel && sel.rangeCount ? sel.anchorOffset : 0;
+        const fOff = sel && sel.rangeCount ? sel.focusOffset : 0;
+        let group = [];
+        const flush = () => {
+            const meaningful = group.some((n) => n.nodeType === 1 || (n.nodeType === 3 && n.textContent.trim()));
+            if (meaningful) {
+                const div = document.createElement('div');
+                div.style.textAlign = align;
+                host.insertBefore(div, group[0]);
+                group.forEach((n) => div.appendChild(n));
+            }
+            group = [];
+        };
+        [...host.childNodes].forEach((n) => {
+            if (n.nodeType === 1 && TEXT_ALIGN_BLOCK.test(n.tagName)) flush();
+            else group.push(n);
+        });
+        flush();
+        if (anchor && focus && anchor !== host && focus !== host && host.contains(anchor) && host.contains(focus)) {
+            try {
+                const r = document.createRange();
+                r.setStart(anchor, aOff);
+                r.setEnd(focus, fOff);
+                sel.removeAllRanges();
+                sel.addRange(r);
+            } catch (_) { /* ignore */ }
+        }
+    }
     function normalizeTextAlign(host, forcedAlign, wholeHost = false) {
         if (!host) return '';
         const hostAlign = textAlignValue(host.style.textAlign);
@@ -5097,8 +5133,12 @@ RemminStore.ready.then(async () => {
         host._remminTextAlign = align;
         host.style.textAlign = '';
         const block = textAlignBlock(host);
-        if (block && block !== host) {
-            block.style.textAlign = align;
+        const bareText = [...host.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
+        // host-level content is in play when the cursor/selection is in it or the browser styled the host
+        if (bareText && (block === host || hostAlign)) wrapHostInline(host, align);
+        const blockNow = textAlignBlock(host);   // (recompute: wrapping moved the cursor's line into a block)
+        if (blockNow && blockNow !== host) {
+            blockNow.style.textAlign = align;
             return align;
         }
         const blocks = [...host.children].filter((el) => TEXT_ALIGN_BLOCK.test(el.tagName));
@@ -5110,9 +5150,18 @@ RemminStore.ready.then(async () => {
     }
     function execAlign(host, cmd) {
         const align = { justifyLeft: 'left', justifyCenter: 'center', justifyRight: 'right', justifyFull: 'justify' }[cmd] || '';
+        // keep a copy of the selection: with Select-all + Align every touched line must get the alignment,
+        // not only the block with the cursor (browsers differ in what they style themselves)
+        const sel = window.getSelection();
+        const range = sel && sel.rangeCount && !sel.isCollapsed && host.contains(sel.anchorNode) ? sel.getRangeAt(0).cloneRange() : null;
         document.execCommand(cmd, false, null);
         const hostAlign = textAlignValue(host.style.textAlign);
         normalizeTextAlign(host, align || hostAlign, !!hostAlign);
+        if (align && range) {
+            host.querySelectorAll('div,p,li,h1,h2,h3,blockquote').forEach((el) => {
+                try { if (range.intersectsNode(el)) el.style.textAlign = align; } catch (_) { /* ignore */ }
+            });
+        }
     }
     function keepTextAlignOnEnter(e, host, after) {
         if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.metaKey || e.isComposing) return;

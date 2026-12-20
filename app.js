@@ -22728,7 +22728,8 @@ RemminStore.ready.then(async () => {
             const current = piperVoicePref();
             // Show downloaded voices first, then popular ones not yet downloaded
             const all = [...new Set([...stored, ...popular])];
-            sel.innerHTML = all.map((k) => {
+            const autoSel = current === 'auto' ? ' selected' : '';
+            sel.innerHTML = `<option value="auto"${autoSel}>🌍 Auto (detect language)</option>` + all.map((k) => {
                 const isStored = stored.includes(k);
                 return `<option value="${k}"${k === current ? ' selected' : ''}>${k}${isStored ? ' ✓' : ' (not downloaded)'}</option>`;
             }).join('');
@@ -22746,11 +22747,15 @@ RemminStore.ready.then(async () => {
             toast(`Piper voice: ${$('piperVoice').value}`);
         });
         $('piperVoiceTry').addEventListener('click', async () => {
-            const voiceId = $('piperVoice').value;
+            let voiceId = $('piperVoice').value;
             setPiperVoicePref(voiceId);
+            if (voiceId === 'auto') {
+                voiceId = await PiperTTS.voiceForLang(readLang(navigator.language || 'en')) || 'en_US-hfc_female-medium';
+            }
             toast(`Loading Piper voice ${voiceId}… (first time: downloading)`);
             try {
-                const blob = await PiperTTS.speak('Hi! This is how I sound when I read your notes to you.', voiceId, (p) => {
+                const sample = PiperTTS.sampleForVoice(voiceId);
+                const blob = await PiperTTS.speak(sample, voiceId, (p) => {
                     if (p && p.total) {
                         const pct = Math.round(p.loaded * 100 / p.total);
                         $('piperHelp').textContent = `Downloading voice: ${pct}%`;
@@ -22974,7 +22979,8 @@ RemminStore.ready.then(async () => {
         if (mode === 'ai' && readPiperOk() && RemminStore.get(READ_KEY) === 'piper') {
             setDictateSaying(true);
             try {
-                const blob = await PiperTTS.speak(text.slice(0, 4000), piperVoicePref());
+                const voiceId = await piperVoiceForText(text);
+                const blob = await PiperTTS.speak(text.slice(0, 4000), voiceId);
                 if (token !== dictSpeech.token) return;
                 if (!dictSpeech.el) dictSpeech.el = new Audio();
                 const el = dictSpeech.el;
@@ -23025,7 +23031,16 @@ RemminStore.ready.then(async () => {
      * and switches the voice; the chosen voice is kept on this device. */
     const READ_KEY = 'remmin.readAloud.v1';
     const PIPER_VOICE_KEY = 'remmin.piperVoice.v1';
-    const piperVoicePref = () => RemminStore.get(PIPER_VOICE_KEY) || 'en_US-hfc_female-medium';
+    const piperVoicePref = () => RemminStore.get(PIPER_VOICE_KEY) || 'auto';
+    // Resolve which Piper voice to use for a given text: "auto" detects the language
+    // per text (so one reading can switch voices mid-text); a fixed voiceId is used as-is.
+    async function piperVoiceForText(text) {
+        const pref = piperVoicePref();
+        if (pref !== 'auto') return pref;
+        const lang = readLang(text);
+        const voice = await PiperTTS.voiceForLang(lang);
+        return voice || 'en_US-hfc_female-medium';
+    }
     const setPiperVoicePref = (v) => RemminStore.set(PIPER_VOICE_KEY, v);
     // Piper needs WebAssembly SIMD; check once
     let _piperSupported = null;
@@ -23104,7 +23119,20 @@ RemminStore.ready.then(async () => {
         en: 'the and of to is in it you that was for on are with as this be at have not but they what will an by from',
         de: 'der die und das ist nicht ich du sie ein eine zu den mit sich auf für von dem auch es wir wird bei aus',
         fr: 'le la les et des est un une que pas je vous il elle dans pour sur avec ce qui ne au du mais nous',
-        es: 'el la los las y que es un una no por con para se del lo como más pero su al muy está'
+        es: 'el la los las y que es un una no por con para se del lo como más pero su al muy está',
+        it: 'il lo la i gli le e di che un una per con non sono mi ti si ci vi ha hai hanno questo quella quello nel nella sui',
+        pt: 'o a os as um uma de que e do da em no na por com para se não meu tua seu está são foi',
+        pl: 'i w z na do nie je się to że by ale lub jak dla od po za przy pod oraz lub albo',
+        ru: 'и в не на я что с он она мы вы они это как для от до из по со за',
+        uk: 'і в не на я що з він вона ми ви вони це як для від до з по со за',
+        cs: 'a v se na je že to pro jak od do z po s o u ne ale nebo',
+        ro: 'și în de la cu pe un o ce sa nu pentru din cum mai sunt este were',
+        hu: 'a az és egy hogy nem mint de vagy ha mert ahol amely aki ami azt',
+        tr: 've bir bu için ile daha çok gibi ancak veya da de mi ne nasıl',
+        el: 'και να το σε που με για από δεν είναι έχω αυτή αυτός αυτό',
+        sv: 'och att det som en ett är för med till av om har inte men vid',
+        da: 'og at det som en et er for med til af om har ikke men ved',
+        fi: 'ja se on ei että mutta kuin myös tai kun jos niin sekä vain'
     }).map(([lang, words]) => [lang, new Set(words.split(' '))]));
     function readLang(text) {
         const sample = text.slice(0, 4000);
@@ -23331,13 +23359,14 @@ RemminStore.ready.then(async () => {
     // the WAV of piece i from the Piper voice (cached; the next one is made while this one plays)
     function readPiperPiece(i) {
         if (!ra.cache[i]) {
-            const voiceId = piperVoicePref();
-            ra.cache[i] = PiperTTS.speak(ra.parts[i], voiceId, (progress) => {
+            ra.cache[i] = piperVoiceForText(ra.parts[i]).then((voiceId) =>
+                PiperTTS.speak(ra.parts[i], voiceId, (progress) => {
                 if (progress && progress.total) {
                     const pct = Math.round(progress.loaded * 100 / progress.total);
                     if (pct % 25 === 0) toast(`Downloading Piper voice: ${pct}%`);
                 }
-            }).catch((err) => { ra.cache[i] = null; throw err; });
+                })
+            ).catch((err) => { ra.cache[i] = null; throw err; });
         }
         return ra.cache[i];
     }
@@ -25393,10 +25422,11 @@ RemminStore.ready.then(async () => {
         if (cfg.speak !== 'ai') return null;
         // Piper local neural voice
         if (readPiperOk() && RemminStore.get(READ_KEY) === 'piper') {
-            const key = `piper|${piperVoicePref()}|${text}`;
+            const voiceId = await piperVoiceForText(text);
+            const key = `piper|${voiceId}|${text}`;
             if (alarmTtsCache.has(key)) return alarmTtsCache.get(key);
             try {
-                const blob = await PiperTTS.speak(text.slice(0, 300), piperVoicePref());
+                const blob = await PiperTTS.speak(text.slice(0, 300), voiceId);
                 if (alarmTtsCache.size >= 20) alarmTtsCache.delete(alarmTtsCache.keys().next().value);
                 alarmTtsCache.set(key, blob);
                 return blob;

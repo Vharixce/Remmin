@@ -79,6 +79,69 @@ const PiperTTS = (() => {
         zh: ['zh_CN-huayan-medium']
     };
 
+    // Sample text per language, for the Try button (in the voice's own language)
+    const SAMPLES = {
+        en: 'Hi! This is how I sound when I read your notes to you.',
+        nl: 'Hoi! Zo klink ik als ik je notities voorlees.',
+        de: 'Hallo! So klinge ich, wenn ich dir deine Notizen vorlese.',
+        fr: 'Bonjour ! Voici comment je sonne quand je lis vos notes.',
+        es: '¡Hola! Así sueno cuando leo tus notas en voz alta.',
+        it: 'Ciao! Così suono quando leggo le tue note ad alta voce.',
+        pt: 'Olá! É assim que eu souno quando leio suas notas em voz alta.',
+        ja: 'こんにちは！これは、メモを読み上げるときの声です。',
+        zh: '你好！这是我为你朗读笔记时的声音。',
+        pl: 'Cześć! Tak brzmię, gdy czytam twoje notatki na głos.',
+        ru: 'Привет! Так я звучу, когда читаю твои заметки вслух.',
+        uk: 'Привіт! Так я звучу, коли читаю твої нотатки вголос.',
+        cs: 'Ahoj! Takhle zním, když ti čtu poznámky nahlas.',
+        sk: 'Ahoj! Takto zniem, keď ti čítam poznámky nahlas.',
+        ro: 'Salut! Așa sun când îți citesc notițele cu voce tare.',
+        hu: 'Szia! Így szólok, amikor felolvasom a jegyzeteidet.',
+        el: 'Γειά σου! Έτσι ακούγομαι όταν διαβάζω τις σημειώσεις σου.',
+        tr: 'Merhaba! Notlarını sesli okuduğumda böyle duyuluyorum.',
+        ar: 'مرحبا! هكذا أبدو عندما أقرأ ملاحظاتك بصوت عال.',
+        fa: 'سلام! اینطوری صدا می‌دم وقتی یادداشت‌هات رو بلند می‌خونم.',
+        hi: 'नमस्ते! जब मैं तुम्हारे नोट्स ज़ोर से पढ़ता हूँ तो ऐसी आवाज़ आती है।',
+        ko: '안녕하세요! 메모를 소리 내어 읽을 때 제 목소리가 이렇습니다.'
+    };
+
+    // Extract the 2-letter language code from a Piper voice ID (e.g. "de_DE-thorsten-high" → "de")
+    function langOfVoice(voiceId) {
+        return String(voiceId || '').split('_')[0].slice(0, 2).toLowerCase() || 'en';
+    }
+
+    // Sample text in the voice's own language
+    function sampleForVoice(voiceId) {
+        const lang = langOfVoice(voiceId);
+        return SAMPLES[lang] || SAMPLES.en;
+    }
+
+    // Pick the best downloaded voice for a language.
+    // Prefers downloaded voices, then popular ones. Returns null if none available.
+    async function voiceForLang(lang) {
+        lang = String(lang || 'en').slice(0, 2).toLowerCase();
+        const all = await voices();
+        const storedList = await stored();
+        const storedSet = new Set(storedList);
+        // All voices for this language, downloaded first, then by quality
+        const candidates = all
+            .filter((v) => langOfVoice(v.key) === lang)
+            .sort((a, b) => {
+                const sa = storedSet.has(a.key) ? 0 : 1;
+                const sb = storedSet.has(b.key) ? 0 : 1;
+                if (sa !== sb) return sa - sb;
+                // Prefer higher quality: high > medium > low > x_low
+                const q = { high: 0, medium: 1, low: 2, x_low: 3 };
+                const qa = q[(a.quality || 'medium').toLowerCase()] ?? 1;
+                const qb = q[(b.quality || 'medium').toLowerCase()] ?? 1;
+                return qa - qb;
+            });
+        if (!candidates.length) return null;
+        // Prefer a downloaded voice; otherwise return the best available (will download on first use)
+        const downloaded = candidates.find((v) => storedSet.has(v.key));
+        return (downloaded || candidates[0]).key;
+    }
+
     // Get popular voices that exist in the full list
     async function popularVoices() {
         const all = await voices();
@@ -92,5 +155,6 @@ const PiperTTS = (() => {
         return result;
     }
 
-    return { load, voices, voicesByLang, stored, download, remove, flush, speak, popularVoices, POPULAR };
+    return { load, voices, voicesByLang, stored, download, remove, flush, speak,
+        popularVoices, POPULAR, SAMPLES, langOfVoice, sampleForVoice, voiceForLang };
 })();

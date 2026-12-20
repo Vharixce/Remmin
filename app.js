@@ -1743,11 +1743,16 @@ RemminStore.ready.then(async () => {
     }
     // a colour set in a small menu next to a button (folders / notes, project, collage)
     function pickBgColor(anchor, current, onPick) { pickColor(anchor, 'Background colour', PAL_FOLDER, 'pal-folder', current, onPick); }
-    function pickColor(anchor, title, set, cls, current, onPick) {
+    function pickColor(anchor, title, set, cls, current, onPick, onWheel) {
         if (menuAnchor === anchor && !menuEl.hidden) { closeMenu(); return; }
         closeMenu();
         menuActions = [];
-        menuEl.innerHTML = `<div class="tree-menu-title">${escapeHtml(title)}</div><div class="tree-menu-colors">${swatchGridHtml(set, 'data-bg', { current: current || '', cls })}</div>`;
+        let cur = current || '';
+        const paletteHtml = () => `<div class="tree-menu-colors">${swatchGridHtml(set, 'data-bg', { current: cur, cls })}</div>`;
+        menuEl.innerHTML = `<div class="tree-menu-title">${escapeHtml(title)}</div>` +
+            (onWheel
+                ? `<div class="cb-color-menu"><button type="button" class="cb-custom-btn" title="Custom colour: a colour wheel for fine control">Custom</button><div class="cb-color-pane">${paletteHtml()}</div></div>`
+                : paletteHtml());
         menuEl._onPick = onPick;
         menuEl.hidden = false;
         I18N.now(menuEl);
@@ -1759,6 +1764,20 @@ RemminStore.ready.then(async () => {
             menuAnchor = anchor;
             anchor.classList.add('open');
             placeMenu(anchor);
+        }
+        if (onWheel) {
+            // Custom (left of the palette) swaps the palette for the colour wheel and back
+            const btn = menuEl.querySelector('.cb-custom-btn'), pane = menuEl.querySelector('.cb-color-pane');
+            let wheelOn = false;
+            btn.addEventListener('click', () => {
+                wheelOn = !wheelOn;
+                btn.classList.toggle('active', wheelOn);
+                if (wheelOn) {
+                    pane.innerHTML = '';
+                    buildWheel(pane, cur, (c) => { cur = c; onWheel(c); });
+                } else pane.innerHTML = paletteHtml();
+                if (menuAnchor) placeMenu(menuAnchor);
+            });
         }
     }
     // HSV helpers for the colour wheel
@@ -1780,32 +1799,17 @@ RemminStore.ready.then(async () => {
         }
         return [(h + 360) % 360, mx ? d / mx : 0, mx];
     }
-    // a colour wheel for fine colour control: hue around, saturation out from the middle, brightness on the slider.
-    // Picks live (onPick on every move); the menu opens and closes like the other colour menus.
-    function pickWheelColor(anchor, current, onPick) {
-        if (menuAnchor === anchor && !menuEl.hidden) { closeMenu(); return; }
-        closeMenu();
+    // builds the colour wheel (canvas + brightness slider + hex preview) inside a container.
+    // Hue around, saturation out from the middle; picks live (onPick on every move).
+    function buildWheel(container, current, onPick) {
         let [h, s, v] = [210, 0.65, 0.95];
         const m = /^#?([0-9a-f]{6})$/i.exec(current || '');
         if (m) [h, s, v] = hexToHsv(m[1]);
-        menuActions = [];
-        menuEl.innerHTML = '<div class="tree-menu-title">Shape colour</div>' +
-            '<div class="cb-wheel"><canvas width="176" height="176"></canvas>' +
+        container.innerHTML = '<div class="cb-wheel"><canvas width="176" height="176"></canvas>' +
             `<input type="range" min="0" max="100" value="${Math.round(v * 100)}" title="Brightness">` +
             '<div class="cb-wheel-hex"></div></div>';
-        menuEl.hidden = false;
-        I18N.now(menuEl);
-        // on a phone the button may be hidden behind the sheet: put the wheel in the middle
-        if (!anchor.isConnected || anchor.offsetParent === null) {
-            menuEl.style.left = `${Math.max(8, (window.innerWidth - menuEl.offsetWidth) / 2)}px`;
-            menuEl.style.top = `${Math.max(8, (window.innerHeight - menuEl.offsetHeight) / 2)}px`;
-        } else {
-            menuAnchor = anchor;
-            anchor.classList.add('open');
-            placeMenu(anchor);
-        }
-        const cv = menuEl.querySelector('canvas'), g2 = cv.getContext('2d');
-        const slider = menuEl.querySelector('input'), hexEl = menuEl.querySelector('.cb-wheel-hex');
+        const cv = container.querySelector('canvas'), g2 = cv.getContext('2d');
+        const slider = container.querySelector('input'), hexEl = container.querySelector('.cb-wheel-hex');
         const C = 88, R = 84;
         let raf = 0;
         const paint = () => {
@@ -19660,7 +19664,6 @@ RemminStore.ready.then(async () => {
         if (allShapes) {
             groups.push($('cbGroupShape'));
             const it = items[0];
-            $('cbShapeColorBtn').querySelector('.cb-color-dot').style.background = it.color || CB_DEFAULT.shape;
             const op = Math.round((it.opacity == null ? 1 : it.opacity) * 100);
             $('cbShapeOpacity').value = String(op);
             $('cbShapeOpacityLabel').textContent = `${op}%`;
@@ -20004,16 +20007,14 @@ RemminStore.ready.then(async () => {
         const btn = e.target.closest('button');
         if (!btn) return;
         switch (btn.id) {
-            case 'cbColorBtn':
-                pickColor(btn, 'Colour', PAL_DRAW, 'pal-draw', cbCurrentColor(), (c) => { cbColor(c); updateCbCtx(); });
-                break;
-            case 'cbShapeColorBtn': {
-                const shapes = [...cb.sel].map(cbById).filter((it) => it && it.type === 'shape');
-                if (!shapes.length) break;
+            case 'cbColorBtn': {
+                // the palette picks once per click; the Custom wheel picks live (one undo step per gesture)
                 let recorded = false, saveT = 0;
-                pickWheelColor(btn, shapes[0].color || CB_DEFAULT.shape, (c) => {
+                pickColor(btn, 'Colour', PAL_DRAW, 'pal-draw', cbCurrentColor(), (c) => { cbColor(c); updateCbCtx(); }, (c) => {
+                    const ids = [...cb.sel].map(cbById).filter((it) => it && !['image', 'video', 'audio'].includes(it.type));
+                    if (!ids.length) return;
                     if (!recorded) { cbRecord(); recorded = true; }
-                    shapes.forEach((it) => { it.color = c; });
+                    ids.forEach((it) => { it.color = c; });
                     cbRender();
                     clearTimeout(saveT);
                     saveT = setTimeout(() => { cbSave(); updateCbCtx(); }, 400);

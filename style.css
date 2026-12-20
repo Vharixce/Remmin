@@ -2299,6 +2299,15 @@ body.touch-dragging, body.touch-dragging * { -webkit-user-select: none !importan
 .cb-wheel canvas { width: 176px; height: 176px; cursor: crosshair; touch-action: none; border-radius: 50%; }
 .cb-wheel input[type="range"] { width: 176px; }
 .cb-wheel-hex { font-size: 12px; padding: 2px 10px; border-radius: 4px; color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, .7); }
+/* the colour menu: the Custom wheel button left of the palette, one pane swapping between them */
+.cb-color-menu { display: flex; gap: 8px; align-items: flex-start; }
+.cb-custom-btn {
+    flex: 0 0 auto; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px;
+    background: var(--panel); color: var(--text); font: inherit; font-size: 12px; cursor: pointer;
+}
+.cb-custom-btn:hover { border-color: var(--primary); }
+.cb-custom-btn.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+.cb-color-pane { min-width: 0; }
 .cb-marquee { position: absolute; border: 1px dashed var(--primary); background: rgba(var(--primary-rgb), .12); pointer-events: none; }
 .cb-empty {
     position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center;

@@ -32,6 +32,13 @@ Plain HTML/CSS/JS — no build step, no npm. Open `index.html` to run.
 - Import map in `index.html` maps `onnxruntime-web` to the local ESM build.
 - `ONNX_BASE` and `WASM_BASE` in `vendor/piper/piper-tts-web.js` point to local paths.
 
+### UI language rule (IMPORTANT)
+- **All UI text in `index.html` and `app.js` must be in English.** The site has an
+  i18n system (`i18n.js`, 8 languages) that translates UI text based on the user's
+  language preference. Never hardcode Dutch (or any other language) in the UI —
+  the conversation language is irrelevant to the code language.
+- New UI strings go in English; translations are handled via the i18n system.
+
 ### Transcribe (meeting recording)
 - Records in 2-minute pieces, transcribes per speaker (diarization).
 - OpenAI: `gpt-4o-transcribe-diarize` with voice references.

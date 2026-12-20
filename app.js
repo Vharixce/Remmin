@@ -19962,7 +19962,13 @@ RemminStore.ready.then(async () => {
         const textEl = editEl && editEl.querySelector('.cb-text');
         if (textEl) keepHeadingOnEnter(e, textEl, updateCbHeadingBtn);
         const it = cbById(cb.editing);
-        if (e.key === 'Escape' || (it && it.type === 'frame' && e.key === 'Enter')) { e.preventDefault(); cbEndEdit(true); }
+        // Backspace/Delete in an empty sticky note removes the note (there is no text to delete anyway)
+        if ((e.key === 'Backspace' || e.key === 'Delete') && it && it.type === 'sticky' && textEl
+            && !textEl.textContent.trim() && !textEl.querySelector('img, video, audio, iframe')) {
+            e.preventDefault();
+            cb.sel = new Set([it.id]);
+            cbDelete(); // (cbDelete ends the edit and keeps undo working)
+        } else if (e.key === 'Escape' || (it && it.type === 'frame' && e.key === 'Enter')) { e.preventDefault(); cbEndEdit(true); }
         e.stopPropagation(); // typing never triggers the board shortcuts
     });
 
@@ -20459,13 +20465,13 @@ RemminStore.ready.then(async () => {
             if (e.shiftKey) {
                 if (cb.ptSel.has(i)) cb.ptSel.delete(i); else cb.ptSel.add(i);
             } else if (!(cb.ptSel.size === 1 && cb.ptSel.has(i))) cb.ptSel = new Set([i]);
-            cbAct = { type: 'shapept', id: sid, i, recorded: false, moved: false };
+            cbAct = { type: 'shapept', id: sid, i, start: p, recorded: false, moved: false };
             cbRender();
             return;
         }
         const shz = e.target.closest('.cb-shape-h');
         if (shz) {
-            cbAct = { type: 'shapeh', id: shz.dataset.shape, i: Number(shz.dataset.pt), which: shz.dataset.h, recorded: false, moved: false };
+            cbAct = { type: 'shapeh', id: shz.dataset.shape, i: Number(shz.dataset.pt), which: shz.dataset.h, start: p, recorded: false, moved: false };
             return;
         }
         if (e.target.closest('.cb-group-handle')) {

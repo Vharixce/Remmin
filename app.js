@@ -1743,7 +1743,7 @@ RemminStore.ready.then(async () => {
     }
     // a colour set in a small menu next to a button (folders / notes, project, collage)
     function pickBgColor(anchor, current, onPick) { pickColor(anchor, 'Background colour', PAL_FOLDER, 'pal-folder', current, onPick); }
-    function pickColor(anchor, title, set, cls, current, onPick, onWheel) {
+    function pickColor(anchor, title, set, cls, current, onPick, onWheel, onWheelDone) {
         if (menuAnchor === anchor && !menuEl.hidden) { closeMenu(); return; }
         closeMenu();
         menuActions = [];
@@ -1774,7 +1774,7 @@ RemminStore.ready.then(async () => {
                 btn.classList.toggle('active', wheelOn);
                 if (wheelOn) {
                     pane.innerHTML = '';
-                    buildWheel(pane, cur, (c) => { cur = c; onWheel(c); });
+                    buildWheel(pane, cur, (c) => { cur = c; onWheel(c); }, onWheelDone);
                 } else pane.innerHTML = paletteHtml();
                 if (menuAnchor) placeMenu(menuAnchor);
             });
@@ -1801,7 +1801,7 @@ RemminStore.ready.then(async () => {
     }
     // builds the colour wheel (canvas + brightness slider + hex preview) inside a container.
     // Hue around, saturation out from the middle; picks live (onPick on every move).
-    function buildWheel(container, current, onPick) {
+    function buildWheel(container, current, onPick, onDone) {
         let [h, s, v] = [210, 0.65, 0.95];
         const m = /^#?([0-9a-f]{6})$/i.exec(current || '');
         if (m) [h, s, v] = hexToHsv(m[1]);
@@ -1841,9 +1841,15 @@ RemminStore.ready.then(async () => {
         };
         cv.addEventListener('pointerdown', (e) => { e.preventDefault(); try { cv.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ } pick(e); });
         cv.addEventListener('pointermove', (e) => { if (e.buttons) pick(e); });
+        cv.addEventListener('pointerup', () => { if (onDone) onDone(); });
         slider.addEventListener('input', () => { v = Number(slider.value) / 100; schedule(); onPick(hsvToHex(h, s, v)); });
+        slider.addEventListener('change', () => { if (onDone) onDone(); });
         paint();
     }
+    // mouse clicks on menu buttons must not steal the focus (typing in a note continues after picking)
+    menuEl.addEventListener('pointerdown', (e) => {
+        if (e.target.closest('button')) e.preventDefault();
+    });
     menuEl.addEventListener('click', (e) => {
         const color = e.target.closest('[data-bg]');
         if (color) {
@@ -19844,6 +19850,13 @@ RemminStore.ready.then(async () => {
         if (save) cbSave();
         cbRender();
     }
+    // put the text cursor back after a toolbar or menu action, so typing continues in the note
+    function cbFocusEditing() {
+        if (!cb.editing) return;
+        const it = cbById(cb.editing), el = cbEls.get(cb.editing);
+        const t = el && (it && it.type === 'frame' ? el.firstChild : el.querySelector('.cb-text'));
+        if (t) t.focus({ preventScroll: true });
+    }
     cbBoard.addEventListener('click', (e) => {
         const link = e.target.closest && e.target.closest('.cb-item a[href]');
         if (!link) return;
@@ -19882,16 +19895,25 @@ RemminStore.ready.then(async () => {
         }));
     }
     cbBoard.addEventListener('input', noteTypedLink);
-    // focus left the text (and not to the toolbar): stop editing
+    // focus left the text (and not to the toolbar or a menu): stop editing
     cbBoard.addEventListener('focusout', (e) => {
         if (!cb.editing) return;
-        if (e.relatedTarget && $('collageToolbar').contains(e.relatedTarget)) return;
+        if (e.relatedTarget && ($('collageToolbar').contains(e.relatedTarget) || menuEl.contains(e.relatedTarget))) return;
         const id = cb.editing;
         setTimeout(() => {
-            const el = cbEls.get(id);
-            if (cb.editing === id && !(el && el.contains(document.activeElement))) cbEndEdit(true);
+            const el = cbEls.get(id), ae = document.activeElement;
+            const inMenu = ae && !menuEl.hidden && menuEl.contains(ae);
+            const inToolbar = ae && $('collageToolbar').contains(ae);
+            if (cb.editing === id && !(el && el.contains(ae)) && !inMenu && !inToolbar) cbEndEdit(true);
         }, 0);
     });
+    // clicking outside the board, the toolbar and the menus ends the edit (also when focus transited a menu)
+    document.addEventListener('pointerdown', (e) => {
+        if (!cb.editing) return;
+        const t = e.target;
+        if (cbBoard.contains(t) || $('collageToolbar').contains(t) || menuEl.contains(t)) return;
+        cbEndEdit(true);
+    }, true);
     cbBoard.addEventListener('keydown', (e) => {
         if (!cb.editing) return;
         const editEl = cbEls.get(cb.editing);
@@ -20010,7 +20032,7 @@ RemminStore.ready.then(async () => {
             case 'cbColorBtn': {
                 // the palette picks once per click; the Custom wheel picks live (one undo step per gesture)
                 let recorded = false, saveT = 0;
-                pickColor(btn, 'Colour', PAL_DRAW, 'pal-draw', cbCurrentColor(), (c) => { cbColor(c); updateCbCtx(); }, (c) => {
+                pickColor(btn, 'Colour', PAL_DRAW, 'pal-draw', cbCurrentColor(), (c) => { cbColor(c); cbFocusEditing(); updateCbCtx(); }, (c) => {
                     const ids = [...cb.sel].map(cbById).filter((it) => it && !['image', 'video', 'audio'].includes(it.type));
                     if (!ids.length) return;
                     if (!recorded) { cbRecord(); recorded = true; }
@@ -20018,7 +20040,7 @@ RemminStore.ready.then(async () => {
                     cbRender();
                     clearTimeout(saveT);
                     saveT = setTimeout(() => { cbSave(); updateCbCtx(); }, 400);
-                });
+                }, cbFocusEditing);
                 break;
             }
             case 'cbHeading': {
@@ -20123,7 +20145,7 @@ RemminStore.ready.then(async () => {
             toast('New sticky notes get this colour');
             return;
         }
-        if (cb.editing) cbEndEdit(true);
+        // a colour change must not end the edit: the note keeps its cursor so typing continues
         cbRecord();
         ids.forEach((id) => {
             const it = cbById(id);

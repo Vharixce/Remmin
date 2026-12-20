@@ -2451,6 +2451,7 @@ RemminStore.ready.then(async () => {
         updateCalendarOnlyBtn(note);
         updateMemoBtn(note);
         stopVoicePlayback();
+        editorEl.style.textAlign = '';   // alignment lives in the note html, not on the editor element itself
         editorEl.innerHTML = sanitizeHtml(note.html);   // (also turns web addresses into links)
         resetTextHistory();
         decorateVoiceChips();
@@ -4614,7 +4615,7 @@ RemminStore.ready.then(async () => {
                 // text alignment of a block (the Left / Center / Right buttons): keep only a validated text-align value
                 let blockAlign = '';
                 if (/^(DIV|P|LI|H[123]|BLOCKQUOTE)$/.test(child.tagName)) {
-                    const am = /(?:^|;)\s*text-align\s*:\s*(left|center|right|justify)\b/i.exec(child.getAttribute('style') || '');
+                    const am = /(?:^|;)\s*text-align\s*:\s*(?:-webkit-)?(left|center|right|justify)\b/i.exec(child.getAttribute('style') || '');
                     if (am) blockAlign = am[1].toLowerCase();
                 }
                 [...child.attributes].forEach((attr) => {
@@ -5029,6 +5030,25 @@ RemminStore.ready.then(async () => {
             if (!headingAt(container)) document.execCommand('formatBlock', false, '<h2>');
             if (after) after();
         }, 0);
+    }
+    /* Left / Center / Right: the browser sometimes puts text-align on the editing host itself when the
+     * content is still bare text without block elements. innerHTML does not include the host's own style,
+     * so saving would lose the alignment. Move it into a block inside the content so it is saved. */
+    function execAlign(host, cmd) {
+        document.execCommand(cmd, false, null);
+        const al = host.style.textAlign;
+        if (!al) return;
+        host.style.textAlign = '';
+        const div = document.createElement('div');
+        div.style.textAlign = al;
+        while (host.firstChild) div.appendChild(host.firstChild);
+        host.appendChild(div);
+        const r = document.createRange();
+        r.selectNodeContents(div);
+        r.collapse(false);
+        const s = window.getSelection();
+        s.removeAllRanges();
+        s.addRange(r);
     }
     /* • List / 1. List: the browser's own command, but the cursor (or what is selected) stays on the same text.
      * The browser puts the cursor at the start of the line, so Enter then made an empty item above it and what you
@@ -6145,7 +6165,9 @@ RemminStore.ready.then(async () => {
         if (cmd) {
             if (!noteById(state.currentNoteId)) return;
             editorEl.focus();
-            if (isListCmd(cmd.dataset.cmd)) listCommand(editorEl, cmd.dataset.cmd); else document.execCommand(cmd.dataset.cmd, false, null);
+            if (isListCmd(cmd.dataset.cmd)) listCommand(editorEl, cmd.dataset.cmd);
+            else if (/^justify/.test(cmd.dataset.cmd)) execAlign(editorEl, cmd.dataset.cmd);
+            else document.execCommand(cmd.dataset.cmd, false, null);
             markTextChanged();
             updateToolbarState();
             return;
@@ -19176,6 +19198,17 @@ RemminStore.ready.then(async () => {
         }
         return { x: it.x, y: it.y, w: it.w, h: it.h };
     }
+    // Is the board point within a few screen pixels of a frame's edge? Used to move a frame by dragging
+    // its border. The bottom-right corner is excluded: that is where the resize dot sits.
+    function cbNearFrameEdge(itemEl, p) {
+        const it = cbById(itemEl.dataset.id);
+        const r = it && cbRect(it);
+        if (!r) return false;
+        const px = 10 / cb.view.s;
+        const dl = p.x - r.x, dr = r.x + r.w - p.x, dt = p.y - r.y, db = r.y + r.h - p.y;
+        if (Math.min(dl, dr, dt, db) > px) return false;
+        return !(dr <= px && db <= px);
+    }
     // the plain bounding box of items (no title offsets), for snapping
     function cbSnapBox(items) {
         let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
@@ -20274,7 +20307,7 @@ RemminStore.ready.then(async () => {
         const cmd = e.target.closest('[data-cb-cmd]');
         if (cmd) {
             const c = cmd.dataset.cbCmd;
-            cbFormat((t) => { if (isListCmd(c)) listCommand(t, c); else document.execCommand(c, false, null); });
+            cbFormat((t) => { if (isListCmd(c)) listCommand(t, c); else if (/^justify/.test(c)) execAlign(t, c); else document.execCommand(c, false, null); });
             return;
         }
         const tc = e.target.closest('[data-cb-text-color]');
@@ -20727,7 +20760,9 @@ RemminStore.ready.then(async () => {
         const shapeG = e.target.closest('[data-shape]');
         const itemEl = e.target.closest('.cb-item');
         const onFrameBody = itemEl && itemEl.classList.contains('cb-frame') && !e.target.closest('.cb-frame-title');
-        const id = arrowG ? arrowG.dataset.arrow : shapeG ? shapeG.dataset.shape : (itemEl && !onFrameBody ? itemEl.dataset.id : null);
+        let id = arrowG ? arrowG.dataset.arrow : shapeG ? shapeG.dataset.shape : (itemEl && !onFrameBody ? itemEl.dataset.id : null);
+        // a frame also moves when you drag its edge (the bottom-right corner stays the resize dot)
+        if (!id && onFrameBody && !e.shiftKey && cbNearFrameEdge(itemEl, p)) id = itemEl.dataset.id;
         if (id) {
             cb.ptSel = new Set(); // clicking a thing clears the point selection
             if (e.shiftKey) {

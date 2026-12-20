@@ -15818,6 +15818,7 @@ RemminStore.ready.then(async () => {
                 <span class="mtg-sacts">
                     ${hasText ? '<button type="button" class="tool-btn" data-act="readall" title="Read all the text of this meeting out loud">🔊 Read out loud</button>' : ''}
                     ${hasText ? '<button type="button" class="tool-btn" data-act="copyall" title="Copy all the text of this meeting, with the times and speakers">📋 Copy text</button>' : ''}
+                    ${hasText ? '<button type="button" class="tool-btn" data-act="copyspeech" title="Copy only the spoken text, without times and speaker names">📋 Copy speech only</button>' : ''}
                     ${live ? '' : '<button type="button" class="mtg-act danger" data-act="delsession" title="Delete this meeting recording">🗑</button>'}
                 </span>
             </div>
@@ -16052,6 +16053,13 @@ RemminStore.ready.then(async () => {
         if (!text) { toast(MTG_NO_TEXT); return; }
         mtgCopy(text);
     });
+    $('mtgCopySpeechBtn').addEventListener('mousedown', (e) => e.preventDefault()); // (the selection stays)
+    $('mtgCopySpeechBtn').addEventListener('click', () => {
+        const note = exportNote();
+        const text = note ? mtgAllSpeechOnly(note) : '';
+        if (!text) { toast(MTG_NO_TEXT); return; }
+        mtgCopy(text);
+    });
     /* 📋 Paste (or Ctrl+V): audio files, or audio copied in Remmin, become a new recording that is turned into text */
     async function mtgPasteAudio(list) {
         const note = noteById(state.currentNoteId);
@@ -16228,6 +16236,9 @@ RemminStore.ready.then(async () => {
         }).join('\n')).filter(Boolean).join('\n');
     }
     const mtgPlain = (session, r) => mtgSegs(r).map((g) => `[${mtgLen((+r.off || 0) + (+g.s || 0))}]${g.sp > 0 ? ` ${mtgSpeakerName(session, g.sp)}:` : ''} ${g.t}`).join('\n');
+    // only the spoken text, without times or speaker names
+    const mtgSpeechOnly = (r) => mtgSegs(r).map((g) => String(g.t || '').trim()).filter(Boolean).join('\n');
+    const mtgAllSpeechOnly = (note) => mtgWithText(note).map(({ s, recs }) => recs.map((r) => mtgSpeechOnly(r)).filter(Boolean).join('\n')).filter(Boolean).join('\n\n');
     $('mtgList').addEventListener('click', async (e) => {
         const b = e.target.closest('[data-act]');
         const sec = b && b.closest('.mtg-session');
@@ -16244,6 +16255,8 @@ RemminStore.ready.then(async () => {
             readAloud(mtgReadText(f.session, [f.rec]), `${mtgClock(f.session.start + (+f.rec.off || 0) * 1000)}`);
         } else if (act === 'copyall') {
             mtgCopy(`${I18N.tr(`Meeting ${mtgDay(f.session.start)}`)}\n\n${mtgRecs(f.session).map((r) => mtgPlain(f.session, r)).filter(Boolean).join('\n')}`);
+        } else if (act === 'copyspeech') {
+            mtgCopy(mtgRecs(f.session).map((r) => mtgSpeechOnly(r)).filter(Boolean).join('\n'));
         } else if (act === 'name') {
             const sp = +b.dataset.sp;
             const name = await askText(`Name of speaker ${sp}`, mtgSpeakerName(f.session, sp), 'Save');

@@ -15819,7 +15819,7 @@ RemminStore.ready.then(async () => {
                 <span class="mtg-sacts">
                     ${hasText ? '<button type="button" class="tool-btn" data-act="readall" title="Read all the text of this meeting out loud">🔊 Read out loud</button>' : ''}
                     ${hasText ? '<button type="button" class="tool-btn" data-act="copyall" title="Copy all the text of this meeting, with the times and speakers">📋 Copy text</button>' : ''}
-                    ${hasText ? '<button type="button" class="tool-btn" data-act="copyspeech" title="Copy only the spoken text, without times and speaker names">📋 Copy speech only</button>' : ''}
+                    ${hasText ? '<button type="button" class="tool-btn" data-act="copyspeech" title="Copy only the spoken text, without times and speaker names">📄 Copy speech only</button>' : ''}
                     ${live ? '' : '<button type="button" class="mtg-act danger" data-act="delsession" title="Delete this meeting recording">🗑</button>'}
                 </span>
             </div>

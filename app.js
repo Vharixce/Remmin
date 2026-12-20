@@ -4611,11 +4611,18 @@ RemminStore.ready.then(async () => {
                     child.setAttribute('rel', 'noopener noreferrer');
                     return;
                 }
+                // text alignment of a block (the Left / Center / Right buttons): keep only a validated text-align value
+                let blockAlign = '';
+                if (/^(DIV|P|LI|H[123]|BLOCKQUOTE)$/.test(child.tagName)) {
+                    const am = /(?:^|;)\s*text-align\s*:\s*(left|center|right|justify)\b/i.exec(child.getAttribute('style') || '');
+                    if (am) blockAlign = am[1].toLowerCase();
+                }
                 [...child.attributes].forEach((attr) => {
                     const keep = child.tagName === 'IMG' && (attr.name === 'style' || attr.name === 'alt' || attr.name === 'data-title' || attr.name === 'data-name' ||
                         (attr.name === 'src' && (/^data:image\/(png|jpe?g|gif|webp);base64,/i.test(attr.value) || KLIPY_SRC_RE.test(attr.value) || isPicToken(attr.value))));
                     if (!keep) child.removeAttribute(attr.name);
                 });
+                if (blockAlign) child.setAttribute('style', `text-align:${blockAlign}`);
                 if (child.tagName === 'IMG') {
                     if (!child.getAttribute('src')) { child.remove(); return; }
                     // 🏷 the title shown under the picture

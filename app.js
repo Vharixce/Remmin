@@ -19872,6 +19872,16 @@ RemminStore.ready.then(async () => {
             { label: 'Center vertically', icon: '↕', run: () => cbAlignItems('vcenter') }
         ];
     }
+    // the lock button of the frame aspect ratio: one click locks the ratio it has now, the next click unlocks (free scaling)
+    function cbFrameARToggle() {
+        const it = cb.sel.size === 1 ? cbById([...cb.sel][0]) : null;
+        if (!it || it.type !== 'frame') return;
+        cbRecord();
+        if (it.ar) delete it.ar;
+        else it.ar = it.w / Math.max(1, it.h); // (locking the current ratio changes nothing visible)
+        cbSave();
+        cbRender();
+    }
     // the options of what is selected on the board (colours, text style, media options…), right above it
     var cbCtx = null;
     function updateCbCtx() {
@@ -19901,7 +19911,11 @@ RemminStore.ready.then(async () => {
             const arInput = $('cbFrameAR');
             // live: an unlocked frame shows the ratio it has right now (while you scale it)
             if (document.activeElement !== arInput) arInput.value = oneFrame.ar ? cbARTxt(oneFrame.ar) : cbARTxt(oneFrame.w / Math.max(1, oneFrame.h));
-            $('cbFrameARClear').disabled = !oneFrame.ar;
+            const lockBtn = $('cbFrameARLock');
+            lockBtn.textContent = oneFrame.ar ? `🔒 ${cbARTxt(oneFrame.ar)}` : '🔓 free';
+            lockBtn.title = oneFrame.ar
+                ? 'Aspect ratio locked – click to unlock (scale freely again)'
+                : 'Aspect ratio free – click to lock the ratio it has now';
         }
         if (cb.sel.size >= 2 && !cb.editing) groups.push($('cbGroupAlign'));
         const one = items.length === 1 && isMedia(items[0]) ? items[0] : null;
@@ -20345,7 +20359,7 @@ RemminStore.ready.then(async () => {
             case 'cbRedo': cbUndoRedo(false); break;
             case 'cbDup': cbDuplicate(); break;
             case 'cbSnapBtn': state.prefs.collageSnap = !cbSnapOn(); savePrefs(); cbUpdateToolbar(); break;
-            case 'cbFrameARClear': cbFrameARApply(true); break;
+            case 'cbFrameARLock': cbFrameARToggle(); break;
             case 'cbAlignBtn': {
                 const r = btn.getBoundingClientRect();
                 menuAt(r.left, r.bottom + 4, 'Align first to last', cbAlignActions());
@@ -20365,7 +20379,7 @@ RemminStore.ready.then(async () => {
     });
     cbCtx = makeCtxBar($('collageToolbar'), [$('cbGroupColors'), $('cbGroupShape'), $('cbGroupFrame'), $('cbGroupFormat'), $('cbGroupArrange'), $('cbGroupAlign')]);
     $('cbFrameAR').addEventListener('change', () => cbFrameARApply(false));
-    $('cbFrameAR').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } }); // (blur fires change)
+    $('cbFrameAR').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); cbFrameARApply(false); e.target.blur(); } }); // (apply at once; blur fires change, which is then a no-op)
     // right-click the Snapping button: type the snap distance in screen pixels
     $('cbSnapBtn').addEventListener('contextmenu', async (e) => {
         e.preventDefault();

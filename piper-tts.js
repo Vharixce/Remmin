@@ -66,17 +66,35 @@ const PiperTTS = (() => {
         return tts.predict({ text, voiceId }, onProgress);
     }
 
-    // Popular voices per language (curated shortlist for the picker)
+    // Popular voices per language (curated shortlist for the picker).
+    // All IDs verified against PATH_MAP in vendor/piper/piper-tts-web.js.
     const POPULAR = {
-        en: ['en_US-hfc_female-medium', 'en_US-ryan-high', 'en_GB-alan-medium', 'en_US-amy-medium'],
-        nl: ['nl_NL-mls-medium', 'nl_NL-mls-low'],
-        de: ['de_DE-thorsten-high', 'de_DE-eva_k-x_low', 'de_DE-kerstin-low'],
-        fr: ['fr_FR-siwis-medium', 'fr_FR-upmc-medium'],
-        es: ['es_ES-sharvard-medium', 'es_ES-davefx-medium'],
-        it: ['it_IT-riccardo-x_low', 'it_IT-paola-medium'],
-        pt: ['pt_BR-faber-medium', 'pt_BR-edresson-low'],
-        ja: ['ja_JP-test-medium'],
-        zh: ['zh_CN-huayan-medium']
+        en: ['en_US-lessac-high', 'en_US-ryan-high', 'en_US-hfc_female-medium', 'en_GB-alan-medium', 'en_GB-cori-high', 'en_US-amy-medium'],
+        nl: ['nl_BE-nathalie-medium', 'nl_BE-rdh-medium', 'nl_NL-mls-medium'],
+        de: ['de_DE-thorsten-high', 'de_DE-thorsten_emotional-medium', 'de_DE-kerstin-low', 'de_DE-eva_k-x_low'],
+        fr: ['fr_FR-siwis-medium', 'fr_FR-upmc-medium', 'fr_FR-tom-medium'],
+        es: ['es_ES-sharvard-medium', 'es_ES-davefx-medium', 'es_MX-claude-high'],
+        it: ['it_IT-paola-medium', 'it_IT-riccardo-x_low'],
+        pt: ['pt_BR-faber-medium', 'pt_PT-tugão-medium', 'pt_BR-edresson-low'],
+        zh: ['zh_CN-huayan-medium'],
+        pl: ['pl_PL-gosia-medium', 'pl_PL-darkman-medium', 'pl_PL-mc_speech-medium'],
+        ru: ['ru_RU-irina-medium', 'ru_RU-denis-medium', 'ru_RU-dmitri-medium'],
+        uk: ['uk_UA-ukrainian_tts-medium'],
+        cs: ['cs_CZ-jirka-medium'],
+        sk: ['sk_SK-lili-medium'],
+        ro: ['ro_RO-mihai-medium'],
+        hu: ['hu_HU-anna-medium', 'hu_HU-berta-medium', 'hu_HU-imre-medium'],
+        el: ['el_GR-rapunzelina-low'],
+        tr: ['tr_TR-dfki-medium', 'tr_TR-fahrettin-medium', 'tr_TR-fettah-medium'],
+        ar: ['ar_JO-kareem-medium'],
+        fa: ['fa_IR-amir-medium', 'fa_IR-gyro-medium'],
+        da: ['da_DK-talesyntese-medium'],
+        sv: ['sv_SE-nst-medium'],
+        fi: ['fi_FI-harri-medium'],
+        no: ['no_NO-talesyntese-medium'],
+        is: ['is_IS-bui-medium', 'is_IS-salka-medium'],
+        ca: ['ca_ES-upc_ona-medium'],
+        vi: ['vi_VN-vais1000-medium']
     };
 
     // Sample text per language, for the Try button (in the voice's own language)
@@ -101,8 +119,13 @@ const PiperTTS = (() => {
         tr: 'Merhaba! Notlarını sesli okuduğumda böyle duyuluyorum.',
         ar: 'مرحبا! هكذا أبدو عندما أقرأ ملاحظاتك بصوت عال.',
         fa: 'سلام! اینطوری صدا می‌دم وقتی یادداشت‌هات رو بلند می‌خونم.',
-        hi: 'नमस्ते! जब मैं तुम्हारे नोट्स ज़ोर से पढ़ता हूँ तो ऐसी आवाज़ आती है।',
-        ko: '안녕하세요! 메모를 소리 내어 읽을 때 제 목소리가 이렇습니다.'
+        da: 'Hej! Sådan lyder jeg, når jeg læser dine noter højt.',
+        sv: 'Hej! Så här låter jag när jag läser dina anteckningar högt.',
+        fi: 'Hei! Tältä kuulostan, kun luen muistipanosi ääneen.',
+        no: 'Hei! Slik høres jeg ut når jeg leser notatene dine høyt.',
+        is: 'Hæ! Svona hljóma ég þegar ég les glósurnar þínar upphátt.',
+        ca: 'Hola! Així sonó quan llegeixo les teves notes en veu alta.',
+        vi: 'Xin chào! Đây là giọng của tôi khi đọc ghi chú của bạn thành tiếng.'
     };
 
     // Extract the 2-letter language code from a Piper voice ID (e.g. "de_DE-thorsten-high" → "de")

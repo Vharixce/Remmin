@@ -22718,6 +22718,12 @@ RemminStore.ready.then(async () => {
     });
 
     /* ---- Piper TTS settings ---- */
+    // Rating suffix for voice lists: MOS naturalness score (1-5) from an
+    // independent benchmark, or "not rated" when the voice was not benchmarked.
+    const piperRatingLabel = (k) => {
+        const r = PiperTTS.ratingOf(k);
+        return r == null ? ' · not rated' : ` · ${r.toFixed(1)}/5`;
+    };
     async function fillPiperSettings() {
         if (typeof PiperTTS === 'undefined') return;
         const sel = $('piperVoice');
@@ -22725,17 +22731,24 @@ RemminStore.ready.then(async () => {
         try {
             const popular = await PiperTTS.popularVoices();
             const stored = await PiperTTS.stored();
-            const current = piperVoicePref();
+            // Delete cached models of blocked (low-quality) voices
+            const purged = await PiperTTS.purgeBlocked();
+            if (purged.length) toast(`Removed low-quality voice${purged.length > 1 ? 's' : ''}: ${purged.join(', ')}`);
+            let current = piperVoicePref();
+            if (current !== 'auto' && PiperTTS.isBlocked(current)) {
+                setPiperVoicePref('auto');
+                current = 'auto';
+            }
             // Show downloaded voices first, then popular ones not yet downloaded
             const all = [...new Set([...stored, ...popular])];
             const autoSel = current === 'auto' ? ' selected' : '';
             sel.innerHTML = `<option value="auto"${autoSel}>🌍 Auto (detect language)</option>` + all.map((k) => {
                 const isStored = stored.includes(k);
-                return `<option value="${k}"${k === current ? ' selected' : ''}>${k}${isStored ? ' ✓' : ' (not downloaded)'}</option>`;
+                return `<option value="${k}"${k === current ? ' selected' : ''}>${k}${isStored ? ' ✓' : ' (not downloaded)'}${piperRatingLabel(k)}</option>`;
             }).join('');
             $('piperStored').textContent = stored.length ? stored.join(', ') : 'None yet (downloaded on first use)';
             $('piperHelp').textContent = readPiperOk()
-                ? 'Piper is ready. Select "Piper voice" in the read-aloud bar (🔊) to use it.'
+                ? 'Piper is ready. Select "Piper voice" in the read-aloud bar (🔊) to use it. Ratings: 1-5 naturalness score (MOS benchmark); "not rated" = not included in the benchmark.'
                 : 'Piper needs WebAssembly SIMD, which this browser does not support.';
         } catch (err) {
             $('piperHelp').textContent = `Could not load Piper voices: ${err.message}`;
@@ -22748,6 +22761,7 @@ RemminStore.ready.then(async () => {
         });
         $('piperVoiceTry').addEventListener('click', async () => {
             let voiceId = $('piperVoice').value;
+            if (voiceId !== 'auto' && PiperTTS.isBlocked(voiceId)) voiceId = 'auto';
             setPiperVoicePref(voiceId);
             if (voiceId === 'auto') {
                 voiceId = await PiperTTS.voiceForLang(readLang(navigator.language || 'en')) || 'en_US-hfc_female-medium';
@@ -22776,7 +22790,7 @@ RemminStore.ready.then(async () => {
                 const popular = await PiperTTS.popularVoices();
                 // Downloaded voices first (with remove), then popular not-yet-downloaded (with download)
                 const downloaded = stored.map((k) => ({
-                    label: `${k}  ✓ downloaded`,
+                    label: `${k}  ✓ downloaded${piperRatingLabel(k)}`,
                     icon: '🗑',
                     danger: true,
                     run: async () => {
@@ -22786,7 +22800,7 @@ RemminStore.ready.then(async () => {
                     }
                 }));
                 const available = popular.filter((k) => !stored.includes(k)).map((k) => ({
-                    label: k,
+                    label: `${k}${piperRatingLabel(k)}`,
                     icon: '⬇',
                     run: async () => {
                         toast(`Downloading ${k}…`);
@@ -23044,7 +23058,8 @@ RemminStore.ready.then(async () => {
     // per text (so one reading can switch voices mid-text); a fixed voiceId is used as-is.
     async function piperVoiceForText(text) {
         const pref = piperVoicePref();
-        if (pref !== 'auto') return pref;
+        // A fixed voice that has since been blocked falls back to auto
+        if (pref !== 'auto' && !PiperTTS.isBlocked(pref)) return pref;
         const lang = readLang(text);
         const voice = await PiperTTS.voiceForLang(lang);
         return voice || 'en_US-hfc_female-medium';

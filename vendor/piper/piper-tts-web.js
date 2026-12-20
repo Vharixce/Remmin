@@ -156,15 +156,12 @@ async function writeBlob(url, blob) {
   }
 }
 async function removeBlob(url) {
-  try {
-    const root = await navigator.storage.getDirectory();
-    const dir = await root.getDirectoryHandle("piper");
-    const path = url.split("/").at(-1);
-    const file = await dir.getFileHandle(path);
-    await file.remove();
-  } catch (e) {
-    console.error(e);
-  }
+  const root = await navigator.storage.getDirectory();
+  const dir = await root.getDirectoryHandle("piper");
+  const path = url.split("/").at(-1);
+  // Use dir.removeEntry() — FileSystemFileHandle.remove() is not supported
+  // in all browsers and errors were previously swallowed silently.
+  await dir.removeEntry(path);
 }
 async function readBlob(url) {
   if (!url.match("https://huggingface.co")) return;
@@ -392,6 +389,11 @@ async function remove(voiceId) {
   const path = PATH_MAP[voiceId];
   const urls = [`${HF_BASE}/${path}`, `${HF_BASE}/${path}.json`];
   await Promise.all(urls.map((url) => removeBlob(url)));
+  // Reset the singleton session if it holds the removed voice, so the
+  // model is also discarded from memory (not just from disk).
+  if (_TtsSession._instance && _TtsSession._instance.voiceId === voiceId) {
+    _TtsSession._instance = null;
+  }
 }
 async function stored() {
   const root = await navigator.storage.getDirectory();
@@ -408,12 +410,12 @@ async function stored() {
   return result;
 }
 async function flush() {
-  try {
-    const root = await navigator.storage.getDirectory();
-    const dir = await root.getDirectoryHandle("piper");
-    await dir.remove({ recursive: true });
-  } catch (e) {
-    console.error(e);
+  const root = await navigator.storage.getDirectory();
+  const dir = await root.getDirectoryHandle("piper");
+  // Remove entries one by one — dir.remove({recursive:true}) is not
+  // supported in all browsers.
+  for await (const name of dir.keys()) {
+    await dir.removeEntry(name, { recursive: true });
   }
 }
 async function voices() {

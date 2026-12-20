@@ -14,7 +14,15 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 </head>
 <body>
+    <script type="importmap">
+    {
+        "imports": {
+            "onnxruntime-web": "./vendor/piper/ort.esm.min.js"
+        }
+    }
+    </script>
     <script src="i18n.js"></script>
+    <script src="piper-tts.js"></script>
     <div class="app" id="app">
         <!-- Sidebar -->
         <aside class="sidebar" id="sidebar">
@@ -972,6 +980,21 @@
                     </div>
                 </div>
                 <div class="settings-sub" id="dictateSpeakHelp"></div>
+                <div class="settings-title" style="margin-top:16px;">🎙️ Piper TTS (local neural voice)</div>
+                <div class="settings-sub">Piper is a free, local neural text-to-speech engine that runs entirely in your browser. No API key needed. The first time you use a voice, it is downloaded (60-100MB) and cached in your browser. Choose Piper as the voice in the read-aloud bar (🔊) or set it below for Dictate and alarms.</div>
+                <div class="plan-row">
+                    <label for="piperVoice">Piper voice</label>
+                    <select id="piperVoice" class="dictate-select">
+                        <option value="en_US-hfc_female-medium">en_US-hfc_female-medium</option>
+                    </select>
+                    <button class="btn" id="piperVoiceTry" type="button" title="Hear the Piper voice">▶ Try</button>
+                </div>
+                <div class="plan-row">
+                    <label>Downloaded voices</label>
+                    <span id="piperStored" class="settings-sub" style="margin:0;">Loading…</span>
+                    <button class="btn" id="piperManage" type="button" title="Download or remove Piper voices">Manage</button>
+                </div>
+                <div class="settings-sub" id="piperHelp"></div>
                 <details class="dictate-advanced">
                     <summary>Models (advanced)</summary>
                     <div class="plan-row">

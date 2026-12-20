@@ -1777,6 +1777,17 @@ body.voice-dragging, body.voice-dragging * { cursor: grabbing !important; -webki
 .size-btn .font-size { min-width: 18px; text-align: center; font-variant-numeric: tabular-nums; }
 .font-caret { font-size: 10px; opacity: .75; font-family: var(--font, inherit); }
 .marker-btn { box-shadow: inset 0 -3px 0 var(--hl, #ffff00); white-space: nowrap; }
+/* 🖍 the marker stroke itself: a thick highlighter band BEHIND the text. The background reaches above and
+   below the letters (vertical padding on an inline box does not change the line layout) and has softly
+   rounded ends, also per line when the text wraps. No horizontal extension, so neighbouring text is never
+   covered. Works in the note editor and in collage texts (sticky notes and text items) */
+:is(.rich-editor, .cb-text) span[style*="background-color"] {
+    padding-top: 0.16em;
+    padding-bottom: 0.16em;
+    border-radius: 0.35em;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+}
 .pal-hilite .text-color.reset { background: #808080; color: #bfbfbf; }
 .tree-menu-colors .pal-hilite .text-color { width: 22px; height: 22px; }
 /* the Marker cursor: over the text you can mark */

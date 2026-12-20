@@ -368,6 +368,7 @@ RemminStore.ready.then(async () => {
     // text background (marker / highlight) colours in Text and Collage: the same set as the text colours (∅ = no background)
     const PAL_HILITE = PAL_TEXT;
     const DEFAULT_HILITE = '#ffff66'; // light yellow, like the highlighter in Word
+    const MARKER_YELLOW = '#ffff66'; // the 🖍 Marker always draws with this yellow, a thick stroke behind the text
     const HILITE_PICK = new Set(PAL_TEXT.flat().filter(Boolean));
     // backgrounds that are kept in the text: these, and the drawing colours the first marker version used
     const HILITE_SET = new Set([...HILITE_PICK, ...PAL_DRAW.flat()]);
@@ -5113,13 +5114,14 @@ RemminStore.ready.then(async () => {
     });
 
     /* ---- 🖍 text background (Text and Collage), like the highlighter in Word ----
-     * "ab ▾": select text, pick a colour → the text gets that background (∅ takes it away); it is also the Marker colour.
-     * 🖍 Marker: drag over text, and when you let go it gets the marker colour. */
+     * "ab ▾": select text, pick a colour → the text gets that background (∅ takes it away).
+     * 🖍 Marker: drag over text, and when you let go it gets a thick yellow stroke behind it (always yellow). */
     let hiliteColor = (() => {
         try { const c = localStorage.getItem('remmin-hilite'); return c === '' || HILITE_PICK.has(c) ? c : DEFAULT_HILITE; } catch (_) { return DEFAULT_HILITE; }
     })();
     function showHiliteColor() {
-        document.querySelectorAll('.hilite-btn, .marker-btn').forEach((b) => b.style.setProperty('--hl', hiliteColor || 'transparent'));
+        document.querySelectorAll('.hilite-btn').forEach((b) => b.style.setProperty('--hl', hiliteColor || 'transparent'));
+        document.querySelectorAll('.marker-btn').forEach((b) => b.style.setProperty('--hl', MARKER_YELLOW));
     }
     showHiliteColor();
     function setHiliteColor(c) {
@@ -5155,7 +5157,7 @@ RemminStore.ready.then(async () => {
         if (!noteById(state.currentNoteId) || editorEl.contentEditable === 'false') return;
         const saved = selRangeIn(editorEl);
         pickHilite($('textHiliteBtn'), (c) => {
-            if (!saved) { toast(c ? 'Marker colour chosen: select text (or use 🖍 Marker) to give it this background' : 'Select text to take its background away'); return; }
+            if (!saved) { toast(c ? 'Background colour chosen: select text, then click ab ▾ to apply it' : 'Select text to take its background away'); return; }
             editorEl.focus();
             restoreRange(saved);
             recordText();
@@ -5324,7 +5326,7 @@ RemminStore.ready.then(async () => {
         setTimeout(() => {
             if (!textMarker || editorEl.contentEditable === 'false' || !selRangeIn(editorEl)) return;
             recordText();
-            hiliteRange(hiliteColor);
+            hiliteRange(MARKER_YELLOW);   // the 🖍 Marker is always a thick yellow stroke behind the text
             markTextChanged();
             window.getSelection().collapseToEnd();
         }, 0);
@@ -20365,11 +20367,10 @@ RemminStore.ready.then(async () => {
                 pickHilite(btn, (c) => {
                     if (saved) cbFormat(() => { restoreRange(saved); hiliteRange(c); });
                     else if (whole) cbFormat(() => hiliteRange(c));
-                    else toast(c ? 'Marker colour chosen: select text (or use 🖍 Marker) to give it this background' : 'Select text to take its background away');
+                    else toast(c ? 'Background colour chosen: select text, then click ab ▾ to apply it' : 'Select text to take its background away');
                 });
                 break;
             }
-            case 'cbMarkerColorBtn': pickHilite(btn); break;
             case 'cbFontBtn':
             case 'cbSizeBtn': {
                 const t = cb.editing && cbEls.get(cb.editing) && cbEls.get(cb.editing).querySelector('.cb-text');
@@ -20595,7 +20596,7 @@ RemminStore.ready.then(async () => {
             const el = cb.editing && cbEls.get(cb.editing);
             const t = el && el.querySelector('.cb-text');
             if (cb.tool !== 'marker' || !t || !selRangeIn(t)) return;
-            cbFormat(() => hiliteRange(hiliteColor));
+            cbFormat(() => hiliteRange(MARKER_YELLOW));   // the 🖍 Marker is always a thick yellow stroke behind the text
             window.getSelection().collapseToEnd();
         }, 0);
     });
@@ -20661,7 +20662,7 @@ RemminStore.ready.then(async () => {
             }
         }
         if (cb.editing && e.target.closest('.cb-editing') && e.button === 0) { cbMarkerDown = cb.tool === 'marker'; return; } // place the text cursor
-        // 🖍 Marker on a sticky note / text: type in it; the drag selects text, which gets the marker colour on release
+        // 🖍 Marker on a sticky note / text: type in it; the drag selects text, which gets a thick yellow stroke behind it on release
         if (cb.tool === 'marker' && e.button === 0 && !cbSpace) {
             const tEl = e.target.closest('.cb-sticky, .cb-textbox');
             if (tEl && cbById(tEl.dataset.id)) {

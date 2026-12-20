@@ -1227,7 +1227,7 @@ RemminStore.ready.then(async () => {
         if ([12, 24, 48, 12.5, 25, 50, 100].includes(Number(v.imgSize))) out.imgSize = ({ 12: 12.5, 24: 25, 48: 50 })[Number(v.imgSize)] || Number(v.imgSize);
         if (v.collageColors && typeof v.collageColors === 'object') {
             out.collageColors = {};
-            ['sticky', 'frame', 'arrow'].forEach((k) => { if (/^#[0-9a-f]{6}$/i.test(v.collageColors[k] || '')) out.collageColors[k] = v.collageColors[k]; });
+            ['sticky', 'frame', 'arrow', 'shape'].forEach((k) => { if (/^#[0-9a-f]{6}$/i.test(v.collageColors[k] || '')) out.collageColors[k] = v.collageColors[k]; });
         }
         if (typeof v.email === 'string') out.email = v.email.slice(0, 200);
         if (typeof v.alarmSound === 'string' && (v.alarmSound === '' || v.alarmSound === ALARM_TTS || /^data:(?:audio|video)\//.test(v.alarmSound))) out.alarmSound = v.alarmSound;
@@ -1760,6 +1760,85 @@ RemminStore.ready.then(async () => {
             anchor.classList.add('open');
             placeMenu(anchor);
         }
+    }
+    // HSV helpers for the colour wheel
+    function hsvToRgb(h, s, v) {
+        const c = v * s, x = c * (1 - Math.abs(((h / 60) % 2) - 1)), m = v - c;
+        const [r, g, b] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+        return [Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((b + m) * 255)];
+    }
+    const hsvToHex = (h, s, v) => '#' + hsvToRgb(h, s, v).map((n) => n.toString(16).padStart(2, '0')).join('');
+    function hexToHsv(hex) {
+        const n = parseInt(String(hex).replace('#', ''), 16);
+        const r = ((n >> 16) & 255) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
+        const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+        let h = 0;
+        if (d) {
+            if (mx === r) h = 60 * (((g - b) / d) % 6);
+            else if (mx === g) h = 60 * ((b - r) / d + 2);
+            else h = 60 * ((r - g) / d + 4);
+        }
+        return [(h + 360) % 360, mx ? d / mx : 0, mx];
+    }
+    // a colour wheel for fine colour control: hue around, saturation out from the middle, brightness on the slider.
+    // Picks live (onPick on every move); the menu opens and closes like the other colour menus.
+    function pickWheelColor(anchor, current, onPick) {
+        if (menuAnchor === anchor && !menuEl.hidden) { closeMenu(); return; }
+        closeMenu();
+        let [h, s, v] = [210, 0.65, 0.95];
+        const m = /^#?([0-9a-f]{6})$/i.exec(current || '');
+        if (m) [h, s, v] = hexToHsv(m[1]);
+        menuActions = [];
+        menuEl.innerHTML = '<div class="tree-menu-title">Shape colour</div>' +
+            '<div class="cb-wheel"><canvas width="176" height="176"></canvas>' +
+            `<input type="range" min="0" max="100" value="${Math.round(v * 100)}" title="Brightness">` +
+            '<div class="cb-wheel-hex"></div></div>';
+        menuEl.hidden = false;
+        I18N.now(menuEl);
+        // on a phone the button may be hidden behind the sheet: put the wheel in the middle
+        if (!anchor.isConnected || anchor.offsetParent === null) {
+            menuEl.style.left = `${Math.max(8, (window.innerWidth - menuEl.offsetWidth) / 2)}px`;
+            menuEl.style.top = `${Math.max(8, (window.innerHeight - menuEl.offsetHeight) / 2)}px`;
+        } else {
+            menuAnchor = anchor;
+            anchor.classList.add('open');
+            placeMenu(anchor);
+        }
+        const cv = menuEl.querySelector('canvas'), g2 = cv.getContext('2d');
+        const slider = menuEl.querySelector('input'), hexEl = menuEl.querySelector('.cb-wheel-hex');
+        const C = 88, R = 84;
+        let raf = 0;
+        const paint = () => {
+            raf = 0;
+            const img = g2.createImageData(176, 176);
+            for (let y = 0; y < 176; y++) for (let x = 0; x < 176; x++) {
+                const dx = x - C, dy = y - C, r = Math.hypot(dx, dy), i = (y * 176 + x) * 4;
+                if (r > R) continue;
+                const [rr, gg, bb] = hsvToRgb((Math.atan2(dy, dx) * 180 / Math.PI + 360) % 360, r / R, v);
+                img.data[i] = rr; img.data[i + 1] = gg; img.data[i + 2] = bb; img.data[i + 3] = 255;
+            }
+            g2.putImageData(img, 0, 0);
+            const a = h * Math.PI / 180, rr = s * R; // the marker of the current colour
+            g2.beginPath(); g2.arc(C + Math.cos(a) * rr, C + Math.sin(a) * rr, 6, 0, Math.PI * 2);
+            g2.lineWidth = 3; g2.strokeStyle = '#ffffff'; g2.stroke();
+            g2.lineWidth = 1; g2.strokeStyle = '#000000'; g2.stroke();
+            const hex = hsvToHex(h, s, v);
+            hexEl.textContent = hex;
+            hexEl.style.background = hex;
+        };
+        const schedule = () => { if (!raf) raf = requestAnimationFrame(paint); };
+        const pick = (e) => {
+            const r = cv.getBoundingClientRect();
+            const dx = (e.clientX - r.left) * (176 / r.width) - C, dy = (e.clientY - r.top) * (176 / r.height) - C;
+            h = (Math.atan2(dy, dx) * 180 / Math.PI + 360) % 360;
+            s = Math.min(1, Math.hypot(dx, dy) / R);
+            schedule();
+            onPick(hsvToHex(h, s, v));
+        };
+        cv.addEventListener('pointerdown', (e) => { e.preventDefault(); try { cv.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ } pick(e); });
+        cv.addEventListener('pointermove', (e) => { if (e.buttons) pick(e); });
+        slider.addEventListener('input', () => { v = Number(slider.value) / 100; schedule(); onPick(hsvToHex(h, s, v)); });
+        paint();
     }
     menuEl.addEventListener('click', (e) => {
         const color = e.target.closest('[data-bg]');
@@ -6624,8 +6703,8 @@ RemminStore.ready.then(async () => {
             });
         }
 
-        // from back to front, as on the board: frames, arrows, the rest
-        const layer = (it) => (it.type === 'frame' ? 0 : it.type === 'arrow' ? 1 : 2);
+        // from back to front, as on the board: frames, arrows and shapes (the SVG layer), the rest
+        const layer = (it) => (it.type === 'frame' ? 0 : it.type === 'arrow' || it.type === 'shape' ? 1 : 2);
         for (const it of cb.items.map((x, i) => [x, i]).sort(([p, i], [q, j]) => layer(p) - layer(q) || i - j).map(([x]) => x)) {
             if (it.type === 'arrow') {
                 const [p1, p2] = cbArrowPoints(it), len = Math.hypot(p2.x - p1.x, p2.y - p1.y) || 1;
@@ -6634,6 +6713,16 @@ RemminStore.ready.then(async () => {
                 g.lineWidth = 2.5;
                 g.beginPath(); g.moveTo(p1.x, p1.y); g.lineTo(bx, by); g.stroke();
                 g.beginPath(); g.moveTo(p2.x, p2.y); g.lineTo(bx - uy * hw, by + ux * hw); g.lineTo(bx + uy * hw, by - ux * hw); g.fill();
+                continue;
+            }
+            if (it.type === 'shape') {
+                g.save();
+                g.globalAlpha = it.opacity == null ? 1 : Math.max(0, Math.min(1, it.opacity));
+                g.translate(it.x, it.y);
+                g.scale(it.w / (it.vw || it.w), it.h / (it.vh || it.h));
+                g.fillStyle = it.color || CB_DEFAULT.shape;
+                g.fill(new Path2D(cbShapePathD(it.pts || [])));
+                g.restore();
                 continue;
             }
             const r = cbRect(it), el = cbEls.get(it.id), title = titleOf(it), mid = it.type === 'image';
@@ -18914,6 +19003,7 @@ RemminStore.ready.then(async () => {
      * note.collage = { items: [...] } with items:
      *   sticky { x, y, w, h, color, html }   text { x, y, w, html, color }
      *   frame  { x, y, w, h, color, title }  image { x, y, w, h, src }
+     *   shape  { x, y, w, h, vw, vh, pts, color, opacity }  (pts in vw×vh units, like ink; a point is { x, y, h1?, h2? } with bezier handles)
      *   arrow  { from, to, color }  (an end is { id } of a thing, or a free point { x, y })
      * All positions are board units; the view (pan + zoom) is kept per note while the app is open. */
     const cbBoard = $('collageBoard');
@@ -18922,7 +19012,7 @@ RemminStore.ready.then(async () => {
     const cbItemsEl = $('cbItems');
     const cbSvg = $('cbArrows');
     const cbMarquee = $('cbMarquee');
-    const CB_DEFAULT = { sticky: '#ffffa8', frame: '#f5f5f5', arrow: '#f5f5f5' };
+    const CB_DEFAULT = { sticky: '#ffffa8', frame: '#f5f5f5', arrow: '#f5f5f5', shape: '#a8d3ff' };
     const cb = { items: [], view: { x: 40, y: 40, s: 1 }, tool: 'select', sel: new Set(), editing: null,
         editStart: null, undo: [], redo: [], noteId: null, needFit: true };
     const cbViews = new Map();
@@ -19040,6 +19130,18 @@ RemminStore.ready.then(async () => {
             const el = cbEls.get(it.id);
             return { x: it.x, y: it.y, w: el && el.offsetWidth ? el.offsetWidth : it.w, h: el && el.offsetHeight ? el.offsetHeight : (it.h || 32) };
         }
+        if (it.type === 'shape') {
+            // the bounding box of the points (and their curve handles), not of the box they were drawn in
+            let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+            cbShapePts(it).forEach((p) => {
+                [p, p.h1, p.h2].forEach((q) => {
+                    if (!q) return;
+                    x1 = Math.min(x1, q.x); y1 = Math.min(y1, q.y);
+                    x2 = Math.max(x2, q.x); y2 = Math.max(y2, q.y);
+                });
+            });
+            return x1 === Infinity ? { x: it.x, y: it.y, w: it.w, h: it.h } : { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
+        }
         return { x: it.x, y: it.y, w: it.w, h: it.h };
     }
     function cbEndCenter(end) {
@@ -19081,6 +19183,23 @@ RemminStore.ready.then(async () => {
                     `<circle class="cb-arrow-end" data-end="to" cx="${p2.x}" cy="${p2.y}" r="${7 / s}" stroke-width="${2 / s}"/>` : '') +
                 '</g>';
         });
+        // shapes: a filled polygon; when it is the only selection, its points (and curve handles) show
+        cb.items.forEach((it) => {
+            if (it.type !== 'shape') return;
+            const pts = cbShapePts(it);
+            const sel = cb.sel.has(it.id), single = sel && cb.sel.size === 1;
+            const op = it.opacity == null ? 1 : Math.max(0, Math.min(1, it.opacity));
+            out += `<g data-shape="${it.id}" class="cb-shape${sel ? ' cb-sel' : ''}">` +
+                `<path class="cb-shape-fill" d="${cbShapePathD(pts)}" fill="${escapeHtml(it.color || CB_DEFAULT.shape)}" fill-opacity="${op}"/>` +
+                (single ? pts.map((p, i) =>
+                    (p.h1 ? `<line class="cb-shape-hline" stroke-width="${1.5 / s}" x1="${p.x}" y1="${p.y}" x2="${p.h1.x}" y2="${p.h1.y}"/>` +
+                        `<circle class="cb-shape-h" data-shape="${it.id}" data-pt="${i}" data-h="h1" cx="${p.h1.x}" cy="${p.h1.y}" r="${5 / s}" stroke-width="${1.5 / s}"/>` : '') +
+                    (p.h2 ? `<line class="cb-shape-hline" stroke-width="${1.5 / s}" x1="${p.x}" y1="${p.y}" x2="${p.h2.x}" y2="${p.h2.y}"/>` +
+                        `<circle class="cb-shape-h" data-shape="${it.id}" data-pt="${i}" data-h="h2" cx="${p.h2.x}" cy="${p.h2.y}" r="${5 / s}" stroke-width="${1.5 / s}"/>` : '') +
+                    `<circle class="cb-shape-pt" data-shape="${it.id}" data-pt="${i}" cx="${p.x}" cy="${p.y}" r="${7 / s}" stroke-width="${2 / s}"/>`
+                ).join('') : '') +
+                '</g>';
+        });
         cbSvg.innerHTML = out;
     }
     function cbRender() {
@@ -19088,7 +19207,7 @@ RemminStore.ready.then(async () => {
         const idx = { frame: 0, other: 0 };
         const single = cb.sel.size === 1 ? [...cb.sel][0] : null;
         cb.items.forEach((it) => {
-            if (it.type === 'arrow') return;
+            if (it.type === 'arrow' || it.type === 'shape') return; // (arrows and shapes are drawn in the SVG layer)
             seen.add(it.id);
             let el = cbEls.get(it.id);
             if (!el) {
@@ -19295,8 +19414,9 @@ RemminStore.ready.then(async () => {
         document.elementsFromPoint(e.clientX, e.clientY).forEach((el) => {
             if (!cbBoard.contains(el)) return;
             const g = el.closest && el.closest('[data-arrow]');
+            const sg = el.closest && el.closest('[data-shape]');
             const item = el.closest && el.closest('.cb-item');
-            const it = g ? cbById(g.dataset.arrow) : item ? cbById(item.dataset.id) : null;
+            const it = g ? cbById(g.dataset.arrow) : sg ? cbById(sg.dataset.shape) : item ? cbById(item.dataset.id) : null;
             if (!it || ['image', 'video', 'audio'].includes(it.type)) return;
             if (it.type === 'ink') { if (!el.classList.contains('filled') || !cbInkInside(it, p)) consider(it, 'color'); return; }
             consider(it, 'color');
@@ -19350,6 +19470,79 @@ RemminStore.ready.then(async () => {
         const n = cb.items.filter((i) => i.type === 'frame').length + 1;
         return cbAdd({ type: 'frame', x, y, w, h, color: cbColorPref('frame'), title: `Frame ${n}` });
     }
+    /* ---- shapes: a filled polygon whose points can be moved, added and curved ---- */
+    // the points of a shape in board units (the box may have been scaled since it was drawn); handles included
+    function cbShapePts(it) {
+        const sx = it.w / (it.vw || it.w), sy = it.h / (it.vh || it.h);
+        return (it.pts || []).map((pt) => ({
+            x: it.x + pt.x * sx, y: it.y + pt.y * sy,
+            h1: pt.h1 ? { x: it.x + pt.h1.x * sx, y: it.y + pt.h1.y * sy } : null,
+            h2: pt.h2 ? { x: it.x + pt.h2.x * sx, y: it.y + pt.h2.y * sy } : null
+        }));
+    }
+    // the SVG path of a shape from its points (board units or reference units); h1/h2 curve the segments
+    function cbShapePathD(pts) {
+        if (!pts || !pts.length) return '';
+        let d = `M${pts[0].x} ${pts[0].y}`;
+        for (let i = 0; i < pts.length; i++) {
+            const a = pts[i], b = pts[(i + 1) % pts.length];
+            if (a.h2 || b.h1) {
+                const c1 = a.h2 || a, c2 = b.h1 || b;
+                d += `C${c1.x} ${c1.y} ${c2.x} ${c2.y} ${b.x} ${b.y}`;
+            } else d += `L${b.x} ${b.y}`;
+        }
+        return d + 'Z';
+    }
+    function cbNewShape(x, y, w, h) {
+        return cbAdd({ type: 'shape', x, y, w, h, vw: w, vh: h, color: cbColorPref('shape'),
+            pts: [{ x: 0, y: 0 }, { x: w, y: 0 }, { x: w, y: h }, { x: 0, y: h }] });
+    }
+    // double-click on an edge: add a point there (like in vector programs)
+    function cbShapeInsert(it, p) {
+        const pts = cbShapePts(it), n = pts.length;
+        if (n < 2) return;
+        let best = null;
+        for (let i = 0; i < n; i++) {
+            const a = pts[i], b = pts[(i + 1) % n];
+            const dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy || 1;
+            const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2));
+            const qx = a.x + dx * t, qy = a.y + dy * t;
+            const d = Math.hypot(p.x - qx, p.y - qy);
+            if (!best || d < best.d) best = { d, i, qx, qy };
+        }
+        if (!best || best.d > 30 / cb.view.s) return; // only on an edge
+        cbRecord();
+        const sx = (it.vw || it.w) / Math.max(1, it.w), sy = (it.vh || it.h) / Math.max(1, it.h);
+        it.pts.splice(best.i + 1, 0, { x: (best.qx - it.x) * sx, y: (best.qy - it.y) * sy });
+        cb.sel = new Set([it.id]);
+        cbRender();
+        cbSave();
+    }
+    // right-click a point of a shape: remove it, or give it curve handles (a gizmo to drag)
+    function cbShapePointActions(it, i) {
+        const pt = it.pts[i], n = it.pts.length;
+        if (!pt) return [];
+        const acts = [];
+        if (n > 3) acts.push({ label: 'Remove point', icon: '✕', danger: true, run: () => {
+            cbRecord();
+            it.pts.splice(i, 1);
+            cbRender();
+            cbSave();
+        } });
+        const curved = !!(pt.h1 || pt.h2);
+        acts.push({ label: curved ? 'Remove curve handles' : 'Curve handles (drag the gizmo)', icon: '〰', run: () => {
+            cbRecord();
+            if (curved) { delete pt.h1; delete pt.h2; }
+            else {
+                const prev = it.pts[(i - 1 + n) % n], next = it.pts[(i + 1) % n];
+                pt.h1 = { x: pt.x + (prev.x - pt.x) / 3, y: pt.y + (prev.y - pt.y) / 3 };
+                pt.h2 = { x: pt.x + (next.x - pt.x) / 3, y: pt.y + (next.y - pt.y) / 3 };
+            }
+            cbRender();
+            cbSave();
+        } });
+        return acts;
+    }
     // "Frame" with things selected: put a frame around them right away
     function cbFrameSelection() {
         if (!cb.sel.size) return false;
@@ -19389,7 +19582,7 @@ RemminStore.ready.then(async () => {
     cbBoard.addEventListener('input', (e) => {
         if (cb.editing && e.target.classList && e.target.classList.contains('cb-text')) {
             const el = e.target.closest('.cb-item');
-            if (el && el.dataset.id === cb.editing) cbFitSticky(cbById(cb.editing), el);
+            if (el && el.dataset.id === cb.editing) cbFitSticky(cbById(cb.editing), el, e.inputType);
             return;
         }
         if (e.target.classList && e.target.classList.contains('voice-seek')) {
@@ -19463,12 +19656,21 @@ RemminStore.ready.then(async () => {
         const isMedia = (it) => it.type === 'image' || it.type === 'video' || it.type === 'audio';
         const groups = [];
         if (items.some((it) => !isMedia(it))) groups.push($('cbGroupColors'));
+        const allShapes = items.length > 0 && items.every((it) => it.type === 'shape');
+        if (allShapes) {
+            groups.push($('cbGroupShape'));
+            const it = items[0];
+            $('cbShapeColorBtn').querySelector('.cb-color-dot').style.background = it.color || CB_DEFAULT.shape;
+            const op = Math.round((it.opacity == null ? 1 : it.opacity) * 100);
+            $('cbShapeOpacity').value = String(op);
+            $('cbShapeOpacityLabel').textContent = `${op}%`;
+        }
         if (cb.editing || items.some((it) => it.type === 'sticky' || it.type === 'text')) groups.push($('cbGroupFormat'));
         if (!cb.editing) groups.push($('cbGroupArrange'));
         const one = items.length === 1 && isMedia(items[0]) ? items[0] : null;
         cbCtx.show({
             key: `${ids.join(',')}|${cb.editing || ''}|${one ? `${!!one.loop}|${(one.src || '').length}|${one.name || ''}` : ''}`,
-            anchor: () => rectOf(ids.flatMap((id) => { const el = cbEls.get(id); return el ? [el, el.querySelector(':scope > .cb-frame-title, :scope > .cb-caption, :scope > .cb-video-bar')] : [cbBoard.querySelector(`[data-arrow="${id}"]`)]; })),
+            anchor: () => rectOf(ids.flatMap((id) => { const el = cbEls.get(id); return el ? [el, el.querySelector(':scope > .cb-frame-title, :scope > .cb-caption, :scope > .cb-video-bar')] : [cbBoard.querySelector(`[data-arrow="${id}"], [data-shape="${id}"]`)]; })),
             busy: () => !!cbAct && cbPointers.size > 0,
             groups,
             after: updateCbCtx,
@@ -19555,18 +19757,37 @@ RemminStore.ready.then(async () => {
         if (added.length) { cb.sel = new Set(added); cbRender(); cbSave(); }
     }
 
-    // a sticky note whose text no longer fits grows a bit (wider and taller) until it fits; the top-left corner stays put
-    function cbFitSticky(it, el) {
+    // a sticky note whose text no longer fits grows a bit (wider and taller) until it fits; the top-left corner stays put.
+    // When text is deleted it shrinks back the same way, as long as the text still fits (never below 120×90).
+    function cbFitSticky(it, el, inputType) {
         if (!it || it.type !== 'sticky' || !el) return false;
         const t = el.querySelector('.cb-text');
         if (!t) return false;
+        const fits = () => t.scrollHeight <= t.clientHeight + 1 && t.scrollWidth <= t.clientWidth + 1;
         let grew = false;
-        for (let i = 0; i < 60 && (t.scrollHeight > t.clientHeight + 1 || t.scrollWidth > t.clientWidth + 1); i++) {
+        for (let i = 0; i < 60 && !fits(); i++) {
             it.w = Math.round(it.w * 1.1);
             it.h = Math.round(it.h * 1.1);
             el.style.width = `${it.w}px`;
             el.style.height = `${it.h}px`;
             grew = true;
+        }
+        if (inputType && String(inputType).startsWith('delete')) {
+            for (let i = 0; i < 60; i++) {
+                const nw = Math.max(120, Math.round(it.w * 0.9)), nh = Math.max(90, Math.round(it.h * 0.9));
+                if (nw === it.w && nh === it.h) break;
+                const ow = it.w, oh = it.h;
+                it.w = nw; it.h = nh;
+                el.style.width = `${nw}px`;
+                el.style.height = `${nh}px`;
+                if (!fits()) { // too small: back to the size that still fit
+                    it.w = ow; it.h = oh;
+                    el.style.width = `${ow}px`;
+                    el.style.height = `${oh}px`;
+                    break;
+                }
+                grew = true;
+            }
         }
         if (grew) cbRenderArrows();
         return grew;
@@ -19744,6 +19965,19 @@ RemminStore.ready.then(async () => {
         const it = [...cb.sel].map(cbById).find((x) => x && x.type !== 'image' && x.type !== 'video' && x.type !== 'audio');
         return it ? (it.color || CB_DEFAULT[it.type] || '') : cbColorPref('sticky');
     }
+    // opacity (transparency) of the selected shape(s): live while sliding, one undo step per gesture
+    let cbOpacityRecorded = false;
+    $('cbShapeOpacity').addEventListener('pointerdown', () => { cbOpacityRecorded = false; });
+    $('cbShapeOpacity').addEventListener('input', (e) => {
+        const shapes = [...cb.sel].map(cbById).filter((it) => it && it.type === 'shape');
+        if (!shapes.length) return;
+        if (!cbOpacityRecorded) { cbRecord(); cbOpacityRecorded = true; }
+        const op = Math.max(0.05, Math.min(1, Number(e.target.value) / 100));
+        shapes.forEach((it) => { if (op >= 1) delete it.opacity; else it.opacity = op; });
+        $('cbShapeOpacityLabel').textContent = `${Math.round(op * 100)}%`;
+        cbRender();
+    });
+    $('cbShapeOpacity').addEventListener('change', () => { if (cbOpacityRecorded) cbSave(); cbOpacityRecorded = false; });
 
     // toolbar buttons keep the text cursor where it is
     $('collageToolbar').addEventListener('pointerdown', (e) => {
@@ -19773,6 +20007,19 @@ RemminStore.ready.then(async () => {
             case 'cbColorBtn':
                 pickColor(btn, 'Colour', PAL_DRAW, 'pal-draw', cbCurrentColor(), (c) => { cbColor(c); updateCbCtx(); });
                 break;
+            case 'cbShapeColorBtn': {
+                const shapes = [...cb.sel].map(cbById).filter((it) => it && it.type === 'shape');
+                if (!shapes.length) break;
+                let recorded = false, saveT = 0;
+                pickWheelColor(btn, shapes[0].color || CB_DEFAULT.shape, (c) => {
+                    if (!recorded) { cbRecord(); recorded = true; }
+                    shapes.forEach((it) => { it.color = c; });
+                    cbRender();
+                    clearTimeout(saveT);
+                    saveT = setTimeout(() => { cbSave(); updateCbCtx(); }, 400);
+                });
+                break;
+            }
             case 'cbHeading': {
                 // a switch: typing in a note → the line with the cursor; selected notes → all of their text
                 // (all headings already → back to normal text, otherwise everything becomes a heading)
@@ -19852,7 +20099,7 @@ RemminStore.ready.then(async () => {
         cbAddImages(e.target.files);
         e.target.value = '';
     });
-    cbCtx = makeCtxBar($('collageToolbar'), [$('cbGroupColors'), $('cbGroupFormat'), $('cbGroupArrange')]);
+    cbCtx = makeCtxBar($('collageToolbar'), [$('cbGroupColors'), $('cbGroupShape'), $('cbGroupFormat'), $('cbGroupArrange')]);
     addMenu($('cbAddBtn'), {
         ok: () => !!noteById(cb.noteId),
         at: () => cbViewCenter(),
@@ -20116,6 +20363,7 @@ RemminStore.ready.then(async () => {
         if (tool === 'sticky') { cbSetTool('select'); cbNewSticky(p); return; }
         if (tool === 'text') { cbAct = { type: 'newtext', start: p, box: null }; return; } // a click: a text there; a drag: a text box that size
         if (tool === 'frame') { cbAct = { type: 'newframe', start: p, id: null }; return; }
+        if (tool === 'shape') { cbAct = { type: 'newshape', start: p, id: null }; return; }
         if (tool === 'arrow') {
             const hit = cbItemAt(e.clientX, e.clientY);
             cbAct = { type: 'newarrow', start: p, from: hit ? { id: hit.id } : { x: p.x, y: p.y }, fromId: hit ? hit.id : null, id: null };
@@ -20126,6 +20374,16 @@ RemminStore.ready.then(async () => {
         if (end) {
             const id = end.parentNode.dataset.arrow;
             cbAct = { type: 'arrowend', id, which: end.dataset.end, recorded: false };
+            return;
+        }
+        const spt = e.target.closest('.cb-shape-pt');
+        if (spt) {
+            cbAct = { type: 'shapept', id: spt.dataset.shape, i: Number(spt.dataset.pt), recorded: false };
+            return;
+        }
+        const shz = e.target.closest('.cb-shape-h');
+        if (shz) {
+            cbAct = { type: 'shapeh', id: shz.dataset.shape, i: Number(shz.dataset.pt), which: shz.dataset.h, recorded: false };
             return;
         }
         if (e.target.closest('.cb-group-handle')) {
@@ -20148,9 +20406,10 @@ RemminStore.ready.then(async () => {
             return;
         }
         const arrowG = e.target.closest('[data-arrow]');
+        const shapeG = e.target.closest('[data-shape]');
         const itemEl = e.target.closest('.cb-item');
         const onFrameBody = itemEl && itemEl.classList.contains('cb-frame') && !e.target.closest('.cb-frame-title');
-        const id = arrowG ? arrowG.dataset.arrow : (itemEl && !onFrameBody ? itemEl.dataset.id : null);
+        const id = arrowG ? arrowG.dataset.arrow : shapeG ? shapeG.dataset.shape : (itemEl && !onFrameBody ? itemEl.dataset.id : null);
         if (id) {
             if (e.shiftKey) {
                 if (cb.sel.has(id)) cb.sel.delete(id); else cb.sel.add(id);
@@ -20269,6 +20528,25 @@ RemminStore.ready.then(async () => {
             it.x = Math.min(cbAct.start.x, p.x); it.y = Math.min(cbAct.start.y, p.y);
             it.w = Math.max(40, Math.abs(dx)); it.h = Math.max(40, Math.abs(dy));
             cbRender();
+        } else if (cbAct.type === 'newshape') {
+            if (!cbAct.id && !far) return;
+            if (!cbAct.id) { cbRecord(); cbAct.id = cbNewShape(p.x, p.y, 1, 1).id; }
+            const it = cbById(cbAct.id);
+            it.x = Math.min(cbAct.start.x, p.x); it.y = Math.min(cbAct.start.y, p.y);
+            it.w = Math.max(40, Math.abs(dx)); it.h = Math.max(40, Math.abs(dy));
+            it.vw = it.w; it.vh = it.h; // while dragging out, the points stay the corners
+            it.pts = [{ x: 0, y: 0 }, { x: it.w, y: 0 }, { x: it.w, y: it.h }, { x: 0, y: it.h }];
+            cbRender();
+        } else if (cbAct.type === 'shapept' || cbAct.type === 'shapeh') {
+            const it = cbById(cbAct.id);
+            const pt = it && it.pts && it.pts[cbAct.i];
+            if (!pt) return;
+            if (!cbAct.recorded) { cbRecord(); cbAct.recorded = true; }
+            const rx = (p.x - it.x) * (it.vw || it.w) / Math.max(1, it.w);
+            const ry = (p.y - it.y) * (it.vh || it.h) / Math.max(1, it.h);
+            if (cbAct.type === 'shapept') { pt.x = rx; pt.y = ry; }
+            else pt[cbAct.which] = { x: rx, y: ry };
+            cbRender();
         } else if (cbAct.type === 'newarrow' || cbAct.type === 'arrowend') {
             if (cbAct.type === 'newarrow' && !cbAct.id) {
                 if (!far) return;
@@ -20322,9 +20600,18 @@ RemminStore.ready.then(async () => {
         const p = cbWorldPt(e);
         let tapped = false;
         if (act.type === 'move') {
-            if (act.moved) cbSave(); else tapped = true;
+            if (act.moved) cbSave(); else {
+                tapped = true;
+                // a single click on a note: type in it right away (no double-click needed; touch keeps double-tap)
+                const it = act.clickId ? cbById(act.clickId) : null;
+                if (e.type === 'pointerup' && it && (it.type === 'sticky' || it.type === 'text') && e.pointerType === 'mouse' && !e.shiftKey && !e.altKey && cb.tool === 'select') {
+                    cbLastTap = null;
+                    cbStartEdit(it.id);
+                    return;
+                }
+            }
             if (act.recorded && !act.moved) cbSave(); // an Alt-click copy
-        } else if (act.type === 'resize' || act.type === 'arrowend' || act.type === 'groupscale') {
+        } else if (act.type === 'resize' || act.type === 'arrowend' || act.type === 'groupscale' || act.type === 'shapept' || act.type === 'shapeh') {
             if (act.recorded) cbSave();
         } else if (act.type === 'newtext') {
             cbSetTool('select');
@@ -20333,6 +20620,11 @@ RemminStore.ready.then(async () => {
             cbNewText(act.start, b);
         } else if (act.type === 'newframe') {
             if (!act.id) { cbRecord(); cbNewFrame(p.x - 320, p.y - 210, 640, 420); }
+            cbSetTool('select');
+            cbRender();
+            cbSave();
+        } else if (act.type === 'newshape') {
+            if (!act.id) { cbRecord(); cbNewShape(p.x - 160, p.y - 120, 320, 240); }
             cbSetTool('select');
             cbRender();
             cbSave();
@@ -20364,6 +20656,11 @@ RemminStore.ready.then(async () => {
 
     function cbDouble(e, p) {
         const target = cbDownTarget && cbDownTarget.isConnected ? cbDownTarget : e.target;
+        const shapeG = target.closest && target.closest('[data-shape]');
+        if (shapeG) {
+            const it = cbById(shapeG.dataset.shape);
+            if (it && it.type === 'shape') { cbShapeInsert(it, p); return; } // double-click an edge: a new point
+        }
         const itemEl = target.closest && target.closest('.cb-item');
         if (itemEl) {
             const it = cbById(itemEl.dataset.id);
@@ -20395,6 +20692,18 @@ RemminStore.ready.then(async () => {
         if (!cbActive()) return;
         const link = e.target.closest && e.target.closest('.cb-text a[href]');
         if (link) { e.preventDefault(); cbLinkMenu(link, e.clientX, e.clientY); return; }
+        const spt = e.target.closest && e.target.closest('.cb-shape-pt');
+        if (spt) {
+            e.preventDefault();
+            const it = cbById(spt.dataset.shape);
+            const i = Number(spt.dataset.pt);
+            if (it && it.type === 'shape' && it.pts && it.pts[i]) {
+                cb.sel = new Set([it.id]);
+                cbRender();
+                menuAt(e.clientX, e.clientY, 'Point', cbShapePointActions(it, i));
+            }
+            return;
+        }
         if (!cb.editing) e.preventDefault();
     });
 
@@ -20437,7 +20746,7 @@ RemminStore.ready.then(async () => {
         if (mod && (e.key === '=' || e.key === '+')) { e.preventDefault(); cbZoomAt(cbBoard.clientWidth / 2, cbBoard.clientHeight / 2, 1.25); return; }
         if (mod && e.key === '-') { e.preventDefault(); cbZoomAt(cbBoard.clientWidth / 2, cbBoard.clientHeight / 2, 0.8); return; }
         if (mod || e.altKey) return;
-        const tools = { v: 'select', h: 'hand', n: 'sticky', t: 'text', f: 'frame', a: 'arrow', l: 'arrow', p: 'pen', e: 'eraser', b: 'fill', m: 'marker' };
+        const tools = { v: 'select', h: 'hand', n: 'sticky', t: 'text', f: 'frame', s: 'shape', a: 'arrow', l: 'arrow', p: 'pen', e: 'eraser', b: 'fill', m: 'marker' };
         if (tools[k]) {
             e.preventDefault();
             if (k === 'f' && cbFrameSelection()) return;

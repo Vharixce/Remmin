@@ -294,6 +294,7 @@
                             <button class="tool-btn" type="button" data-cb-tool="sticky" title="Sticky note (N) – or double-click on the board">🗒 Sticky</button>
                             <button class="tool-btn" type="button" data-cb-tool="text" title="Text (T): click to type, or drag a box for the size of the text">T Text</button>
                             <button class="tool-btn" type="button" data-cb-tool="frame" title="Frame (F) – click, or drag to choose its size. Things inside move with it">▭ Frame</button>
+                            <button class="tool-btn" type="button" data-cb-tool="shape" title="Shape (S) – click, or drag to draw. Drag its points to change the form, double-click an edge to add a point, right-click a point to remove it or to give it curve handles">⬠ Shape</button>
                             <button class="tool-btn" type="button" data-cb-tool="arrow" title="Arrow (A) – drag from one thing to another">↗ Arrow</button>
                             <button class="tool-btn add-btn" type="button" id="cbAddBtn" title="Add a picture, GIF, video or audio (you can also paste or drop them on the board)">+ Add</button>
                             <button class="tool-btn add-btn copy-btn" type="button" id="cbCopyBtn" title="Copy what is selected (Ctrl+C): sticky notes, texts, pictures… or the text you selected">⧉ Copy</button>
@@ -304,6 +305,11 @@
                             <button class="tool-btn add-src" type="button" id="cbAudioBtn" title="Record a voice note or add an audio file (you can also drop audio files on the board)" hidden>🎤 Audio</button>
                             <input type="file" id="cbImageFile" accept="image/*" multiple hidden>
                             <span class="ctx-group" id="cbGroupColors"><span class="text-colors cb-colors" id="cbColors" title="Colour of the selected sticky notes, frames, arrows or texts"></span></span>
+                            <span class="ctx-group" id="cbGroupShape">
+                            <button class="tool-btn cb-color-btn" type="button" id="cbShapeColorBtn" title="Fill colour of the shape: a colour wheel for fine control"><span class="cb-color-dot"></span> Colour</button>
+                            <input type="range" id="cbShapeOpacity" min="5" max="100" value="100" title="Opacity of the shape (lower = more transparent)">
+                            <span class="step-value" id="cbShapeOpacityLabel">100%</span>
+                            </span>
                             <span class="ctx-group" id="cbGroupFormat">
                             <button class="tool-btn heading-btn" type="button" id="cbHeading" title="Heading">Heading</button>
                             <button class="tool-btn" type="button" data-cb-cmd="bold" title="Bold (Ctrl+B)"><b>B</b></button>

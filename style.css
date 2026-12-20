@@ -2251,7 +2251,7 @@ body.touch-dragging, body.touch-dragging * { -webkit-user-select: none !importan
     border: 1px solid var(--border); border-radius: 8px; cursor: default;
 }
 .collage-board[data-tool="hand"] { cursor: grab; }
-.collage-board[data-tool="sticky"], .collage-board[data-tool="text"], .collage-board[data-tool="frame"], .collage-board[data-tool="arrow"] { cursor: crosshair; }
+.collage-board[data-tool="sticky"], .collage-board[data-tool="text"], .collage-board[data-tool="frame"], .collage-board[data-tool="arrow"], .collage-board[data-tool="shape"] { cursor: crosshair; }
 .collage-board.panning, .collage-board.panning * { cursor: grabbing !important; }
 .cb-world { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; --cbs: 1; }
 .cb-layer { position: absolute; left: 0; top: 0; }
@@ -2287,6 +2287,18 @@ body.touch-dragging, body.touch-dragging * { -webkit-user-select: none !importan
 .cb-arrow-line { fill: none; stroke-width: 2.5; stroke-linecap: round; }
 .cb-sel .cb-arrow-line, .cb-sel polygon { filter: drop-shadow(0 0 2px var(--primary)) drop-shadow(0 0 2px var(--primary)); }
 .cb-arrow-end { fill: #fff; stroke: var(--primary); pointer-events: all; cursor: move; }
+/* shapes: a filled polygon in the SVG layer; its points and curve handles only exist while it is the only selection */
+.cb-shape-fill { pointer-events: none; }
+.collage-board[data-tool="select"] .cb-shape-fill { pointer-events: all; cursor: move; }
+.cb-shape.cb-sel .cb-shape-fill { filter: drop-shadow(0 0 2px var(--primary)) drop-shadow(0 0 2px var(--primary)); }
+.cb-shape-pt { fill: #fff; stroke: var(--primary); pointer-events: all; cursor: move; }
+.cb-shape-h { fill: var(--primary); stroke: #fff; pointer-events: all; cursor: move; }
+.cb-shape-hline { stroke: var(--primary); pointer-events: none; }
+/* the colour wheel of a shape (in the colour menu) */
+.cb-wheel { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 4px; }
+.cb-wheel canvas { width: 176px; height: 176px; cursor: crosshair; touch-action: none; border-radius: 50%; }
+.cb-wheel input[type="range"] { width: 176px; }
+.cb-wheel-hex { font-size: 12px; padding: 2px 10px; border-radius: 4px; color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, .7); }
 .cb-marquee { position: absolute; border: 1px dashed var(--primary); background: rgba(var(--primary-rgb), .12); pointer-events: none; }
 .cb-empty {
     position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center;

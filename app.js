@@ -9392,6 +9392,10 @@ RemminStore.ready.then(async () => {
         scheduleOpenFor = id;
         applyScheduleCollapse();
     }
+    // the email icon in the schedule line is an image (email_icon.svg), not an emoji;
+    // MAIL_ICON_MARK is replaced by the image when the line is rendered (the rest stays escaped text)
+    const MAIL_ICON_MARK = '\u0000';
+    const MAIL_ICON_IMG = '<img class="schedule-mail-icon" src="email_icon.svg" alt="" draggable="false">';
     function applyScheduleCollapse() {
         if (state.currentNoteId !== scheduleNoteShown) { scheduleNoteShown = state.currentNoteId; scheduleOpenFor = null; } // another note: folded
         const collapsed = !state.currentNoteId || scheduleOpenFor !== state.currentNoteId;
@@ -9401,8 +9405,8 @@ RemminStore.ready.then(async () => {
         // next to "Scheduled", on one line: when, the repeat, alarm / email and the next dates (or a hint: no date yet)
         const line = d ? scheduleLine(note) : note ? 'Not in the calendar yet. Pick a date to schedule this note.' : '';
         const head = $('scheduleHeader').firstElementChild;
-        head.innerHTML = `Scheduled${line ? ` <span class="${d ? 'schedule-line' : 'schedule-hint'}">· ${escapeHtml(line)}</span>` : ''}`;
-        head.title = line;
+        head.innerHTML = `Scheduled${line ? ` <span class="${d ? 'schedule-line' : 'schedule-hint'}">· ${escapeHtml(line).replace(MAIL_ICON_MARK, MAIL_ICON_IMG)}</span>` : ''}`;
+        head.title = line.replace(MAIL_ICON_MARK, '');
         $('scheduleBody').style.display = collapsed ? 'none' : ''; // open: the layout of style.css (one column, or two rows on a wide screen)
         $('scheduleChevron').textContent = String.fromCharCode(collapsed ? 9656 : 9662);
     }
@@ -9655,7 +9659,7 @@ RemminStore.ready.then(async () => {
     function scheduleLine(note) {
         const base = note && parseDate(note.scheduledAt);
         if (!base) return '';
-        const alarm = (note.alarmEnabled ? (earlyText(note) ? `🔔 Alarm ${earlyText(note)} early` : '🔔 Alarm on') : '🔕 No alarm') + (note.emailEnabled && note.emailTo ? ` · ✉️ Email to ${note.emailTo}` : '');
+        const alarm = (note.alarmEnabled ? (earlyText(note) ? `🔔 Alarm ${earlyText(note)} early` : '🔔 Alarm on') : '🔕 No alarm') + (note.emailEnabled && note.emailTo ? ` · ${MAIL_ICON_MARK} Email to ${note.emailTo}` : '');
         if (!isRecurring(note)) return `📅 ${formatOccurrence(base, true)}${endText(note, base)}${base.getTime() < Date.now() ? ' (passed)' : ''} · ${alarm}`;
         const next = [];
         let t = Date.now();

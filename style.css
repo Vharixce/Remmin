@@ -1613,6 +1613,7 @@ body.voice-dragging, body.voice-dragging * { cursor: grabbing !important; -webki
 }
 .link-btn:hover { color: var(--text); }
 .email-to { font-size: 12px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 260px; }
+.schedule-mail-icon { width: 15px; height: 15px; vertical-align: -3px; }
 .email-modal { width: 420px; }
 .email-help { font-size: 13px; color: var(--text-dim); line-height: 1.5; }
 .email-status {

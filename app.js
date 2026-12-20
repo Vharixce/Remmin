@@ -22773,28 +22773,36 @@ RemminStore.ready.then(async () => {
         $('piperManage').addEventListener('click', async () => {
             try {
                 const stored = await PiperTTS.stored();
-                const all = await PiperTTS.popularVoices();
-                const items = all.map((k) => ({
-                    label: `${k}${stored.includes(k) ? ' ✓ downloaded' : ''}`,
-                    icon: stored.includes(k) ? '🗑' : '⬇',
+                const popular = await PiperTTS.popularVoices();
+                // Downloaded voices first (with remove), then popular not-yet-downloaded (with download)
+                const downloaded = stored.map((k) => ({
+                    label: `${k}  ✓ downloaded`,
+                    icon: '🗑',
+                    danger: true,
                     run: async () => {
-                        if (stored.includes(k)) {
-                            await PiperTTS.remove(k);
-                            toast(`Removed ${k}`);
-                        } else {
-                            toast(`Downloading ${k}…`);
-                            await PiperTTS.download(k, (p) => {
-                                if (p && p.total) {
-                                    const pct = Math.round(p.loaded * 100 / p.total);
-                                    if (pct % 25 === 0) toast(`${k}: ${pct}%`);
-                                }
-                            });
-                            toast(`Downloaded ${k}`);
-                        }
+                        await PiperTTS.remove(k);
+                        toast(`Removed ${k}`);
                         fillPiperSettings();
                     }
                 }));
-                showMenu($('piperManage'), 'Piper voices (⬇ download / 🗑 remove)', items);
+                const available = popular.filter((k) => !stored.includes(k)).map((k) => ({
+                    label: k,
+                    icon: '⬇',
+                    run: async () => {
+                        toast(`Downloading ${k}…`);
+                        await PiperTTS.download(k, (p) => {
+                            if (p && p.total) {
+                                const pct = Math.round(p.loaded * 100 / p.total);
+                                if (pct % 25 === 0) toast(`${k}: ${pct}%`);
+                            }
+                        });
+                        toast(`Downloaded ${k}`);
+                        fillPiperSettings();
+                    }
+                }));
+                const items = [...downloaded, ...available];
+                if (!items.length) { toast('No Piper voices available'); return; }
+                showMenu($('piperManage'), downloaded.length ? '🗑 Remove downloaded / ⬇ Download more' : '⬇ Download Piper voices', items);
             } catch (err) {
                 toast(`Could not load voices: ${err.message}`);
             }

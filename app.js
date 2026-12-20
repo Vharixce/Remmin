@@ -19563,6 +19563,9 @@ RemminStore.ready.then(async () => {
     }
     function cbSetTool(tool) {
         cbEndEdit(true);
+        // the Marker works like the one in Text: a toggle. Choosing it while it is already on
+        // turns it off again (back to the Select tool) — via the button and via the M key.
+        if (tool === 'marker' && cb.tool === 'marker') tool = 'select';
         cb.tool = tool;
         cb.ptSel = new Set();
         cbUpdateToolbar();

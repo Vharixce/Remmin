@@ -39,6 +39,17 @@ Plain HTML/CSS/JS — no build step, no npm. Open `index.html` to run.
   the conversation language is irrelevant to the code language.
 - New UI strings go in English; translations are handled via the i18n system.
 
+### Icon rule (IMPORTANT — standing user instruction)
+- **Never use emojis as UI icons.** Every icon must be an inline SVG in the site's own
+  style, taking the existing icons as the example (the folder icon in `index.html`,
+  `EYE`/`EYE_OFF` in `app.js`):
+  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">…</svg>`
+  — Feather/Lucide-style line icons, 24×24 viewBox, size via `width`/`height`
+  attributes, colour follows the button text through `currentColor`.
+- Align SVG icons inside buttons with the `.tool-btn svg` rule in `style.css`.
+- This applies to every new icon from now on, in every file; when replacing an emoji
+  icon, keep the button's label text and behaviour unchanged.
+
 ### Transcribe (meeting recording)
 - Records in 2-minute pieces, transcribes per speaker (diarization).
 - OpenAI: `gpt-4o-transcribe-diarize` with voice references.

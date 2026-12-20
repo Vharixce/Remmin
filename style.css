@@ -865,6 +865,11 @@ html:not([lang="en"]) :is(.calendar-month, .calendar-day-title)::first-letter { 
     border-color: var(--primary);
 }
 
+/* button icons are inline SVG in the site style (24×24 viewBox, stroke="currentColor"), never emojis;
+   this keeps them aligned with the label text */
+.tool-btn svg { vertical-align: -2px; }
+#cbSnapBtn svg { margin-right: 5px; }
+
 .editor-body {
     display: flex;
     flex-direction: column;

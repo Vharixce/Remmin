@@ -2819,6 +2819,12 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
 .ctx-bar .image-tools[hidden], .ctx-bar .pick-actions[hidden], .ctx-bar [hidden] { display: none !important; }
 .ctx-bar .tool-btn.ctx-act { width: auto; min-width: 30px; padding: 0 8px; gap: 5px; white-space: nowrap; }
 .ctx-bar .ctx-txt { font-size: 12px; }
+.cb-ar-input {
+    width: 64px; padding: 3px 6px; font-size: 12px; text-align: center;
+    background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; outline: none;
+}
+.cb-ar-input:focus { border-color: var(--primary); }
+.cb-guide { stroke: #ff4d8d; pointer-events: none; }
 .ctx-bar .tool-btn.danger:hover, .ctx-bar .tool-btn.ctx-act.danger:hover { color: #f87171; border-color: #f87171; }
 .tool-btn.add-btn { width: auto; padding: 0 10px; white-space: nowrap; font-weight: 600; }
 .add-src[hidden] { display: none !important; }

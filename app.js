@@ -19028,7 +19028,9 @@ RemminStore.ready.then(async () => {
     const cbMarquee = $('cbMarquee');
     const CB_DEFAULT = { sticky: '#ffffa8', frame: '#f5f5f5', arrow: '#f5f5f5', shape: '#a8d3ff' };
     const cb = { items: [], view: { x: 40, y: 40, s: 1 }, tool: 'select', sel: new Set(), ptSel: new Set(), editing: null,
-        editStart: null, undo: [], redo: [], noteId: null, needFit: true };
+        editStart: null, undo: [], redo: [], noteId: null, needFit: true, guides: null };
+    // snapping while moving (default on; kept on this device): edges and centres snap to each other, with guide lines
+    const cbSnapOn = () => state.prefs.collageSnap !== false;
     const cbViews = new Map();
     const cbEls = new Map();
     let cbClipboard = null;
@@ -19159,6 +19161,61 @@ RemminStore.ready.then(async () => {
         }
         return { x: it.x, y: it.y, w: it.w, h: it.h };
     }
+    // the plain bounding box of items (no title offsets), for snapping
+    function cbSnapBox(items) {
+        let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+        items.forEach((it) => {
+            if (!it) return;
+            let r;
+            if (it.type === 'arrow') {
+                const [a, b] = cbArrowPoints(it);
+                r = { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) };
+            } else r = cbRect(it);
+            x1 = Math.min(x1, r.x); y1 = Math.min(y1, r.y);
+            x2 = Math.max(x2, r.x + r.w); y2 = Math.max(y2, r.y + r.h);
+        });
+        return x1 === Infinity ? null : { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
+    }
+    // snapping while moving: the edges and centre of the moving selection snap to the edges and centres
+    // of the other things. Returns the adjusted delta and the guide lines to draw (board units).
+    function cbSnapMove(act, dx, dy) {
+        const out = { dx, dy, guides: [] };
+        const b0 = act.b0;
+        if (!b0 || !cbSnapOn()) return out;
+        const tol = 6 / cb.view.s; // 6 screen pixels, in board units
+        const mx = [b0.x + dx, b0.x + b0.w / 2 + dx, b0.x + b0.w + dx];
+        const my = [b0.y + dy, b0.y + b0.h / 2 + dy, b0.y + b0.h + dy];
+        const moving = new Set(Object.keys(act.orig));
+        let bestX = null, bestY = null;
+        cb.items.forEach((it) => {
+            if (moving.has(it.id)) return;
+            const r = cbSnapBox([it]);
+            if (!r) return;
+            [r.x, r.x + r.w / 2, r.x + r.w].forEach((x) => {
+                mx.forEach((m) => {
+                    const d = x - m;
+                    if (Math.abs(d) <= tol && (!bestX || Math.abs(d) < Math.abs(bestX.d))) bestX = { d, at: x, t1: r.y, t2: r.y + r.h };
+                });
+            });
+            [r.y, r.y + r.h / 2, r.y + r.h].forEach((y) => {
+                my.forEach((m) => {
+                    const d = y - m;
+                    if (Math.abs(d) <= tol && (!bestY || Math.abs(d) < Math.abs(bestY.d))) bestY = { d, at: y, t1: r.x, t2: r.x + r.w };
+                });
+            });
+        });
+        if (bestX) out.dx += bestX.d;
+        if (bestY) out.dy += bestY.d;
+        if (bestX) {
+            const y1 = Math.min(b0.y + out.dy, bestX.t1), y2 = Math.max(b0.y + b0.h + out.dy, bestX.t2);
+            out.guides.push({ x1: bestX.at, y1, x2: bestX.at, y2 });
+        }
+        if (bestY) {
+            const x1 = Math.min(b0.x + out.dx, bestY.t1), x2 = Math.max(b0.x + b0.w + out.dx, bestY.t2);
+            out.guides.push({ x1, y1: bestY.at, x2, y2: bestY.at });
+        }
+        return out;
+    }
     function cbEndCenter(end) {
         const it = end && end.id ? cbById(end.id) : null;
         if (it) { const r = cbRect(it); return { x: r.x + r.w / 2, y: r.y + r.h / 2 }; }
@@ -19223,6 +19280,9 @@ RemminStore.ready.then(async () => {
                     `<path d="M${spot.x - 4 / s} ${spot.y}H${spot.x + 4 / s}M${spot.x} ${spot.y - 4 / s}V${spot.y + 4 / s}" stroke-width="${2 / s}"/>` +
                     `</g>` : '') +
                 '</g>';
+        });
+        (cb.guides || []).forEach((g) => {
+            out += `<line class="cb-guide" x1="${g.x1}" y1="${g.y1}" x2="${g.x2}" y2="${g.y2}" stroke-width="${1.5 / s}"/>`;
         });
         cbSvg.innerHTML = out;
     }
@@ -19336,6 +19396,7 @@ RemminStore.ready.then(async () => {
         $('cbRedo').disabled = !cb.redo.length;
         const none = !cb.sel.size;
         ['cbFront', 'cbBack', 'cbDup', 'cbDelete'].forEach((id) => { $(id).disabled = none; });
+        $('cbSnapBtn').classList.toggle('active', cbSnapOn());
         updateCbCtx();
     }
     function cbSetTool(tool) {
@@ -19699,6 +19760,37 @@ RemminStore.ready.then(async () => {
             remove: () => { cb.sel = new Set([it.id]); cbDelete(); }
         });
     }
+    // format an aspect ratio as a small whole ratio when possible: 1.777… → "16:9", 1.5 → "3:2"
+    function cbARTxt(ar) {
+        for (let d = 1; d <= 16; d++) {
+            const n = Math.round(ar * d);
+            if (n >= 1 && n <= 32 && Math.abs(ar - n / d) < 0.002) return `${n}:${d}`;
+        }
+        return String(Math.round(ar * 100) / 100);
+    }
+    // the aspect ratio of the selected frame: typed as 16:9, 16/9 or 1.78; empty or ∅ = no ratio (free scaling).
+    // With a ratio, scaling the frame keeps it; the width stays and the height follows right away.
+    function cbFrameARApply(clear) {
+        const it = cb.sel.size === 1 ? cbById([...cb.sel][0]) : null;
+        if (!it || it.type !== 'frame') return;
+        const raw = clear ? '' : $('cbFrameAR').value.trim();
+        let ar = null;
+        if (raw) {
+            const m = raw.match(/^(\d+(?:[.,]\d+)?)\s*[:/x×]\s*(\d+(?:[.,]\d+)?)$/) || raw.match(/^(\d+(?:[.,]\d+)?)$/);
+            const num = (s) => Number(String(s).replace(',', '.'));
+            ar = m ? (m[2] != null ? num(m[1]) / num(m[2]) : num(m[1])) : NaN;
+            if (!isFinite(ar) || ar <= 0.02 || ar > 50) {
+                toast('Type an aspect ratio like 16:9');
+                $('cbFrameAR').value = it.ar ? cbARTxt(it.ar) : '';
+                return;
+            }
+        }
+        if (ar === (it.ar || null)) { $('cbFrameAR').value = ar ? cbARTxt(ar) : ''; return; } // nothing changed
+        cbRecord();
+        if (ar) { it.ar = ar; it.h = Math.max(60, it.w / ar); } else delete it.ar;
+        cbSave();
+        cbRender();
+    }
     // the options of what is selected on the board (colours, text style, media options…), right above it
     var cbCtx = null;
     function updateCbCtx() {
@@ -19722,6 +19814,13 @@ RemminStore.ready.then(async () => {
         }
         if (cb.editing || items.some((it) => it.type === 'sticky' || it.type === 'text')) groups.push($('cbGroupFormat'));
         groups.push($('cbGroupArrange')); // the arrange buttons (front / back / duplicate / delete) show for every selected thing, also while typing
+        const oneFrame = items.length === 1 && items[0].type === 'frame' ? items[0] : null;
+        if (oneFrame) {
+            groups.push($('cbGroupFrame'));
+            const arInput = $('cbFrameAR');
+            if (document.activeElement !== arInput) arInput.value = oneFrame.ar ? cbARTxt(oneFrame.ar) : '';
+            $('cbFrameARClear').disabled = !oneFrame.ar;
+        }
         const one = items.length === 1 && isMedia(items[0]) ? items[0] : null;
         cbCtx.show({
             key: `${ids.join(',')}|${cb.editing || ''}|${one ? `${!!one.loop}|${(one.src || '').length}|${one.name || ''}` : ''}`,
@@ -20162,6 +20261,8 @@ RemminStore.ready.then(async () => {
             case 'cbUndo': cbUndoRedo(true); break;
             case 'cbRedo': cbUndoRedo(false); break;
             case 'cbDup': cbDuplicate(); break;
+            case 'cbSnapBtn': state.prefs.collageSnap = !cbSnapOn(); savePrefs(); cbUpdateToolbar(); break;
+            case 'cbFrameARClear': cbFrameARApply(true); break;
             case 'cbFront': cbOrder(true); break;
             case 'cbBack': cbOrder(false); break;
             case 'cbDelete': cbDelete(); break;
@@ -20174,7 +20275,9 @@ RemminStore.ready.then(async () => {
         cbAddImages(e.target.files);
         e.target.value = '';
     });
-    cbCtx = makeCtxBar($('collageToolbar'), [$('cbGroupColors'), $('cbGroupShape'), $('cbGroupFormat'), $('cbGroupArrange')]);
+    cbCtx = makeCtxBar($('collageToolbar'), [$('cbGroupColors'), $('cbGroupShape'), $('cbGroupFrame'), $('cbGroupFormat'), $('cbGroupArrange')]);
+    $('cbFrameAR').addEventListener('change', () => cbFrameARApply(false));
+    $('cbFrameAR').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } }); // (blur fires change)
     addMenu($('cbAddBtn'), {
         ok: () => !!noteById(cb.noteId),
         at: () => cbViewCenter(),
@@ -20526,7 +20629,8 @@ RemminStore.ready.then(async () => {
                 else orig.set(it.id, { x: it.x, y: it.y });
             });
             cbRender();
-            cbAct = { type: 'move', start: p, orig, moved: false, recorded: !!e.altKey, startItems, clickId: id };
+            cbAct = { type: 'move', start: p, orig, moved: false, recorded: !!e.altKey, startItems, clickId: id,
+                b0: cbSnapBox([...ids].map((i) => cbById(i))) };
             return;
         }
         // empty board (or inside a frame)
@@ -20568,13 +20672,16 @@ RemminStore.ready.then(async () => {
             if (!cbAct.moved && !far) return;
             if (!cbAct.recorded) { cb.undo.push(cbAct.startItems); cb.redo = []; cbAct.recorded = true; }
             cbAct.moved = true;
+            const snap = cbSnapMove(cbAct, dx, dy);
+            const mdx = snap.dx, mdy = snap.dy;
+            cb.guides = snap.guides.length ? snap.guides : null;
             cbAct.orig.forEach((o, id) => {
                 const it = cbById(id);
                 if (!it) return;
                 if (it.type === 'arrow') {
-                    if (!o.from.id) it.from = { x: o.from.x + dx, y: o.from.y + dy };
-                    if (!o.to.id) it.to = { x: o.to.x + dx, y: o.to.y + dy };
-                } else { it.x = o.x + dx; it.y = o.y + dy; }
+                    if (!o.from.id) it.from = { x: o.from.x + mdx, y: o.from.y + mdy };
+                    if (!o.to.id) it.to = { x: o.to.x + mdx, y: o.to.y + mdy };
+                } else { it.x = o.x + mdx; it.y = o.y + mdy; }
             });
             cbRender();
         } else if (cbAct.type === 'groupscale') {
@@ -20603,6 +20710,13 @@ RemminStore.ready.then(async () => {
             if (!cbAct.recorded) { cbRecord(); cbAct.recorded = true; }
             it.w = Math.max(it.type === 'ink' ? 6 : 40, cbAct.w + dx);
             if (it.type === 'ink') it.h = it.w * cbAct.ratio;
+            else if (it.type === 'frame' && it.ar) {
+                // locked aspect ratio: the dominant drag direction drives, the other side follows
+                if (Math.abs(dy) / Math.max(1, cbAct.h) > Math.abs(dx) / Math.max(1, cbAct.w)) {
+                    it.h = Math.max(60, cbAct.h + dy);
+                    it.w = Math.max(40, it.h * it.ar);
+                } else it.h = Math.max(60, it.w / it.ar);
+            }
             else if (it.type === 'image' || it.type === 'video' || e.shiftKey) it.h = Math.max(20, it.w * cbAct.ratio);
             else if (it.type !== 'text') it.h = Math.max(it.type === 'frame' ? 60 : 40, cbAct.h + dy);
             else if (it.box) it.h = Math.max(32, (it.h || cbAct.h) + 0 * dy, cbAct.h + dy);
@@ -20688,6 +20802,8 @@ RemminStore.ready.then(async () => {
         if (!cbAct) return;
         const act = cbAct;
         cbAct = null;
+        const hadGuides = !!cb.guides;
+        cb.guides = null; // the snap guide lines only show while moving
         cbBoard.classList.remove('panning');
         cbMarquee.hidden = true;
         if (act.type === 'ink') { cbInkFinish(act); return; }
@@ -20745,6 +20861,7 @@ RemminStore.ready.then(async () => {
                 cbDouble(e, p);
             } else cbLastTap = { t: now, x: e.clientX, y: e.clientY };
         } else cbLastTap = null;
+        if (hadGuides) cbRenderArrows(); // (take the snap guide lines away again)
     }
     cbBoard.addEventListener('pointerup', cbPointerEnd);
     cbBoard.addEventListener('pointercancel', cbPointerEnd);

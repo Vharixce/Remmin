@@ -296,6 +296,7 @@
                             <button class="tool-btn" type="button" data-cb-tool="frame" title="Frame (F) – click, or drag to choose its size. Things inside move with it">▭ Frame</button>
                             <button class="tool-btn" type="button" data-cb-tool="shape" title="Shape (S) – click, or drag to draw. Click a point to select it (Shift = multiple); with two neighbouring points selected, click + to add a point between them. Drag points to change the form, double-click an edge to add a point, right-click a point to remove it or to add/remove its curve gizmo">⬠ Shape</button>
                             <button class="tool-btn" type="button" data-cb-tool="arrow" title="Arrow (A) – drag from one thing to another">↗ Arrow</button>
+                            <button class="tool-btn active" type="button" id="cbSnapBtn" title="Snapping: while moving, things snap to the edges and centres of other things (the guide lines show where). Click to turn snapping off">🧲 Snapping</button>
                             <button class="tool-btn add-btn" type="button" id="cbAddBtn" title="Add a picture, GIF, video or audio (you can also paste or drop them on the board)">+ Add</button>
                             <button class="tool-btn add-btn copy-btn" type="button" id="cbCopyBtn" title="Copy what is selected (Ctrl+C): sticky notes, texts, pictures… or the text you selected">⧉ Copy</button>
                             <button class="tool-btn add-btn paste-btn" type="button" id="cbPasteBtn" title="Paste (Ctrl+V)">📋 Paste</button>
@@ -308,6 +309,10 @@
                             <span class="ctx-group" id="cbGroupShape">
                             <input type="range" id="cbShapeOpacity" min="5" max="100" value="100" title="Opacity of the shape (lower = more transparent)">
                             <span class="step-value" id="cbShapeOpacityLabel">100%</span>
+                            </span>
+                            <span class="ctx-group" id="cbGroupFrame">
+                            <input type="text" id="cbFrameAR" class="cb-ar-input" placeholder="16:9" title="Aspect ratio of this frame: type e.g. 16:9 (or 1.78) and press Enter – scaling then keeps that ratio. Empty = scale freely" aria-label="Aspect ratio of the frame">
+                            <button class="tool-btn" type="button" id="cbFrameARClear" title="No aspect ratio: scale this frame freely">∅</button>
                             </span>
                             <span class="ctx-group" id="cbGroupFormat">
                             <button class="tool-btn heading-btn" type="button" id="cbHeading" title="Heading">Heading</button>

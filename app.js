@@ -19331,7 +19331,7 @@ RemminStore.ready.then(async () => {
         $('cbUndo').disabled = !cb.undo.length;
         $('cbRedo').disabled = !cb.redo.length;
         const none = !cb.sel.size;
-        ['cbFront', 'cbBack', 'cbDelete'].forEach((id) => { $(id).disabled = none; });
+        ['cbFront', 'cbBack', 'cbDup', 'cbDelete'].forEach((id) => { $(id).disabled = none; });
         updateCbCtx();
     }
     function cbSetTool(tool) {
@@ -19717,7 +19717,7 @@ RemminStore.ready.then(async () => {
             $('cbShapeOpacityLabel').textContent = `${op}%`;
         }
         if (cb.editing || items.some((it) => it.type === 'sticky' || it.type === 'text')) groups.push($('cbGroupFormat'));
-        if (!cb.editing) groups.push($('cbGroupArrange'));
+        groups.push($('cbGroupArrange')); // the arrange buttons (front / back / duplicate / delete) show for every selected thing, also while typing
         const one = items.length === 1 && isMedia(items[0]) ? items[0] : null;
         cbCtx.show({
             key: `${ids.join(',')}|${cb.editing || ''}|${one ? `${!!one.loop}|${(one.src || '').length}|${one.name || ''}` : ''}`,

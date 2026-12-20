@@ -19023,7 +19023,7 @@ RemminStore.ready.then(async () => {
     const cbSvg = $('cbArrows');
     const cbMarquee = $('cbMarquee');
     const CB_DEFAULT = { sticky: '#ffffa8', frame: '#f5f5f5', arrow: '#f5f5f5', shape: '#a8d3ff' };
-    const cb = { items: [], view: { x: 40, y: 40, s: 1 }, tool: 'select', sel: new Set(), editing: null,
+    const cb = { items: [], view: { x: 40, y: 40, s: 1 }, tool: 'select', sel: new Set(), ptSel: new Set(), editing: null,
         editStart: null, undo: [], redo: [], noteId: null, needFit: true };
     const cbViews = new Map();
     const cbEls = new Map();
@@ -19049,6 +19049,7 @@ RemminStore.ready.then(async () => {
         cb.noteId = note ? note.id : null;
         cb.items = note && note.collage && Array.isArray(note.collage.items) ? cbClone(note.collage.items) : [];
         cb.sel = new Set();
+        cb.ptSel = new Set();
         cb.undo = []; cb.redo = [];
         cbEls.forEach((el) => el.remove());
         cbEls.clear();
@@ -19193,21 +19194,30 @@ RemminStore.ready.then(async () => {
                     `<circle class="cb-arrow-end" data-end="to" cx="${p2.x}" cy="${p2.y}" r="${7 / s}" stroke-width="${2 / s}"/>` : '') +
                 '</g>';
         });
-        // shapes: a filled polygon; when it is the only selection, its points (and curve handles) show
+        // shapes: a filled polygon. Its points always show (small); when the shape is the only selection they grow,
+        // selected points change colour, and two selected neighbouring points get a + to add a point between them.
         cb.items.forEach((it) => {
             if (it.type !== 'shape') return;
             const pts = cbShapePts(it);
             const sel = cb.sel.has(it.id), single = sel && cb.sel.size === 1;
             const op = it.opacity == null ? 1 : Math.max(0, Math.min(1, it.opacity));
+            const spot = single ? cbShapeAddSpot(it) : null;
             out += `<g data-shape="${it.id}" class="cb-shape${sel ? ' cb-sel' : ''}">` +
                 `<path class="cb-shape-fill" d="${cbShapePathD(pts)}" fill="${escapeHtml(it.color || CB_DEFAULT.shape)}" fill-opacity="${op}"/>` +
                 (single ? pts.map((p, i) =>
                     (p.h1 ? `<line class="cb-shape-hline" stroke-width="${1.5 / s}" x1="${p.x}" y1="${p.y}" x2="${p.h1.x}" y2="${p.h1.y}"/>` +
                         `<circle class="cb-shape-h" data-shape="${it.id}" data-pt="${i}" data-h="h1" cx="${p.h1.x}" cy="${p.h1.y}" r="${5 / s}" stroke-width="${1.5 / s}"/>` : '') +
                     (p.h2 ? `<line class="cb-shape-hline" stroke-width="${1.5 / s}" x1="${p.x}" y1="${p.y}" x2="${p.h2.x}" y2="${p.h2.y}"/>` +
-                        `<circle class="cb-shape-h" data-shape="${it.id}" data-pt="${i}" data-h="h2" cx="${p.h2.x}" cy="${p.h2.y}" r="${5 / s}" stroke-width="${1.5 / s}"/>` : '') +
-                    `<circle class="cb-shape-pt" data-shape="${it.id}" data-pt="${i}" cx="${p.x}" cy="${p.y}" r="${7 / s}" stroke-width="${2 / s}"/>`
-                ).join('') : '') +
+                        `<circle class="cb-shape-h" data-shape="${it.id}" data-pt="${i}" data-h="h2" cx="${p.h2.x}" cy="${p.h2.y}" r="${5 / s}" stroke-width="${1.5 / s}"/>` : '')).join('') : '') +
+                pts.map((p, i) => {
+                    const on = single && cb.ptSel.has(i);
+                    const r = (on ? 7 : single ? 6 : 3.5) / s;
+                    return `<circle class="cb-shape-pt${single ? ' cb-pt-act' : ''}${on ? ' cb-pt-on' : ''}" data-shape="${it.id}" data-pt="${i}" cx="${p.x}" cy="${p.y}" r="${r}" stroke-width="${(on ? 2 : 1.5) / s}"/>`;
+                }).join('') +
+                (spot ? `<g class="cb-shape-add" data-shape="${it.id}">` +
+                    `<circle cx="${spot.x}" cy="${spot.y}" r="${9 / s}" stroke-width="${2 / s}"/>` +
+                    `<path d="M${spot.x - 4 / s} ${spot.y}H${spot.x + 4 / s}M${spot.x} ${spot.y - 4 / s}V${spot.y + 4 / s}" stroke-width="${2 / s}"/>` +
+                    `</g>` : '') +
                 '</g>';
         });
         cbSvg.innerHTML = out;
@@ -19327,6 +19337,7 @@ RemminStore.ready.then(async () => {
     function cbSetTool(tool) {
         cbEndEdit(true);
         cb.tool = tool;
+        cb.ptSel = new Set();
         cbUpdateToolbar();
     }
 
@@ -19456,7 +19467,7 @@ RemminStore.ready.then(async () => {
     function cbAdd(item, select = true) {
         item.id = uid();
         cb.items.push(item);
-        if (select) cb.sel = new Set([item.id]);
+        if (select) { cb.sel = new Set([item.id]); cb.ptSel = new Set(); }
         return item;
     }
     function cbViewCenter() {
@@ -19507,26 +19518,57 @@ RemminStore.ready.then(async () => {
         return cbAdd({ type: 'shape', x, y, w, h, vw: w, vh: h, color: cbColorPref('shape'),
             pts: [{ x: 0, y: 0 }, { x: w, y: 0 }, { x: w, y: h }, { x: 0, y: h }] });
     }
-    // double-click on an edge: add a point there (like in vector programs)
-    function cbShapeInsert(it, p) {
+    // add a point on the edge nearest to p (double-click an edge, or the + between two selected points).
+    // With seg given, the point goes on that segment exactly at p (the + sits on the curve).
+    // Returns the index of the new point, or -1 when p was not on an edge.
+    function cbShapeInsert(it, p, seg) {
         const pts = cbShapePts(it), n = pts.length;
-        if (n < 2) return;
+        if (n < 2) return -1;
         let best = null;
-        for (let i = 0; i < n; i++) {
-            const a = pts[i], b = pts[(i + 1) % n];
-            const dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy || 1;
-            const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2));
-            const qx = a.x + dx * t, qy = a.y + dy * t;
-            const d = Math.hypot(p.x - qx, p.y - qy);
-            if (!best || d < best.d) best = { d, i, qx, qy };
+        if (Number.isInteger(seg) && seg >= 0 && seg < n) {
+            best = { i: seg, qx: p.x, qy: p.y };
+        } else {
+            for (let i = 0; i < n; i++) {
+                const a = pts[i], b = pts[(i + 1) % n];
+                const dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy || 1;
+                const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2));
+                const qx = a.x + dx * t, qy = a.y + dy * t;
+                const d = Math.hypot(p.x - qx, p.y - qy);
+                if (!best || d < best.d) best = { d, i, qx, qy };
+            }
+            if (!best || best.d > 30 / cb.view.s) return -1; // only on an edge
         }
-        if (!best || best.d > 30 / cb.view.s) return; // only on an edge
         cbRecord();
         const sx = (it.vw || it.w) / Math.max(1, it.w), sy = (it.vh || it.h) / Math.max(1, it.h);
         it.pts.splice(best.i + 1, 0, { x: (best.qx - it.x) * sx, y: (best.qy - it.y) * sy });
         cb.sel = new Set([it.id]);
+        cb.ptSel = new Set([best.i + 1]);
         cbRender();
         cbSave();
+        return best.i + 1;
+    }
+    // the midpoint of the segment between the two selected points (where the + button goes), or null.
+    // Only for two neighbouring points; for a curved segment the midpoint lies on the curve.
+    function cbShapeAddSpot(it) {
+        if (cb.sel.size !== 1 || !cb.sel.has(it.id) || cb.ptSel.size !== 2) return null;
+        const pts = cbShapePts(it), n = pts.length;
+        const idxs = [...cb.ptSel].sort((a, b) => a - b);
+        if (idxs[1] >= n) return null;
+        let i = idxs[0], j = idxs[1];
+        if (j !== i + 1 && !(i === 0 && j === n - 1)) return null; // only neighbouring points
+        if (i === 0 && j === n - 1) { const t = i; i = j; j = t; } // the closing segment runs last → first
+        const a = pts[i], b = pts[j], c1 = a.h2 || a, c2 = b.h1 || b;
+        return { x: (a.x + 3 * c1.x + 3 * c2.x + b.x) / 8, y: (a.y + 3 * c1.y + 3 * c2.y + b.y) / 8, seg: i };
+    }
+    // right-click a thing on the board: the arrange actions (also in the toolbar)
+    function cbItemMenuActions(it) {
+        const pick = () => { cb.sel = new Set([it.id]); cb.ptSel = new Set(); };
+        return [
+            { label: 'Bring to front', icon: '⤒', run: () => { pick(); cbOrder(true); } },
+            { label: 'Send to back', icon: '⤓', run: () => { pick(); cbOrder(false); } },
+            { label: 'Duplicate', icon: '⧉', run: () => { pick(); cbDuplicate(); } },
+            { label: 'Delete', icon: '🗑', danger: true, run: () => { pick(); cbDelete(); } }
+        ];
     }
     // right-click a point of a shape: remove it, or give it curve handles (a gizmo to drag)
     function cbShapePointActions(it, i) {
@@ -19540,7 +19582,7 @@ RemminStore.ready.then(async () => {
             cbSave();
         } });
         const curved = !!(pt.h1 || pt.h2);
-        acts.push({ label: curved ? 'Remove curve handles' : 'Curve handles (drag the gizmo)', icon: '〰', run: () => {
+        acts.push({ label: curved ? 'Remove gizmo (curve handles)' : 'Add gizmo (curve handles)', icon: '〰', run: () => {
             cbRecord();
             if (curved) { delete pt.h1; delete pt.h2; }
             else {
@@ -20205,6 +20247,7 @@ RemminStore.ready.then(async () => {
         const copies = cbCopies(cb.items.filter((it) => ids.has(it.id)), 24, 24);
         cb.items.push(...copies);
         cb.sel = new Set(copies.map((c) => c.id));
+        cb.ptSel = new Set();
         cbRender();
         cbSave();
     }
@@ -20222,6 +20265,7 @@ RemminStore.ready.then(async () => {
         });
         cb.items = cb.items.filter((it) => !gone.has(it.id));
         cb.sel = new Set();
+        cb.ptSel = new Set();
         cbRender();
         cbSave();
     }
@@ -20242,6 +20286,7 @@ RemminStore.ready.then(async () => {
         const copies = cbCopies(list, p.x - (b.x + b.w / 2), p.y - (b.y + b.h / 2));
         cb.items.push(...copies);
         cb.sel = new Set(copies.map((c) => c.id));
+        cb.ptSel = new Set();
         cbRender();
         cbSave();
     }
@@ -20399,14 +20444,28 @@ RemminStore.ready.then(async () => {
             cbAct = { type: 'arrowend', id, which: end.dataset.end, recorded: false };
             return;
         }
+        const addSpot = e.target.closest('.cb-shape-add');
+        if (addSpot) {
+            const it = cbById(addSpot.dataset.shape);
+            const spot = it && cbShapeAddSpot(it);
+            if (it && spot) cbShapeInsert(it, spot, spot.seg); // adds the point between the two selected points and selects it
+            return;
+        }
         const spt = e.target.closest('.cb-shape-pt');
         if (spt) {
-            cbAct = { type: 'shapept', id: spt.dataset.shape, i: Number(spt.dataset.pt), recorded: false };
+            const sid = spt.dataset.shape, i = Number(spt.dataset.pt);
+            // select the point: a plain click selects just it, Shift adds it to / removes it from the selection
+            if (cb.sel.size !== 1 || !cb.sel.has(sid)) { cb.sel = new Set([sid]); cb.ptSel = new Set(); }
+            if (e.shiftKey) {
+                if (cb.ptSel.has(i)) cb.ptSel.delete(i); else cb.ptSel.add(i);
+            } else if (!(cb.ptSel.size === 1 && cb.ptSel.has(i))) cb.ptSel = new Set([i]);
+            cbAct = { type: 'shapept', id: sid, i, recorded: false, moved: false };
+            cbRender();
             return;
         }
         const shz = e.target.closest('.cb-shape-h');
         if (shz) {
-            cbAct = { type: 'shapeh', id: shz.dataset.shape, i: Number(shz.dataset.pt), which: shz.dataset.h, recorded: false };
+            cbAct = { type: 'shapeh', id: shz.dataset.shape, i: Number(shz.dataset.pt), which: shz.dataset.h, recorded: false, moved: false };
             return;
         }
         if (e.target.closest('.cb-group-handle')) {
@@ -20434,6 +20493,7 @@ RemminStore.ready.then(async () => {
         const onFrameBody = itemEl && itemEl.classList.contains('cb-frame') && !e.target.closest('.cb-frame-title');
         const id = arrowG ? arrowG.dataset.arrow : shapeG ? shapeG.dataset.shape : (itemEl && !onFrameBody ? itemEl.dataset.id : null);
         if (id) {
+            cb.ptSel = new Set(); // clicking a thing clears the point selection
             if (e.shiftKey) {
                 if (cb.sel.has(id)) cb.sel.delete(id); else cb.sel.add(id);
                 cbRender();
@@ -20462,7 +20522,7 @@ RemminStore.ready.then(async () => {
         // empty board (or inside a frame)
         if (e.pointerType === 'touch') { cbStartPan(e); cbAct.tapFrame = onFrameBody ? itemEl.dataset.id : null; return; }
         cbAct = { type: 'marquee', start: p, base: e.shiftKey ? new Set(cb.sel) : new Set(), frame: onFrameBody ? itemEl.dataset.id : null, moved: false };
-        if (!e.shiftKey && cb.sel.size) { cb.sel = new Set(); cbRender(); }
+        if (!e.shiftKey && (cb.sel.size || cb.ptSel.size)) { cb.sel = new Set(); cb.ptSel = new Set(); cbRender(); }
     });
 
     cbBoard.addEventListener('pointermove', (e) => {
@@ -20564,7 +20624,9 @@ RemminStore.ready.then(async () => {
             const it = cbById(cbAct.id);
             const pt = it && it.pts && it.pts[cbAct.i];
             if (!pt) return;
+            if (!cbAct.moved && !far) return; // a click selects the point; only a real drag moves it
             if (!cbAct.recorded) { cbRecord(); cbAct.recorded = true; }
+            cbAct.moved = true;
             const rx = (p.x - it.x) * (it.vw || it.w) / Math.max(1, it.w);
             const ry = (p.y - it.y) * (it.vh || it.h) / Math.max(1, it.h);
             if (cbAct.type === 'shapept') { pt.x = rx; pt.y = ry; }
@@ -20662,7 +20724,7 @@ RemminStore.ready.then(async () => {
             if (!act.moved) {
                 tapped = true;
                 if (act.tapFrame) { cb.sel = new Set([act.tapFrame]); cbRender(); }
-                else if (cb.sel.size) { cb.sel = new Set(); cbRender(); }
+                else if (cb.sel.size || cb.ptSel.size) { cb.sel = new Set(); cb.ptSel = new Set(); cbRender(); }
             }
         }
         // a double click / double tap
@@ -20722,12 +20784,29 @@ RemminStore.ready.then(async () => {
             const i = Number(spt.dataset.pt);
             if (it && it.type === 'shape' && it.pts && it.pts[i]) {
                 cb.sel = new Set([it.id]);
+                cb.ptSel = new Set([i]);
                 cbRender();
                 menuAt(e.clientX, e.clientY, 'Point', cbShapePointActions(it, i));
             }
             return;
         }
-        if (!cb.editing) e.preventDefault();
+        if (!cb.editing) {
+            // right-click on a note, shape, frame, line or arrow: layer order, duplicate and delete
+            const itemEl = e.target.closest && e.target.closest('.cb-item');
+            const shapeG = e.target.closest && e.target.closest('[data-shape]');
+            const arrowG = e.target.closest && e.target.closest('[data-arrow]');
+            const id = shapeG ? shapeG.dataset.shape : arrowG ? arrowG.dataset.arrow : itemEl && itemEl.dataset.id;
+            const it = id && cbById(id);
+            if (it && !['image', 'video', 'audio'].includes(it.type)) { // those have their own menu on right-mouse-down
+                e.preventDefault();
+                if (!cb.sel.has(id)) { cb.sel = new Set([id]); cb.ptSel = new Set(); }
+                cbRender();
+                const title = { shape: 'Shape', frame: 'Frame', ink: 'Line', arrow: 'Arrow' }[it.type] || 'Note';
+                menuAt(e.clientX, e.clientY, title, cbItemMenuActions(it));
+                return;
+            }
+            e.preventDefault();
+        }
     });
 
     // drop pictures on the board
@@ -20765,7 +20844,7 @@ RemminStore.ready.then(async () => {
         if (mod && !e.altKey && k === 'z') { e.preventDefault(); cbUndoRedo(!e.shiftKey); return; }
         if (mod && !e.altKey && k === 'y') { e.preventDefault(); cbUndoRedo(false); return; }
         if (mod && k === 'd') { e.preventDefault(); cbDuplicate(); return; }
-        if (mod && k === 'a') { e.preventDefault(); cb.sel = new Set(cb.items.map((i) => i.id)); cbRender(); return; }
+        if (mod && k === 'a') { e.preventDefault(); cb.sel = new Set(cb.items.map((i) => i.id)); cb.ptSel = new Set(); cbRender(); return; }
         if (mod && (e.key === '=' || e.key === '+')) { e.preventDefault(); cbZoomAt(cbBoard.clientWidth / 2, cbBoard.clientHeight / 2, 1.25); return; }
         if (mod && e.key === '-') { e.preventDefault(); cbZoomAt(cbBoard.clientWidth / 2, cbBoard.clientHeight / 2, 0.8); return; }
         if (mod || e.altKey) return;

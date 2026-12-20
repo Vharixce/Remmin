@@ -2291,7 +2291,12 @@ body.touch-dragging, body.touch-dragging * { -webkit-user-select: none !importan
    The fill keeps its true colour when selected (no glow: that would tint semi-transparent fills) — the points mark the selection. */
 .cb-shape-fill { pointer-events: none; }
 .collage-board[data-tool="select"] .cb-shape-fill { pointer-events: all; cursor: move; }
-.cb-shape-pt { fill: #fff; stroke: var(--primary); pointer-events: all; cursor: move; }
+.cb-shape-pt { fill: #fff; stroke: var(--text-dim); pointer-events: all; }
+.collage-board[data-tool="select"] .cb-shape-pt { cursor: move; }
+.cb-shape-pt.cb-pt-act { stroke: var(--primary); }
+.cb-shape-pt.cb-pt-on { fill: var(--primary); stroke: #fff; }
+.cb-shape-add circle { fill: var(--primary); stroke: #fff; pointer-events: all; cursor: pointer; }
+.cb-shape-add path { stroke: #fff; fill: none; pointer-events: none; }
 .cb-shape-h { fill: var(--primary); stroke: #fff; pointer-events: all; cursor: move; }
 .cb-shape-hline { stroke: var(--primary); pointer-events: none; }
 /* the colour wheel of a shape (in the colour menu) */

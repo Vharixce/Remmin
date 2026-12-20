@@ -6617,22 +6617,24 @@ RemminStore.ready.then(async () => {
 
     /* ---- Collage: the whole board as a picture, or as a PDF of one page ----
      * Everything is drawn again on a canvas; the text is taken over word by word from where it is on the board. */
-    async function collageCanvas() {
+    async function collageCanvas(only) {
         cbEndEdit(true);
         cbRender();
-        if (!cb.items.length) return null;
+        const items = only ? cb.items.filter((it) => only.has(it.id)) : cb.items; // (only: download just the selection)
+        if (!items.length) return null;
         const TITLE = 20, PAD = 40; // TITLE: the size of the titles of frames, pictures and videos (on the board they keep their size on screen)
         const origin = cbWorld.getBoundingClientRect(), s = cb.view.s;
         const onBoard = (r) => ({ x: (r.left - origin.left) / s, y: (r.top - origin.top) / s, w: r.width / s, h: r.height / s });
         const css = getComputedStyle(cbBoard), bodyFont = css.fontFamily, textColor = getComputedStyle(document.body).color;
         const titleFont = `600 ${TITLE}px ${bodyFont}`;
-        const titleOf = (it) => (it.type === 'frame' ? it.title || I18N.tr('Frame') : it.type === 'image' ? it.title || '' : it.type === 'video' ? `▶ ${it.title || I18N.tr('Video')}` : '');
+        const titleOf = (it) => (it.type === 'frame' ? (it.title && it.title !== 'Frame' && it.title !== I18N.tr('Frame') ? it.title : '') // (a nameless frame keeps its default title out of the export)
+            : it.type === 'image' ? it.title || '' : it.type === 'video' ? `▶ ${it.title || I18N.tr('Video')}` : '');
         // the size of the board, with the titles above things
         const ruler = document.createElement('canvas').getContext('2d');
         ruler.font = titleFont;
         let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
         const grow = (x, y, w, h) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x + w); y1 = Math.max(y1, y + h); };
-        cb.items.forEach((it) => {
+        items.forEach((it) => {
             if (it.type === 'arrow') { cbArrowPoints(it).forEach((p) => grow(p.x - 8, p.y - 8, 16, 16)); return; }
             const r = cbRect(it), t = titleOf(it);
             grow(r.x, r.y, r.w, r.h || 44);
@@ -6715,7 +6717,7 @@ RemminStore.ready.then(async () => {
 
         // from back to front, as on the board: frames, arrows and shapes (the SVG layer), the rest
         const layer = (it) => (it.type === 'frame' ? 0 : it.type === 'arrow' || it.type === 'shape' ? 1 : 2);
-        for (const it of cb.items.map((x, i) => [x, i]).sort(([p, i], [q, j]) => layer(p) - layer(q) || i - j).map(([x]) => x)) {
+        for (const it of items.map((x, i) => [x, i]).sort(([p, i], [q, j]) => layer(p) - layer(q) || i - j).map(([x]) => x)) {
             if (it.type === 'arrow') {
                 const [p1, p2] = cbArrowPoints(it), len = Math.hypot(p2.x - p1.x, p2.y - p1.y) || 1;
                 const ux = (p2.x - p1.x) / len, uy = (p2.y - p1.y) / len, hl = Math.min(16, len * 0.6), hw = hl * 0.55, bx = p2.x - ux * hl, by = p2.y - uy * hl;
@@ -6800,8 +6802,9 @@ RemminStore.ready.then(async () => {
     }
     $('cbDownload').addEventListener('click', (e) => {
         if (!exportNote()) return;
-        const save = (ext, make) => () => exportFile(`${exportName('collage')}.${ext}`, async () => { const r = await collageCanvas(); return r && make(r); });
-        showMenu(e.currentTarget, 'Download this collage', [
+        const only = cb.sel.size ? new Set(cbExpanded(cb.sel)) : null; // (a selected frame comes with the things inside it)
+        const save = (ext, make) => () => exportFile(`${exportName('collage')}.${ext}`, async () => { const r = await collageCanvas(only); return r && make(r); });
+        showMenu(e.currentTarget, only ? 'Download the selection' : 'Download this collage', [
             { label: 'Picture (.png)', icon: '🖼', run: save('png', (r) => canvasBlob(r.canvas, 'image/png')) },
             { label: 'PDF (one page)', icon: '📄', run: save('pdf', picturePdf) }
         ]);
@@ -19031,6 +19034,11 @@ RemminStore.ready.then(async () => {
         editStart: null, undo: [], redo: [], noteId: null, needFit: true, guides: null };
     // snapping while moving (default on; kept on this device): edges and centres snap to each other, with guide lines
     const cbSnapOn = () => state.prefs.collageSnap !== false;
+    // the snap distance in screen pixels (right-click the Snapping button to change it; default 10)
+    const cbSnapTol = () => {
+        const px = Number(state.prefs.collageSnapPx);
+        return (isFinite(px) && px > 0 ? Math.min(px, 200) : 10) / cb.view.s;
+    };
     const cbViews = new Map();
     const cbEls = new Map();
     let cbClipboard = null;
@@ -19182,7 +19190,7 @@ RemminStore.ready.then(async () => {
         const out = { dx, dy, guides: [] };
         const b0 = act.b0;
         if (!b0 || !cbSnapOn()) return out;
-        const tol = 6 / cb.view.s; // 6 screen pixels, in board units
+        const tol = cbSnapTol();
         const mx = [b0.x + dx, b0.x + b0.w / 2 + dx, b0.x + b0.w + dx];
         const my = [b0.y + dy, b0.y + b0.h / 2 + dy, b0.y + b0.h + dy];
         const moving = new Set(Object.keys(act.orig));
@@ -19214,6 +19222,38 @@ RemminStore.ready.then(async () => {
             const x1 = Math.min(b0.x + out.dx, bestY.t1), x2 = Math.max(b0.x + b0.w + out.dx, bestY.t2);
             out.guides.push({ x1, y1: bestY.at, x2, y2: bestY.at });
         }
+        return out;
+    }
+    // snapping while resizing: the right and bottom edge snap to the edges and centres of the other things.
+    // lockHW: the locked height-per-width ratio (frame aspect ratio, image/video ratio…), or null for free scaling.
+    function cbSnapResize(it, w, h, lockHW, minW, minH) {
+        const out = { w, h, guides: [] };
+        if (!cbSnapOn()) return out;
+        const tol = cbSnapTol();
+        let bestX = null, bestY = null;
+        cb.items.forEach((o) => {
+            if (o.id === it.id) return;
+            const r = cbSnapBox([o]);
+            if (!r) return;
+            [r.x, r.x + r.w / 2, r.x + r.w].forEach((x) => {
+                const d = x - (it.x + out.w);
+                if (Math.abs(d) <= tol && (!bestX || Math.abs(d) < Math.abs(bestX.d))) bestX = { d, at: x, t1: r.y, t2: r.y + r.h };
+            });
+            [r.y, r.y + r.h / 2, r.y + r.h].forEach((y) => {
+                const d = y - (it.y + out.h);
+                if (Math.abs(d) <= tol && (!bestY || Math.abs(d) < Math.abs(bestY.d))) bestY = { d, at: y, t1: r.x, t2: r.x + r.w };
+            });
+        });
+        if (lockHW) {
+            // ratio locked: snap one side, the other follows the ratio
+            if (bestX && (!bestY || Math.abs(bestX.d) <= Math.abs(bestY.d))) { out.w = Math.max(minW, out.w + bestX.d); out.h = Math.max(minH, out.w * lockHW); bestY = null; }
+            else if (bestY) { out.h = Math.max(minH, out.h + bestY.d); out.w = Math.max(minW, out.h / lockHW); bestX = null; }
+        } else {
+            if (bestX) out.w = Math.max(minW, out.w + bestX.d);
+            if (bestY) out.h = Math.max(minH, out.h + bestY.d);
+        }
+        if (bestX) out.guides.push({ x1: bestX.at, y1: Math.min(it.y, bestX.t1), x2: bestX.at, y2: Math.max(it.y + out.h, bestX.t2) });
+        if (bestY) out.guides.push({ x1: Math.min(it.x, bestY.t1), y1: bestY.at, x2: Math.max(it.x + out.w, bestY.t2), y2: bestY.at });
         return out;
     }
     function cbEndCenter(end) {
@@ -19791,6 +19831,47 @@ RemminStore.ready.then(async () => {
         cbSave();
         cbRender();
     }
+    // align: move the FIRST selected thing so it lines up with the LAST selected one (Shift-click selects in order)
+    function cbAlignItems(mode) {
+        const ids = [...cb.sel];
+        if (ids.length < 2) return;
+        const a = cbById(ids[0]), b = cbById(ids[ids.length - 1]);
+        if (!a || !b || a === b) return;
+        const ra = cbSnapBox([a]), rb = cbSnapBox([b]);
+        if (!ra || !rb) return;
+        let dx = 0, dy = 0;
+        if (mode === 'center') { dx = rb.x + rb.w / 2 - ra.x - ra.w / 2; dy = rb.y + rb.h / 2 - ra.y - ra.h / 2; }
+        else if (mode === 'left') dx = rb.x - ra.x;
+        else if (mode === 'right') dx = rb.x + rb.w - ra.x - ra.w;
+        else if (mode === 'hcenter') dx = rb.x + rb.w / 2 - ra.x - ra.w / 2;
+        else if (mode === 'top') dy = rb.y - ra.y;
+        else if (mode === 'bottom') dy = rb.y + rb.h - ra.y - ra.h;
+        else if (mode === 'vcenter') dy = rb.y + rb.h / 2 - ra.y - ra.h / 2;
+        if (!dx && !dy) return;
+        cbRecord();
+        // a frame takes the things inside it along (like moving does)
+        cbExpanded(new Set([a.id])).forEach((id) => {
+            const it = cbById(id);
+            if (!it) return;
+            if (it.type === 'arrow') {
+                if (!it.from.id) it.from = { x: it.from.x + dx, y: it.from.y + dy };
+                if (!it.to.id) it.to = { x: it.to.x + dx, y: it.to.y + dy };
+            } else { it.x += dx; it.y += dy; }
+        });
+        cbSave();
+        cbRender();
+    }
+    function cbAlignActions() {
+        return [
+            { label: 'Center (both axes)', icon: '⌖', run: () => cbAlignItems('center') },
+            { label: 'Align left edges', icon: '⇤', run: () => cbAlignItems('left') },
+            { label: 'Align right edges', icon: '⇥', run: () => cbAlignItems('right') },
+            { label: 'Align top edges', icon: '⇞', run: () => cbAlignItems('top') },
+            { label: 'Align bottom edges', icon: '⇟', run: () => cbAlignItems('bottom') },
+            { label: 'Center horizontally', icon: '↔', run: () => cbAlignItems('hcenter') },
+            { label: 'Center vertically', icon: '↕', run: () => cbAlignItems('vcenter') }
+        ];
+    }
     // the options of what is selected on the board (colours, text style, media options…), right above it
     var cbCtx = null;
     function updateCbCtx() {
@@ -19818,9 +19899,11 @@ RemminStore.ready.then(async () => {
         if (oneFrame) {
             groups.push($('cbGroupFrame'));
             const arInput = $('cbFrameAR');
-            if (document.activeElement !== arInput) arInput.value = oneFrame.ar ? cbARTxt(oneFrame.ar) : '';
+            // live: an unlocked frame shows the ratio it has right now (while you scale it)
+            if (document.activeElement !== arInput) arInput.value = oneFrame.ar ? cbARTxt(oneFrame.ar) : cbARTxt(oneFrame.w / Math.max(1, oneFrame.h));
             $('cbFrameARClear').disabled = !oneFrame.ar;
         }
+        if (cb.sel.size >= 2 && !cb.editing) groups.push($('cbGroupAlign'));
         const one = items.length === 1 && isMedia(items[0]) ? items[0] : null;
         cbCtx.show({
             key: `${ids.join(',')}|${cb.editing || ''}|${one ? `${!!one.loop}|${(one.src || '').length}|${one.name || ''}` : ''}`,
@@ -20263,6 +20346,11 @@ RemminStore.ready.then(async () => {
             case 'cbDup': cbDuplicate(); break;
             case 'cbSnapBtn': state.prefs.collageSnap = !cbSnapOn(); savePrefs(); cbUpdateToolbar(); break;
             case 'cbFrameARClear': cbFrameARApply(true); break;
+            case 'cbAlignBtn': {
+                const r = btn.getBoundingClientRect();
+                menuAt(r.left, r.bottom + 4, 'Align first to last', cbAlignActions());
+                break;
+            }
             case 'cbFront': cbOrder(true); break;
             case 'cbBack': cbOrder(false); break;
             case 'cbDelete': cbDelete(); break;
@@ -20275,9 +20363,21 @@ RemminStore.ready.then(async () => {
         cbAddImages(e.target.files);
         e.target.value = '';
     });
-    cbCtx = makeCtxBar($('collageToolbar'), [$('cbGroupColors'), $('cbGroupShape'), $('cbGroupFrame'), $('cbGroupFormat'), $('cbGroupArrange')]);
+    cbCtx = makeCtxBar($('collageToolbar'), [$('cbGroupColors'), $('cbGroupShape'), $('cbGroupFrame'), $('cbGroupFormat'), $('cbGroupArrange'), $('cbGroupAlign')]);
     $('cbFrameAR').addEventListener('change', () => cbFrameARApply(false));
     $('cbFrameAR').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } }); // (blur fires change)
+    // right-click the Snapping button: type the snap distance in screen pixels
+    $('cbSnapBtn').addEventListener('contextmenu', async (e) => {
+        e.preventDefault();
+        const cur = Number(state.prefs.collageSnapPx);
+        const answer = await askText('Snap distance in pixels', String(isFinite(cur) && cur > 0 ? Math.min(cur, 200) : 10), 'Save');
+        if (answer === null) return;
+        const n = Number(String(answer).replace(',', '.'));
+        if (!isFinite(n) || n <= 0 || n > 200) { toast('Type a number of pixels, e.g. 10'); return; }
+        state.prefs.collageSnapPx = Math.round(n * 10) / 10;
+        savePrefs();
+        toast(`Snapping within ${state.prefs.collageSnapPx} pixels`);
+    });
     addMenu($('cbAddBtn'), {
         ok: () => !!noteById(cb.noteId),
         at: () => cbViewCenter(),
@@ -20672,9 +20772,13 @@ RemminStore.ready.then(async () => {
             if (!cbAct.moved && !far) return;
             if (!cbAct.recorded) { cb.undo.push(cbAct.startItems); cb.redo = []; cbAct.recorded = true; }
             cbAct.moved = true;
-            const snap = cbSnapMove(cbAct, dx, dy);
-            const mdx = snap.dx, mdy = snap.dy;
-            cb.guides = snap.guides.length ? snap.guides : null;
+            // Ctrl (or Cmd) held: move along one axis only — the dominant direction
+            const lock = (e.ctrlKey || e.metaKey) ? (Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y') : null;
+            const snap = cbSnapMove(cbAct, lock === 'y' ? 0 : dx, lock === 'x' ? 0 : dy);
+            let mdx = snap.dx, mdy = snap.dy, guides = snap.guides;
+            if (lock === 'x') { mdy = 0; guides = guides.filter((g) => g.x1 === g.x2); }
+            else if (lock === 'y') { mdx = 0; guides = guides.filter((g) => g.y1 === g.y2); }
+            cb.guides = guides.length ? guides : null;
             cbAct.orig.forEach((o, id) => {
                 const it = cbById(id);
                 if (!it) return;
@@ -20720,6 +20824,15 @@ RemminStore.ready.then(async () => {
             else if (it.type === 'image' || it.type === 'video' || e.shiftKey) it.h = Math.max(20, it.w * cbAct.ratio);
             else if (it.type !== 'text') it.h = Math.max(it.type === 'frame' ? 60 : 40, cbAct.h + dy);
             else if (it.box) it.h = Math.max(32, (it.h || cbAct.h) + 0 * dy, cbAct.h + dy);
+            if (it.type !== 'text') {
+                const lockHW = it.type === 'ink' ? cbAct.ratio
+                    : it.type === 'frame' && it.ar ? 1 / it.ar
+                    : (it.type === 'image' || it.type === 'video' || e.shiftKey) ? cbAct.ratio : null;
+                const snapped = cbSnapResize(it, it.w, it.h, lockHW, it.type === 'ink' ? 6 : 40,
+                    it.type === 'frame' ? 60 : (it.type === 'image' || it.type === 'video') ? 20 : 40);
+                it.w = snapped.w; it.h = snapped.h;
+                cb.guides = snapped.guides.length ? snapped.guides : null;
+            }
             cbRender();
         } else if (cbAct.type === 'newtext') {
             if (!cbAct.box && !far) return;

@@ -22730,14 +22730,14 @@ RemminStore.ready.then(async () => {
             const all = [...new Set([...stored, ...popular])];
             sel.innerHTML = all.map((k) => {
                 const isStored = stored.includes(k);
-                return `<option value="${k}"${k === current ? ' selected' : ''}>${k}${isStored ? ' ✓' : ' (niet gedownload)'}</option>`;
+                return `<option value="${k}"${k === current ? ' selected' : ''}>${k}${isStored ? ' ✓' : ' (not downloaded)'}</option>`;
             }).join('');
-            $('piperStored').textContent = stored.length ? stored.join(', ') : 'Nog geen (download bij eerste gebruik)';
+            $('piperStored').textContent = stored.length ? stored.join(', ') : 'None yet (downloaded on first use)';
             $('piperHelp').textContent = readPiperOk()
-                ? 'Piper is klaar. Kies "Piper voice" in de voorlees-balk (🔊) om te gebruiken.'
-                : 'Piper vereist WebAssembly SIMD, dat deze browser niet ondersteunt.';
+                ? 'Piper is ready. Select "Piper voice" in the read-aloud bar (🔊) to use it.'
+                : 'Piper needs WebAssembly SIMD, which this browser does not support.';
         } catch (err) {
-            $('piperHelp').textContent = `Kon Piper stemmen niet laden: ${err.message}`;
+            $('piperHelp').textContent = `Could not load Piper voices: ${err.message}`;
         }
     }
     if ($('piperVoice')) {

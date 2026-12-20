@@ -257,10 +257,17 @@ const _TtsSession = class _TtsSession {
     __privateAdd(this, _logger);
     var _a;
     if (_TtsSession._instance) {
-      logger == null ? void 0 : logger("Reusing session for TTS!");
-      _TtsSession._instance.voiceId = voiceId ?? _TtsSession._instance.voiceId;
-      __privateSet(_TtsSession._instance, _progressCallback, progress ?? __privateGet(_TtsSession._instance, _progressCallback));
-      return _TtsSession._instance;
+      // If a different voice is requested, discard the old session so the new
+      // voice model is actually loaded (the ONNX session is bound to one voice).
+      if (voiceId && voiceId !== _TtsSession._instance.voiceId) {
+        logger == null ? void 0 : logger("Voice changed, creating new session");
+        _TtsSession._instance = null;
+      } else {
+        logger == null ? void 0 : logger("Reusing session for TTS!");
+        _TtsSession._instance.voiceId = voiceId ?? _TtsSession._instance.voiceId;
+        __privateSet(_TtsSession._instance, _progressCallback, progress ?? __privateGet(_TtsSession._instance, _progressCallback));
+        return _TtsSession._instance;
+      }
     }
     logger == null ? void 0 : logger("New session");
     __privateSet(this, _logger, logger);

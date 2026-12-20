@@ -15795,7 +15795,8 @@ RemminStore.ready.then(async () => {
                     <audio controls preload="metadata" data-id="${id}" data-ref="${escapeHtml(String(r.src || ''))}"></audio>
                     <span class="mtg-racts">
                         ${segs.length ? '<button type="button" class="mtg-act" data-act="read" title="Read out loud">🔊</button>' : ''}
-                        ${segs.length ? '<button type="button" class="mtg-act" data-act="copy" title="Copy the text">📋</button>' : ''}
+                        ${segs.length ? '<button type="button" class="mtg-act" data-act="copy" title="Copy the text (with times and speakers)">📋</button>' : ''}
+                        ${segs.length ? '<button type="button" class="mtg-act" data-act="copyspeech" title="Copy only the spoken text (no times, no speakers)">📄</button>' : ''}
                         <button type="button" class="mtg-act" data-act="tr" title="Make the text again">↻</button>
                         <button type="button" class="mtg-act" data-act="dl" title="Download the audio">⬇</button>
                         <button type="button" class="mtg-act" data-act="more" title="More options (or right-click)">⋯</button>
@@ -16293,6 +16294,8 @@ RemminStore.ready.then(async () => {
             if (!mtgBusy.has(recId)) mtgTranscribe(note.id, sessionId, recId);
         } else if (f.rec && act === 'copy') {
             mtgCopy(mtgPlain(f.session, f.rec));
+        } else if (f.rec && act === 'copyspeech') {
+            mtgCopy(mtgSpeechOnly(f.rec));
         } else if (f.rec && act === 'dl') {
             downloadAudio(f.rec.src, mtgFileName(f.session.start + (+f.rec.off || 0) * 1000));
         } else if (f.rec && act === 'del') {
@@ -22723,16 +22726,18 @@ RemminStore.ready.then(async () => {
             const popular = await PiperTTS.popularVoices();
             const stored = await PiperTTS.stored();
             const current = piperVoicePref();
-            sel.innerHTML = popular.map((k) => {
+            // Show downloaded voices first, then popular ones not yet downloaded
+            const all = [...new Set([...stored, ...popular])];
+            sel.innerHTML = all.map((k) => {
                 const isStored = stored.includes(k);
-                return `<option value="${k}"${k === current ? ' selected' : ''}>${k}${isStored ? ' ✓' : ''}</option>`;
+                return `<option value="${k}"${k === current ? ' selected' : ''}>${k}${isStored ? ' ✓' : ' (niet gedownload)'}</option>`;
             }).join('');
-            $('piperStored').textContent = stored.length ? stored.join(', ') : 'None yet (downloaded on first use)';
+            $('piperStored').textContent = stored.length ? stored.join(', ') : 'Nog geen (download bij eerste gebruik)';
             $('piperHelp').textContent = readPiperOk()
-                ? 'Piper is ready. Select "Piper voice" in the read-aloud bar (🔊) to use it.'
-                : 'Piper needs WebAssembly SIMD, which this browser does not support.';
+                ? 'Piper is klaar. Kies "Piper voice" in de voorlees-balk (🔊) om te gebruiken.'
+                : 'Piper vereist WebAssembly SIMD, dat deze browser niet ondersteunt.';
         } catch (err) {
-            $('piperHelp').textContent = `Could not load Piper voices: ${err.message}`;
+            $('piperHelp').textContent = `Kon Piper stemmen niet laden: ${err.message}`;
         }
     }
     if ($('piperVoice')) {

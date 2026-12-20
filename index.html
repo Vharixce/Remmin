@@ -943,8 +943,12 @@
                 <button class="settings-tab" data-tab="dictate" role="tab" type="button">🎙️ Dictate (AI)</button>
             </div>
             <div class="settings-section" data-settings-panel="dictate" hidden>
-                <div class="settings-title">🎙️ Dictate (AI)</div>
-                <div class="settings-sub">The Dictate button at the top listens to you and plans or adds notes, or tells you what is planned. It uses your own API key from ChatGPT (OpenAI) or Mistral. Your recording, the date and time, and your folder names are sent to that service. When you ask what is planned, also the titles and times of the notes on those days (private notes stay hidden), so it can answer you. The text inside your notes is never sent. The key is saved on this device only (not synced): enter it on your other devices too.</div>
+                <div class="settings-title">🎙️ AI & Spraak</div>
+                <div class="settings-sub">Instellingen voor Dictate (spraakopdrachten), spraak-naar-tekst (Transcribe) en tekst-naar-spraak (voorlezen). Je API-sleutel blijft alleen op dit apparaat.</div>
+
+                <!-- === Sectie 1: AI service (Dictate) === -->
+                <div class="settings-title" style="margin-top:20px; font-size:15px;">1. AI service (Dictate)</div>
+                <div class="settings-sub">De Dictate-knop luistert naar je en plant of voegt notities toe. Kies hier welke AI-provider je gebruikt.</div>
                 <div class="plan-row">
                     <label for="dictateProvider">AI service</label>
                     <select id="dictateProvider" class="dictate-select">
@@ -957,15 +961,19 @@
                     <input type="password" id="dictateKey" autocomplete="off" spellcheck="false">
                 </div>
                 <div class="settings-sub" id="dictateKeyHelp"></div>
+
+                <!-- === Sectie 2: Tekst-naar-spraak (voorlezen) === -->
+                <div class="settings-title" style="margin-top:20px; font-size:15px;">2. Tekst-naar-spraak (voorlezen)</div>
+                <div class="settings-sub">Welke stem gebruikt wordt bij het voorlezen van antwoorden en notities.</div>
                 <div class="plan-row">
-                    <label for="dictateSpeak">Read answers aloud</label>
+                    <label for="dictateSpeak">Antwoorden voorlezen</label>
                     <div class="dictate-speak-row">
                         <select id="dictateSpeak" class="dictate-select">
-                            <option value="ai">With the AI voice (ChatGPT / OpenAI)</option>
-                            <option value="browser">With the voice of this browser (free)</option>
-                            <option value="off">Off (only show the answer)</option>
+                            <option value="ai">AI-stem (OpenAI / Piper)</option>
+                            <option value="browser">Browserstem (gratis)</option>
+                            <option value="off">Uit (alleen tonen)</option>
                         </select>
-                        <select id="dictateVoice" class="dictate-select" title="The AI voice">
+                        <select id="dictateVoice" class="dictate-select" title="De OpenAI AI-stem">
                             <option value="nova">Nova</option>
                             <option value="alloy">Alloy</option>
                             <option value="coral">Coral</option>
@@ -976,36 +984,41 @@
                             <option value="onyx">Onyx</option>
                             <option value="fable">Fable</option>
                         </select>
-                        <button class="btn" id="dictateVoiceTry" type="button" title="Hear the voice">▶ Try</button>
+                        <button class="btn" id="dictateVoiceTry" type="button" title="Beluister de stem">▶ Try</button>
                     </div>
                 </div>
                 <div class="settings-sub" id="dictateSpeakHelp"></div>
-                <div class="settings-title" style="margin-top:16px;">🎙️ Piper TTS (local neural voice)</div>
-                <div class="settings-sub">Piper is a free, local neural text-to-speech engine that runs entirely in your browser. No API key needed. The first time you use a voice, it is downloaded (60-100MB) and cached in your browser. Choose Piper as the voice in the read-aloud bar (🔊) or set it below for Dictate and alarms.</div>
+
+                <!-- === Sectie 3: Piper TTS (lokale neurale stem) === -->
+                <div class="settings-title" style="margin-top:20px; font-size:15px;">3. Piper TTS (lokale neurale stem)</div>
+                <div class="settings-sub">Gratis, lokale neurale tekst-naar-spraak die volledig in je browser draait. Geen API-sleutel nodig. Werke offline na eenmalige download van een stem (60-100MB). Kies "Piper voice" in de voorlees-balk (🔊) om te gebruiken.</div>
                 <div class="plan-row">
-                    <label for="piperVoice">Piper voice</label>
+                    <label for="piperVoice">Piper stem</label>
                     <select id="piperVoice" class="dictate-select">
                         <option value="en_US-hfc_female-medium">en_US-hfc_female-medium</option>
                     </select>
-                    <button class="btn" id="piperVoiceTry" type="button" title="Hear the Piper voice">▶ Try</button>
+                    <button class="btn" id="piperVoiceTry" type="button" title="Beluister de Piper stem">▶ Try</button>
                 </div>
                 <div class="plan-row">
-                    <label>Downloaded voices</label>
-                    <span id="piperStored" class="settings-sub" style="margin:0;">Loading…</span>
-                    <button class="btn" id="piperManage" type="button" title="Download or remove Piper voices">Manage</button>
+                    <label>Gedownloade stemmen</label>
+                    <span id="piperStored" class="settings-sub" style="margin:0;">Laden…</span>
+                    <button class="btn" id="piperManage" type="button" title="Download of verwijder Piper stemmen">Beheer</button>
                 </div>
                 <div class="settings-sub" id="piperHelp"></div>
-                <details class="dictate-advanced">
-                    <summary>Models (advanced)</summary>
+
+                <!-- === Sectie 4: Geavanceerd === -->
+                <details class="dictate-advanced" style="margin-top:20px;">
+                    <summary>4. Geavanceerd (modellen)</summary>
                     <div class="plan-row">
-                        <label for="dictateSttModel">Speech to text</label>
+                        <label for="dictateSttModel">Spraak naar tekst</label>
                         <input type="text" id="dictateSttModel" autocomplete="off" spellcheck="false">
                     </div>
                     <div class="plan-row">
-                        <label for="dictateChatModel">Understanding the command</label>
+                        <label for="dictateChatModel">Opdracht begrijpen</label>
                         <input type="text" id="dictateChatModel" autocomplete="off" spellcheck="false">
                     </div>
                 </details>
+
                 <div class="modal-actions">
                     <button class="btn" id="dictateKeyRemove" type="button">Remove key</button>
                     <button class="btn" id="dictateTest" type="button" title="Check the key, the credit and the models (costs a fraction of a cent)">Test</button>

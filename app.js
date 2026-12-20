@@ -2420,6 +2420,8 @@ RemminStore.ready.then(async () => {
             : 'Write your note here... (you can paste or drag images in)';
         selectImage(null);
         textDirty = false;
+        editorEl.style.textAlign = '';
+        editorEl._remminTextAlign = '';
         gridHistory = [];
         gridRedo = [];
         drawRedo = [];
@@ -2452,7 +2454,6 @@ RemminStore.ready.then(async () => {
         updateCalendarOnlyBtn(note);
         updateMemoBtn(note);
         stopVoicePlayback();
-        editorEl.style.textAlign = '';   // alignment lives in the note html, not on the editor element itself
         editorEl.innerHTML = sanitizeHtml(note.html);   // (also turns web addresses into links)
         resetTextHistory();
         decorateVoiceChips();
@@ -2574,6 +2575,8 @@ RemminStore.ready.then(async () => {
         loadCollage(null);
         loadProject(null);
         loadDrive(null);
+        editorEl.style.textAlign = '';
+        editorEl._remminTextAlign = '';
         editorEl.innerHTML = '';
         resetTextHistory(); // (also lets go of the pictures in it)
         $('noteTitle').value = '';
@@ -2749,7 +2752,7 @@ RemminStore.ready.then(async () => {
         let html = note.html;
         let content = note.content;
         if (textDirty) {
-            html = sanitizeHtml(editorEl.innerHTML);
+            html = sanitizeTextHost(editorEl);
             content = htmlToText(html);
         }
         const folderId = $('noteFolder').value || null;
@@ -4855,7 +4858,10 @@ RemminStore.ready.then(async () => {
             left -= node.length;
         }
     }
-    const textSnap = () => ({ html: editorEl.innerHTML, caret: caretOffset() });
+    const textSnap = () => {
+        normalizeTextAlign(editorEl);
+        return { html: editorEl.innerHTML, caret: caretOffset() };
+    };
     // call BEFORE changing the text
     function recordText() {
         if (!noteById(state.currentNoteId)) return;
@@ -4868,6 +4874,8 @@ RemminStore.ready.then(async () => {
         updateTextUndoButtons();
     }
     function applyTextSnap(snap) {
+        editorEl.style.textAlign = '';
+        editorEl._remminTextAlign = '';
         editorEl.innerHTML = snap.html;
         decorateVoiceChips();
         selectImage(null);
@@ -4958,6 +4966,7 @@ RemminStore.ready.then(async () => {
     });
     editorEl.addEventListener('blur', () => {
         const before = editorEl.innerHTML;
+        normalizeTextAlign(editorEl);
         followTypedLinks(editorEl);
         linkifyNode(editorEl);
         if (editorEl.innerHTML !== before) markTextChanged();
@@ -5032,24 +5041,91 @@ RemminStore.ready.then(async () => {
             if (after) after();
         }, 0);
     }
-    /* Left / Center / Right: the browser sometimes puts text-align on the editing host itself when the
-     * content is still bare text without block elements. innerHTML does not include the host's own style,
-     * so saving would lose the alignment. Move it into a block inside the content so it is saved. */
-    function execAlign(host, cmd) {
-        document.execCommand(cmd, false, null);
-        const al = host.style.textAlign;
-        if (!al) return;
-        host.style.textAlign = '';
+    /* Left / Center / Right: browsers may put text-align on the editing host, whose own style is
+     * not part of innerHTML. Keep the value on a real block so Enter, blur, save and export retain it. */
+    const TEXT_ALIGN_BLOCK = /^(DIV|P|LI|H[123]|BLOCKQUOTE)$/;
+    function textAlignValue(value) {
+        const align = String(value || '').toLowerCase().replace(/^-webkit-/, '');
+        return /^(left|center|right|justify)$/.test(align) ? align : '';
+    }
+    function textAlignBlock(host) {
+        const sel = window.getSelection();
+        const node = sel && sel.rangeCount ? sel.anchorNode : null;
+        if (!node || !host.contains(node)) return null;
+        let el = node.nodeType === 1 ? node : node.parentElement;
+        while (el && el !== host && !TEXT_ALIGN_BLOCK.test(el.tagName)) el = el.parentElement;
+        return el || host;
+    }
+    function textAlignAt(host) {
+        let el = textAlignBlock(host);
+        while (el && host.contains(el)) {
+            const own = textAlignValue(el.style && el.style.textAlign);
+            if (own) return own;
+            if (el === host) break;
+            el = el.parentElement;
+        }
+        return textAlignValue(host._remminTextAlign);
+    }
+    function wrapTextAlign(host, align) {
+        const sel = window.getSelection();
+        const anchor = sel && sel.rangeCount ? sel.anchorNode : null;
+        const focus = sel && sel.rangeCount ? sel.focusNode : null;
+        const anchorOffset = sel && sel.rangeCount ? sel.anchorOffset : 0;
+        const focusOffset = sel && sel.rangeCount ? sel.focusOffset : 0;
+        const restore = anchor && focus && host.contains(anchor) && host.contains(focus);
         const div = document.createElement('div');
-        div.style.textAlign = al;
+        div.style.textAlign = align;
         while (host.firstChild) div.appendChild(host.firstChild);
         host.appendChild(div);
-        const r = document.createRange();
-        r.selectNodeContents(div);
-        r.collapse(false);
-        const s = window.getSelection();
-        s.removeAllRanges();
-        s.addRange(r);
+        if (restore) {
+            try {
+                const map = (node) => node === host ? div : node;
+                const range = document.createRange();
+                range.setStart(map(anchor), anchorOffset);
+                range.setEnd(map(focus), focusOffset);
+                sel.removeAllRanges();
+                sel.addRange(range);
+            } catch (_) { /* ignore */ }
+        }
+        return div;
+    }
+    function normalizeTextAlign(host, forcedAlign, wholeHost = false) {
+        if (!host) return '';
+        const hostAlign = textAlignValue(host.style.textAlign);
+        const align = textAlignValue(forcedAlign) || hostAlign || textAlignAt(host);
+        if (!align) return '';
+        host._remminTextAlign = align;
+        host.style.textAlign = '';
+        const block = textAlignBlock(host);
+        if (block && block !== host) {
+            block.style.textAlign = align;
+            return align;
+        }
+        const blocks = [...host.children].filter((el) => TEXT_ALIGN_BLOCK.test(el.tagName));
+        if (blocks.length) {
+            const targets = wholeHost || (hostAlign && !forcedAlign) ? blocks : [blocks[blocks.length - 1]];
+            targets.forEach((el) => { el.style.textAlign = align; });
+        } else wrapTextAlign(host, align);
+        return align;
+    }
+    function execAlign(host, cmd) {
+        const align = { justifyLeft: 'left', justifyCenter: 'center', justifyRight: 'right', justifyFull: 'justify' }[cmd] || '';
+        document.execCommand(cmd, false, null);
+        const hostAlign = textAlignValue(host.style.textAlign);
+        normalizeTextAlign(host, align || hostAlign, !!hostAlign);
+    }
+    function keepTextAlignOnEnter(e, host, after) {
+        if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.metaKey || e.isComposing) return;
+        const align = textAlignAt(host);
+        if (!align) return;
+        setTimeout(() => {
+            normalizeTextAlign(host, align);
+            if (after) after();
+        }, 0);
+    }
+    function sanitizeTextHost(host) {
+        normalizeTextAlign(host);
+        return sanitizeHtml(host.innerHTML);
     }
     /* • List / 1. List: the browser's own command, but the cursor (or what is selected) stays on the same text.
      * The browser puts the cursor at the start of the line, so Enter then made an empty item above it and what you
@@ -5088,6 +5164,7 @@ RemminStore.ready.then(async () => {
     const isListCmd = (cmd) => cmd === 'insertUnorderedList' || cmd === 'insertOrderedList';
 
     editorEl.addEventListener('keydown', (e) => keepHeadingOnEnter(e, editorEl, () => { markTextChanged(); updateToolbarState(); }));
+    editorEl.addEventListener('keydown', (e) => keepTextAlignOnEnter(e, editorEl, () => { markTextChanged(); updateToolbarState(); }));
     editorEl.addEventListener('keydown', (e) => {
         if ((e.ctrlKey || e.metaKey) && e.altKey && e.key === '2') { e.preventDefault(); toggleHeading(); }
     });
@@ -6242,7 +6319,7 @@ RemminStore.ready.then(async () => {
     function exportContent() {
         flushEditor();
         const box = document.createElement('div');
-        box.innerHTML = sanitizeHtml(editorEl.innerHTML);
+        box.innerHTML = sanitizeTextHost(editorEl);
         box.querySelectorAll('[data-voice]').forEach((v) => {
             v.replaceWith(document.createTextNode(`🎤 ${v.getAttribute('data-name') || I18N.tr('Voice note')} (${formatSeconds(v.getAttribute('data-duration'))})`));
         });
@@ -19200,16 +19277,19 @@ RemminStore.ready.then(async () => {
         }
         return { x: it.x, y: it.y, w: it.w, h: it.h };
     }
-    // Is the board point within a few screen pixels of a frame's edge? Used to move a frame by dragging
-    // its border. The bottom-right corner is excluded: that is where the resize dot sits.
-    function cbNearFrameEdge(itemEl, p) {
-        const it = cbById(itemEl.dataset.id);
-        const r = it && cbRect(it);
+    // Is the board point within a few screen pixels of an item's edge? Frame interiors still
+    // start a marquee, while every object can be moved by its border. The bottom-right corner
+    // is excluded precisely: the resize dot extends 5 / scale inside and 8 / scale outside.
+    function cbNearItemEdge(it, p) {
+        const r = it && cbSnapBox([it]);
         if (!r) return false;
-        const px = 10 / cb.view.s;
+        const s = cb.view.s;
+        const px = 10 / s;
         const dl = p.x - r.x, dr = r.x + r.w - p.x, dt = p.y - r.y, db = r.y + r.h - p.y;
-        if (Math.min(dl, dr, dt, db) > px) return false;
-        return !(dr <= px && db <= px);
+        if (dl < -px || dr < -px || dt < -px || db < -px) return false;
+        if (Math.min(Math.abs(dl), Math.abs(dr), Math.abs(dt), Math.abs(db)) > px) return false;
+        const inResizeDot = dr >= -11 / s && dr <= 8 / s && db >= -11 / s && db <= 8 / s;
+        return !inResizeDot;
     }
     // the plain bounding box of items (no title offsets), for snapping
     function cbSnapBox(items) {
@@ -20120,7 +20200,7 @@ RemminStore.ready.then(async () => {
         else {
             cbStripPlainColor(t, el);
             followTypedLinks(t);
-            it.html = sanitizeHtml(t.innerHTML);
+            it.html = sanitizeTextHost(t);
             el._html = null;
             cbFitSticky(it, el);
             if (it.type === 'text' && !htmlToText(it.html).trim() && !/<img/i.test(it.html)) {
@@ -20202,7 +20282,10 @@ RemminStore.ready.then(async () => {
         if (!cb.editing) return;
         const editEl = cbEls.get(cb.editing);
         const textEl = editEl && editEl.querySelector('.cb-text');
-        if (textEl) keepHeadingOnEnter(e, textEl, updateCbHeadingBtn);
+        if (textEl) {
+            keepHeadingOnEnter(e, textEl, updateCbHeadingBtn);
+            keepTextAlignOnEnter(e, textEl, updateCbHeadingBtn);
+        }
         const it = cbById(cb.editing);
         // Backspace/Delete in an empty sticky note removes the note (there is no text to delete anyway)
         if ((e.key === 'Backspace' || e.key === 'Delete') && it && it.type === 'sticky' && textEl
@@ -20238,7 +20321,7 @@ RemminStore.ready.then(async () => {
             fn(t);
             cbStripPlainColor(t, el);
             const it = cbById(id);
-            it.html = sanitizeHtml(t.innerHTML);
+            it.html = sanitizeTextHost(t);
             el._html = null;
             cbFitSticky(it, el);
             t.contentEditable = 'false';
@@ -20761,9 +20844,14 @@ RemminStore.ready.then(async () => {
         const shapeG = e.target.closest('[data-shape]');
         const itemEl = e.target.closest('.cb-item');
         const onFrameBody = itemEl && itemEl.classList.contains('cb-frame') && !e.target.closest('.cb-frame-title');
-        let id = arrowG ? arrowG.dataset.arrow : shapeG ? shapeG.dataset.shape : (itemEl && !onFrameBody ? itemEl.dataset.id : null);
-        // a frame also moves when you drag its edge (the bottom-right corner stays the resize dot)
-        if (!id && onFrameBody && !e.shiftKey && cbNearFrameEdge(itemEl, p)) id = itemEl.dataset.id;
+        let edgeId = null;
+        if (!e.shiftKey) {
+            if (itemEl && cbNearItemEdge(cbById(itemEl.dataset.id), p)) edgeId = itemEl.dataset.id;
+            else if (shapeG && cbNearItemEdge(cbById(shapeG.dataset.shape), p)) edgeId = shapeG.dataset.shape;
+            else if (arrowG && cbNearItemEdge(cbById(arrowG.dataset.arrow), p)) edgeId = arrowG.dataset.arrow;
+        }
+        // Shape points, arrow ends and resize handles returned above, so they keep priority.
+        let id = edgeId || (arrowG ? arrowG.dataset.arrow : shapeG ? shapeG.dataset.shape : (itemEl && !onFrameBody ? itemEl.dataset.id : null));
         if (id) {
             cb.ptSel = new Set(); // clicking a thing clears the point selection
             if (e.shiftKey) {

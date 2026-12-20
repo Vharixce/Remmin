@@ -18,6 +18,8 @@
     --primary-light: #a99ff8;
     --primary-strong: #7c3aed;
     --bg-rgb: 18, 18, 26;
+    --panel-rgb: 26, 26, 36;
+    --card-rgb: 23, 23, 31;
     --night: #1e1b3a; --night-line: #3b3670; --night-ink: #c7c4f5;
     --emoji: normal; --emoji-on: --emoji-on-primary;
     --gold: #f5c542;
@@ -80,6 +82,16 @@
     --night: #292a2b; --night-line: #515255; --night-ink: #dadbdd;
     --emoji: --emoji-grey; --emoji-on: --emoji-on-grey;
 }
+
+/* RGB companions keep translucent surfaces in the same colour family as each theme. */
+:root[data-theme="red"] { --panel-rgb: 36, 26, 27; --card-rgb: 31, 23, 23; }
+:root[data-theme="orange"] { --panel-rgb: 36, 30, 26; --card-rgb: 31, 26, 23; }
+:root[data-theme="yellow"] { --panel-rgb: 36, 34, 26; --card-rgb: 31, 29, 23; }
+:root[data-theme="green"] { --panel-rgb: 26, 36, 30; --card-rgb: 23, 31, 26; }
+:root[data-theme="cyan"] { --panel-rgb: 26, 35, 36; --card-rgb: 23, 30, 31; }
+:root[data-theme="blue"] { --panel-rgb: 26, 30, 36; --card-rgb: 23, 26, 31; }
+:root[data-theme="magenta"] { --panel-rgb: 36, 26, 34; --card-rgb: 31, 23, 30; }
+:root[data-theme="grey"] { --panel-rgb: 31, 31, 31; --card-rgb: 27, 27, 27; }
 
 /* ---------- our own emojis ----------
    A small colour font with every emoji / icon the site uses, in the colour of the theme.
@@ -3939,3 +3951,31 @@ button.dictate-agenda:hover { border-color: var(--primary); }
 .mtg-words[contenteditable="true"] { cursor: text; border-radius: 5px; margin: -2px -4px; padding: 2px 4px; outline: none; }
 .mtg-words[contenteditable="true"]:hover { background: rgba(255, 255, 255, .035); }
 .mtg-words[contenteditable="true"]:focus { background: rgba(var(--primary-rgb), .08); box-shadow: 0 0 0 1px rgba(var(--primary-rgb), .45); }
+
+/* ---------- glass surfaces: the dots stay visible, with a softer blur than the navigation ---------- */
+.topbar, .sidebar, .hubs-bar {
+    background-color: rgba(var(--panel-rgb), .80);
+    -webkit-backdrop-filter: blur(18px) saturate(1.25);
+    backdrop-filter: blur(18px) saturate(1.25);
+}
+.editor-toolbar, .card, .text-editor, .draw-container, .calendar-day, .calendar-day-notes,
+.collage-board, .project-board {
+    background-color: rgba(var(--card-rgb), .64);
+    -webkit-backdrop-filter: blur(7px) saturate(1.15);
+    backdrop-filter: blur(7px) saturate(1.15);
+}
+.calendar-note-item, .mini-player, .read-bar {
+    background-color: rgba(var(--panel-rgb), .72);
+    -webkit-backdrop-filter: blur(9px) saturate(1.15);
+    backdrop-filter: blur(9px) saturate(1.15);
+}
+.modal-content {
+    background-color: rgba(var(--panel-rgb), .84);
+    -webkit-backdrop-filter: blur(12px) saturate(1.18);
+    backdrop-filter: blur(12px) saturate(1.18);
+}
+#viewNote .editor-toolbar {
+    background-color: rgba(var(--panel-rgb), .76);
+    -webkit-backdrop-filter: blur(14px) saturate(1.2);
+    backdrop-filter: blur(14px) saturate(1.2);
+}

@@ -26106,6 +26106,12 @@ RemminStore.ready.then(async () => {
     let alarmSpeech = null;              // the title being said: { stopped, el, url, timer, onDone }
     const alarmTtsCache = new Map();     // voice + title → mp3 of the OpenAI voice (no new request every minute)
     const alarmTitleText = (note) => (note && note.title && note.title.trim()) || 'Untitled note';
+    // emojis and symbols in a title (🔒 📝 🎉 …) are not spoken by the voice: strip them from what is said
+    const SPEAK_STRIP_RE = /\p{Extended_Pictographic}|\p{Regional_Indicator}|[\uFE0E\uFE0F\u200D\u20E3\u{E0020}-\u{E007F}]/gu;
+    const speakableTitle = (note) => {
+        const t = alarmTitleText(note).replace(SPEAK_STRIP_RE, '').replace(/\s{2,}/g, ' ').trim();
+        return t || 'Untitled note'; // (a title of only emojis: say the fallback, not the emojis)
+    };
     async function alarmAiVoice(text) {
         const cfg = dictateCfg(), svc = dictateService();
         if (cfg.speak !== 'ai') return null;
@@ -26159,9 +26165,10 @@ RemminStore.ready.then(async () => {
     // o.onDone: after it stopped, o.onFail: no voice could be played
     function speakAlarmTitle(note, times = 0, o = {}) {
         stopAlarmSpeech();
-        const text = `${o.final ? `${I18N.tr('Final Alarm.')} ` : ''}${alarmTitleText(note)}`;
+        const title = speakableTitle(note);
+        const text = `${o.final ? `${I18N.tr('Final Alarm.')} ` : ''}${title}`;
         // the voice follows the language of the title (readLang falls back to the website language of the settings)
-        const lang = readLang(alarmTitleText(note));
+        const lang = readLang(title);
         const run = { stopped: false, el: null, url: '', timer: null, intro: null, onDone: o.onDone || null };
         alarmSpeech = run;
         if (o.intro) run.intro = playAlarmIntro();

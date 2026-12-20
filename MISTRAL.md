@@ -40,15 +40,19 @@ Plain HTML/CSS/JS — no build step, no npm. Open `index.html` to run.
 - New UI strings go in English; translations are handled via the i18n system.
 
 ### Icon rule (IMPORTANT — standing user instruction)
-- **Never use emojis as UI icons.** Every icon must be an inline SVG in the site's own
-  style, taking the existing icons as the example (the folder icon in `index.html`,
-  `EYE`/`EYE_OFF` in `app.js`):
-  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">…</svg>`
-  — Feather/Lucide-style line icons, 24×24 viewBox, size via `width`/`height`
-  attributes, colour follows the button text through `currentColor`.
-- Align SVG icons inside buttons with the `.tool-btn svg` rule in `style.css`.
-- This applies to every new icon from now on, in every file; when replacing an emoji
-  icon, keep the button's label text and behaviour unchanged.
+- **Never leave a plain system emoji as a UI icon.** The site has its own icon system:
+  the code keeps normal emoji characters (📋, 🔒, 🧲, …), but the custom colour font
+  `emoji/remmin-emoji.woff2` — built from the drawings in `emoji/svg/` — draws them in
+  the site's own style and theme colour (`@font-face 'Remmin Emoji'` in `style.css`).
+- **New or changed icon:** draw/edit its 24×24 SVG in `emoji/svg/`, named
+  `<unicode-hex>-<name>.svg` (colours: `#8b7ff5` lines, `#c9c2ff` light details,
+  `#3a3178` filling — copy an existing file as the example), then run
+  `py -3 scripts/build-emoji-font.py` (needs `pip install fonttools brotli picosvg skia-pathops`)
+  and add the code it prints to `unicode-range` in `style.css`.
+- An icon whose codepoint is NOT in the font's `unicode-range` renders as a plain system
+  emoji — that is exactly the bug to avoid (this was wrong with the 🧲 snapping icon:
+  no `1f9f2-magnet.svg` existed). Inline SVG icons (like the topbar folder) are only
+  for special cases, not for toolbar icons.
 
 ### Transcribe (meeting recording)
 - Records in 2-minute pieces, transcribes per speaker (diarization).

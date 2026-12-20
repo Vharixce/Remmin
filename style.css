@@ -110,7 +110,7 @@
         U+1F4C4, U+1F4C5, U+1F4C6, U+1F4CA, U+1F4CB, U+1F4CC, U+1F4D5, U+1F4DD, U+1F4E3, U+1F4E6,
         U+1F4F7, U+1F4F9, U+1F4FD, U+1F501, U+1F507, U+1F50A, U+1F50D, U+1F512, U+1F513, U+1F514,
         U+1F515, U+1F517, U+1F550, U+1F58A, U+1F58D, U+1F5A5, U+1F5B1, U+1F5BC, U+1F5C2, U+1F5D1,
-        U+1F5D2, U+1F5DC, U+1F5E3, U+1F9E9, U+1FA9F, U+1FAA3, U+FE0F;
+        U+1F5D2, U+1F5DC, U+1F5E3, U+1F9E9, U+1F9F2, U+1FA9F, U+1FAA3, U+FE0F;
 }
 /* 0 = lines, 1 = light details, 2 = filling */
 @font-palette-values --emoji-on-primary { font-family: 'Remmin Emoji'; override-colors: 0 #ffffff, 1 #ffffff, 2 #4a3fa8; }
@@ -864,11 +864,6 @@ html:not([lang="en"]) :is(.calendar-month, .calendar-day-title)::first-letter { 
     background: var(--hover);
     border-color: var(--primary);
 }
-
-/* button icons are inline SVG in the site style (24×24 viewBox, stroke="currentColor"), never emojis;
-   this keeps them aligned with the label text */
-.tool-btn svg { vertical-align: -2px; }
-#cbSnapBtn svg { margin-right: 5px; }
 
 .editor-body {
     display: flex;

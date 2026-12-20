@@ -19806,7 +19806,7 @@ RemminStore.ready.then(async () => {
             const n = Math.round(ar * d);
             if (n >= 1 && n <= 32 && Math.abs(ar - n / d) < 0.002) return `${n}:${d}`;
         }
-        return String(Math.round(ar * 100) / 100);
+        return String(Math.round(ar * 1000) / 1000); // (at most 3 decimals)
     }
     // the aspect ratio of the selected frame: typed as 16:9, 16/9 or 1.78; empty or ∅ = no ratio (free scaling).
     // With a ratio, scaling the frame keeps it; the width stays and the height follows right away.

@@ -20523,6 +20523,7 @@ RemminStore.ready.then(async () => {
     let cbAct = null;
     let cbLastTap = null;
     let cbDownTarget = null;
+    let cbDownShift = false; // Shift held when the gesture started (pointerup may come after Shift was released)
     let cbMiddleAt = 0; // Linux pastes with the middle mouse button: not on the board
     function cbWorldPt(e) {
         const r = cbBoard.getBoundingClientRect();
@@ -20560,6 +20561,7 @@ RemminStore.ready.then(async () => {
     });
     cbBoard.addEventListener('pointerdown', (e) => {
         if (!cbActive()) return;
+        cbDownShift = e.shiftKey;
         // a link in a sticky note / text: a click opens it, dragging it takes it to another browser window
         const linkHit = e.button === 0 && !e.shiftKey && e.target.closest && e.target.closest('.cb-item a[href]');
         if (linkHit && cb.tool === 'select' && !cbSpace && !(cb.editing && linkHit.closest('.cb-editing'))) return;
@@ -20971,7 +20973,13 @@ RemminStore.ready.then(async () => {
         } else if (act.type === 'marquee') {
             if (!act.moved) {
                 tapped = true;
-                if (act.frame) { cb.sel = new Set([act.frame]); cbRender(); }
+                if (act.frame) {
+                    // a click on a frame body selects the frame; Shift adds it to / removes it from the selection
+                    if (cbDownShift) {
+                        if (cb.sel.has(act.frame)) cb.sel.delete(act.frame); else cb.sel.add(act.frame);
+                    } else cb.sel = new Set([act.frame]);
+                    cbRender();
+                }
             }
         } else if (act.type === 'pan') {
             if (!act.moved) {
@@ -20980,8 +20988,8 @@ RemminStore.ready.then(async () => {
                 else if (cb.sel.size || cb.ptSel.size) { cb.sel = new Set(); cb.ptSel = new Set(); cbRender(); }
             }
         }
-        // a double click / double tap
-        if (tapped && e.button === 0 && e.type === 'pointerup') {
+        // a double click / double tap (a Shift-click only adds to the selection, never a double click)
+        if (tapped && e.button === 0 && e.type === 'pointerup' && !cbDownShift) {
             const now = Date.now();
             if (cbLastTap && now - cbLastTap.t < 400 && Math.hypot(e.clientX - cbLastTap.x, e.clientY - cbLastTap.y) < 12) {
                 cbLastTap = null;

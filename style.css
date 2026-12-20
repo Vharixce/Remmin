@@ -2287,10 +2287,10 @@ body.touch-dragging, body.touch-dragging * { -webkit-user-select: none !importan
 .cb-arrow-line { fill: none; stroke-width: 2.5; stroke-linecap: round; }
 .cb-sel .cb-arrow-line, .cb-sel polygon { filter: drop-shadow(0 0 2px var(--primary)) drop-shadow(0 0 2px var(--primary)); }
 .cb-arrow-end { fill: #fff; stroke: var(--primary); pointer-events: all; cursor: move; }
-/* shapes: a filled polygon in the SVG layer; its points and curve handles only exist while it is the only selection */
+/* shapes: a filled polygon in the SVG layer; its points and curve handles only exist while it is the only selection.
+   The fill keeps its true colour when selected (no glow: that would tint semi-transparent fills) — the points mark the selection. */
 .cb-shape-fill { pointer-events: none; }
 .collage-board[data-tool="select"] .cb-shape-fill { pointer-events: all; cursor: move; }
-.cb-shape.cb-sel .cb-shape-fill { filter: drop-shadow(0 0 2px var(--primary)) drop-shadow(0 0 2px var(--primary)); }
 .cb-shape-pt { fill: #fff; stroke: var(--primary); pointer-events: all; cursor: move; }
 .cb-shape-h { fill: var(--primary); stroke: #fff; pointer-events: all; cursor: move; }
 .cb-shape-hline { stroke: var(--primary); pointer-events: none; }

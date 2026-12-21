@@ -313,9 +313,9 @@
                             <input type="range" id="cbShapeOpacity" min="5" max="100" value="100" title="Opacity of the shape (lower = more transparent)">
                             <span class="step-value" id="cbShapeOpacityLabel">100%</span>
                             <button class="tool-btn" type="button" id="cbShapeRect" title="Make rectangle: four straight corners around the current points">Rect</button>
-                            <button class="tool-btn" type="button" id="cbShapeTriangle" title="Make triangle: three straight edges fitted around the current points">Triangle</button>
+                            <button class="tool-btn" type="button" id="cbShapeTriangle" title="Make triangle: three straight edges fitted around the current points, in the rotation (0/90/180/270°) they lie closest to">Triangle</button>
                             <button class="tool-btn" type="button" id="cbShapeSquare" title="Make square: a square around the current points, centred on them">Square</button>
-                            <button class="tool-btn" type="button" id="cbShapeHexagon" title="Make hexagon: six straight edges fitted around the current points">Hexagon</button>
+                            <button class="tool-btn" type="button" id="cbShapeHexagon" title="Make hexagon: a perfect hexagon (all sides exactly equal) around the current points — flat-top or pointy-top, whichever they lie closest to">Hexagon</button>
                             </span>
                             <span class="ctx-group" id="cbGroupFrame">
                             <input type="text" id="cbFrameAR" class="cb-ar-input" placeholder="16:9" title="Aspect ratio of this frame: type e.g. 16:9 (or 1.78) and press Enter – scaling then keeps that ratio. Empty = scale freely" aria-label="Aspect ratio of the frame">

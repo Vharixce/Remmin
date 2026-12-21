@@ -20015,21 +20015,58 @@ RemminStore.ready.then(async () => {
     // preset shapes: rewrite the points as a rectangle / triangle / square / hexagon fitted around the current
     // points. All edges become straight (no curve handles). The shape is rewritten around its new bounding box
     // in world units (vw = w keeps the scale at 1), so nothing drifts.
+    // The triangle tries all four rotations (0/90/180/270°) and the hexagon both distinct orientations of a
+    // regular hexagon (flat-top and pointy-top, 90° apart); the orientation wins whose outline the current
+    // points lie closest to. The hexagon is always perfect: six vertices on one circle, so every side has
+    // exactly the same length. (A square looks the same in every rotation, so it has one candidate.)
     function cbShapePreset(it, kind) {
         const pts = cbShapePts(it);
         if (!pts.length) return;
         let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
         pts.forEach((p) => { x1 = Math.min(x1, p.x); y1 = Math.min(y1, p.y); x2 = Math.max(x2, p.x); y2 = Math.max(y2, p.y); });
         const w = Math.max(1, x2 - x1), h = Math.max(1, y2 - y1), cx = (x1 + x2) / 2, cy = (y1 + y2) / 2;
+        // how far a point lies from a polygon's outline (its closest edge)
+        const outlineDist = (p, poly) => {
+            let best = Infinity;
+            for (let i = 0; i < poly.length; i++) {
+                const a = poly[i], b = poly[(i + 1) % poly.length];
+                const dx = b.x - a.x, dy = b.y - a.y, len2 = dx * dx + dy * dy || 1;
+                const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2));
+                best = Math.min(best, Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy));
+            }
+            return best;
+        };
+        const outlineDistSum = (poly) => pts.reduce((sum, p) => sum + outlineDist(p, poly), 0);
+        // the candidate whose outline the current points lie closest to
+        const closest = (cands) => cands.reduce((best, c) => (outlineDistSum(c) < outlineDistSum(best) ? c : best));
         let world;
         if (kind === 'rect') world = [{ x: x1, y: y1 }, { x: x2, y: y1 }, { x: x2, y: y2 }, { x: x1, y: y2 }];
         else if (kind === 'square') {
             const a = Math.max(w, h) / 2; // the square surrounds the current points, centred on them
             world = [{ x: cx - a, y: cy - a }, { x: cx + a, y: cy - a }, { x: cx + a, y: cy + a }, { x: cx - a, y: cy + a }];
-        } else if (kind === 'triangle') world = [{ x: cx, y: y1 }, { x: x2, y: y2 }, { x: x1, y: y2 }];
-        else world = [ // hexagon, flat top, inscribed in the bounding box
-            { x: x1 + w / 4, y: y1 }, { x: x1 + (3 * w) / 4, y: y1 }, { x: x2, y: cy },
-            { x: x1 + (3 * w) / 4, y: y2 }, { x: x1 + w / 4, y: y2 }, { x: x1, y: cy }];
+        } else if (kind === 'triangle') {
+            // the four rotations, each fitted to the same bounding box
+            world = closest([
+                [{ x: cx, y: y1 }, { x: x2, y: y2 }, { x: x1, y: y2 }], // 0°: pointing up
+                [{ x: x2, y: cy }, { x: x1, y: y1 }, { x: x1, y: y2 }], // 90°: pointing right
+                [{ x: cx, y: y2 }, { x: x2, y: y1 }, { x: x1, y: y1 }], // 180°: pointing down
+                [{ x: x1, y: cy }, { x: x2, y: y2 }, { x: x2, y: y1 }], // 270°: pointing left
+            ]);
+        } else {
+            // a perfect hexagon: six vertices on a circle of radius R, so every side is exactly R long.
+            // Flat-top (bbox 2R × √3R) and pointy-top (bbox √3R × 2R) are the two distinct orientations;
+            // R is chosen per orientation to match the points' bounding box as closely as possible
+            // (least squares), and the orientation the points lie closest to wins.
+            const SQ3 = Math.sqrt(3);
+            const hex = (R, pointy) => Array.from({ length: 6 }, (_, i) => {
+                const a = ((pointy ? 90 : 0) + i * 60) * Math.PI / 180;
+                return { x: cx + R * Math.cos(a), y: cy + R * Math.sin(a) };
+            });
+            world = closest([
+                hex((2 * w + SQ3 * h) / 7, false), // flat-top: best R for a 2R × √3R bbox
+                hex((SQ3 * w + 2 * h) / 7, true), // pointy-top: best R for a √3R × 2R bbox
+            ]);
+        }
         const nx1 = Math.min(...world.map((p) => p.x)), ny1 = Math.min(...world.map((p) => p.y));
         const nx2 = Math.max(...world.map((p) => p.x)), ny2 = Math.max(...world.map((p) => p.y));
         it.x = nx1; it.y = ny1; it.w = Math.max(1, nx2 - nx1); it.h = Math.max(1, ny2 - ny1);

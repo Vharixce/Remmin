@@ -21033,6 +21033,8 @@ RemminStore.ready.then(async () => {
             const it = cbById(cbAct.id);
             if (!it) return;
             if (!cbAct.recorded) { cbRecord(); cbAct.recorded = true; }
+            // resizing a free (content-hugging) text turns it into a fixed box, so the dot can always grow and shrink it
+            if (it.type === 'text' && !it.box) it.box = true;
             it.w = Math.max(it.type === 'ink' ? 6 : 40, cbAct.w + dx);
             if (it.type === 'ink') it.h = it.w * cbAct.ratio;
             else if (it.type === 'frame' && it.ar) {
@@ -21044,7 +21046,7 @@ RemminStore.ready.then(async () => {
             }
             else if (it.type === 'image' || it.type === 'video' || e.shiftKey) it.h = Math.max(20, it.w * cbAct.ratio);
             else if (it.type !== 'text') it.h = Math.max(it.type === 'frame' ? 60 : 40, cbAct.h + dy);
-            else if (it.box) it.h = Math.max(32, (it.h || cbAct.h) + 0 * dy, cbAct.h + dy);
+            else if (it.box) it.h = Math.max(32, cbAct.h + dy);
             if (it.type !== 'text') {
                 const lockHW = it.type === 'ink' ? cbAct.ratio
                     : it.type === 'frame' && it.ar ? 1 / it.ar

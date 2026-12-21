@@ -19364,7 +19364,7 @@ RemminStore.ready.then(async () => {
         const tol = cbSnapTol();
         const mx = [b0.x + dx, b0.x + b0.w / 2 + dx, b0.x + b0.w + dx];
         const my = [b0.y + dy, b0.y + b0.h / 2 + dy, b0.y + b0.h + dy];
-        const moving = new Set(Object.keys(act.orig));
+        const moving = new Set(act.orig instanceof Map ? act.orig.keys() : Object.keys(act.orig));
         let bestX = null, bestY = null;
         cb.items.forEach((it) => {
             if (moving.has(it.id)) return;
@@ -21087,8 +21087,11 @@ RemminStore.ready.then(async () => {
             if (!cbAct.moved && !far) return; // a click selects the point; only a real drag moves it
             if (!cbAct.recorded) { cbRecord(); cbAct.recorded = true; }
             cbAct.moved = true;
-            const rx = (p.x - it.x) * (it.vw || it.w) / Math.max(1, it.w);
-            const ry = (p.y - it.y) * (it.vh || it.h) / Math.max(1, it.h);
+            // the dragged point snaps to the edges and centres of the other things, the same way a moved item does
+            const snap = cbSnapMove({ b0: { x: p.x, y: p.y, w: 0, h: 0 }, orig: new Map([[it.id, pt]]) }, 0, 0);
+            cb.guides = snap.guides.length ? snap.guides : null;
+            const rx = (p.x + snap.dx - it.x) * (it.vw || it.w) / Math.max(1, it.w);
+            const ry = (p.y + snap.dy - it.y) * (it.vh || it.h) / Math.max(1, it.h);
             if (cbAct.type === 'shapept') { pt.x = rx; pt.y = ry; }
             else pt[cbAct.which] = { x: rx, y: ry };
             cbRender();

@@ -9342,6 +9342,10 @@ RemminStore.ready.then(async () => {
      * "Also share tab audio" / "Also share system audio" (only the sound is used). Only on a computer. */
     const REC_SOURCES = [['mic', '🎤 Microphone'], ['device', '🔊 Device audio'], ['both', '🎤+🔊 Microphone + device audio']];
     const canDeviceAudio = () => !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) && !isPhoneLike();
+    // Firefox does not know the Chromium-only share options below, and its share window shows the “Also share
+    // audio” checkbox only for a tab or the entire screen — never for a single window. Ask plainly there and
+    // explain the difference in the hint and the error toast.
+    const isFirefoxUA = () => /firefox/i.test(navigator.userAgent);
     const recSource = () => (canDeviceAudio() && (state.prefs.recSource === 'device' || state.prefs.recSource === 'both') ? state.prefs.recSource : 'mic');
     function setRecSource(v) {
         state.prefs.recSource = v === 'device' || v === 'both' ? v : 'mic';
@@ -9357,7 +9361,12 @@ RemminStore.ready.then(async () => {
             row.hidden = !canDeviceAudio();
         });
         const hint = $('voiceSourceHint');
-        if (hint) hint.hidden = recSource() === 'mic';
+        if (hint) {
+            hint.hidden = recSource() === 'mic';
+            hint.textContent = isFirefoxUA()
+                ? 'Firefox: when you press ●, choose “Entire screen” or a tab in the share window — only then the “Also share audio” checkbox appears (a single window cannot share its sound in Firefox). Tick that box; only the sound is recorded. Tip: use headphones when you record the microphone too.'
+                : 'When you press ●, choose a tab or the entire screen and switch on “Also share … audio”. Only the sound is recorded. Tip: use headphones when you record the microphone too.';
+        }
     }
     const recStreamStops = new WeakMap(); // a mixed stream → lets go of everything behind it
     // a stream to record from (as chosen); the error has a name: NotAllowedError (microphone), DeviceDenied, NoDeviceAudio
@@ -9366,8 +9375,11 @@ RemminStore.ready.then(async () => {
         if (src === 'mic') return navigator.mediaDevices.getUserMedia({ audio: micOpts });
         let shared;
         try {
-            shared = await navigator.mediaDevices.getDisplayMedia({
+            shared = await navigator.mediaDevices.getDisplayMedia(isFirefoxUA() ? {
                 video: true, // (browsers only share sound together with a picture; the picture is let go right away)
+                audio: true // (plain: Firefox ignores the Chromium-only options and constraint objects)
+            } : {
+                video: true,
                 audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
                 systemAudio: 'include', windowAudio: 'system', selfBrowserSurface: 'include', surfaceSwitching: 'exclude'
             });
@@ -9407,7 +9419,9 @@ RemminStore.ready.then(async () => {
     // what went wrong, for a toast
     function recStreamError(err) {
         const n = err && err.name;
-        if (n === 'NoDeviceAudio') return 'No sound was shared: choose a tab or the entire screen and switch on “Also share … audio”';
+        if (n === 'NoDeviceAudio') return isFirefoxUA()
+            ? 'No sound was shared. In Firefox the “Also share audio” checkbox only appears when you choose “Entire screen” or a tab — not for a single window. Pick one of those, tick the box and try again'
+            : 'No sound was shared: choose a tab or the entire screen and switch on “Also share … audio”';
         if (n === 'DeviceDenied') return 'Sharing the device audio was cancelled';
         if (n === 'DeviceFailed') return 'Could not record the device audio in this browser';
         if (n === 'NotAllowedError') return 'No access to the microphone: allow it in your browser settings';

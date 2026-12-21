@@ -2455,6 +2455,7 @@ RemminStore.ready.then(async () => {
         updateMemoBtn(note);
         stopVoicePlayback();
         editorEl.innerHTML = sanitizeHtml(note.html);   // (also turns web addresses into links)
+        syncListSizes(editorEl);
         resetTextHistory();
         decorateVoiceChips();
         $('gridType').value = currentGridType(note);
@@ -4997,6 +4998,9 @@ RemminStore.ready.then(async () => {
     });
 
     editorEl.addEventListener('input', markTextChanged);
+    // list markers and indent follow the text size (also after pasting or a new list line)
+    let listSyncTimer = 0;
+    editorEl.addEventListener('input', () => { clearTimeout(listSyncTimer); listSyncTimer = setTimeout(() => syncListSizes(editorEl), 400); });
 
     // A web address becomes a link as soon as you type a space or Enter after it
     editorEl.addEventListener('input', (e) => {
@@ -5539,13 +5543,44 @@ RemminStore.ready.then(async () => {
     // a step bigger / smaller (Ctrl+Shift+> / <, like Word)
     const nextFontSize = (now, up) => (up ? FONT_SIZES.find((n) => n > now) || FONT_SIZES[FONT_SIZES.length - 1] : [...FONT_SIZES].reverse().find((n) => n < now) || FONT_SIZES[0]);
 
+    // List bullets/numbers and the indent follow the size of the text in the list. The size buttons put the
+    // size on spans inside the list item, so the li/ul themselves would keep the old size: the marker would
+    // stay tiny and the indent too narrow. These custom properties are presentation only — sanitizeHtml
+    // strips them on save — so this runs again after every load, render, input and font change.
+    function syncListSizes(root) {
+        if (!root || !root.querySelectorAll) return;
+        const lists = root.querySelectorAll('ul, ol');
+        if (!lists.length) return;
+        // the size of the first real text that belongs to el itself (not to a nested list or list item)
+        const sizeOfText = (el, sel) => {
+            const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+            for (let t = w.nextNode(); t; t = w.nextNode()) {
+                if (!t.data.replace(/\u200B/g, '').trim()) continue;
+                const p = t.parentElement;
+                if (p && p.closest(sel) === el) return parseFloat(getComputedStyle(p).fontSize) || 0;
+            }
+            return 0;
+        };
+        // the indent ratio keeps the current look at the normal size: 24px at 15px in the note, 1.3em on the board
+        const ratio = root.classList && root.classList.contains('cb-text') ? 1.3 : 1.6;
+        lists.forEach((list) => {
+            const size = sizeOfText(list, 'ul, ol') || parseFloat(getComputedStyle(list).fontSize) || 16;
+            list.style.setProperty('--liindent', `${Math.round(size * ratio * 10) / 10}px`);
+            [...list.children].forEach((li) => {
+                if (li.tagName !== 'LI') return;
+                const s = sizeOfText(li, 'li');
+                li.style.setProperty('--limarker', s ? `${Math.round(s * 10) / 10}px` : '1em');
+            });
+        });
+    }
+
     // Text
     function textFont(kind, value, saved) {
         if (!noteById(state.currentNoteId) || editorEl.contentEditable === 'false') return;
         editorEl.focus();
         if (saved) restoreRange(saved);
         recordText();
-        if (applyFont(editorEl, kind, value)) markTextChanged();
+        if (applyFont(editorEl, kind, value)) { markTextChanged(); syncListSizes(editorEl); }
         updateFontBtnsText();
     }
     function updateFontBtnsText() { showFontBtns($('textFontBtn'), $('textSizeBtn'), fontAt(editorEl)); }
@@ -19368,7 +19403,7 @@ RemminStore.ready.then(async () => {
         if (!from.length) return;
         to.push(cbSnap());
         cb.items = cbUnsnap(from.pop());
-        cb.sel = new Set([...cb.sel].filter((id) => cbById(id)));
+        cb.sel = cbWithGroups(new Set([...cb.sel].filter((id) => cbById(id))));
         cbRender();
         cbSave();
     }
@@ -19691,7 +19726,7 @@ RemminStore.ready.then(async () => {
                 } else if (cap) cap.remove();
             }
             const t = el.querySelector('.cb-text');
-            if (t && cb.editing !== it.id && el._html !== it.html) { t.innerHTML = sanitizeHtml(it.html || ''); el._html = it.html; }
+            if (t && cb.editing !== it.id && el._html !== it.html) { t.innerHTML = sanitizeHtml(it.html || ''); el._html = it.html; syncListSizes(t); }
             el.classList.toggle('selected', cb.sel.has(it.id));
             let handle = el.querySelector(':scope > .cb-handle');
             // the corner dot also stays while editing (select tool), so the field can be resized mid-typing
@@ -20061,10 +20096,17 @@ RemminStore.ready.then(async () => {
             } catch (_) { toast(`Could not add audio: ${file.name}`); }
         }
     }
+    let cbListSyncTimer = 0;
     cbBoard.addEventListener('input', (e) => {
         if (cb.editing && e.target.classList && e.target.classList.contains('cb-text')) {
             const el = e.target.closest('.cb-item');
             if (el && el.dataset.id === cb.editing) cbFitSticky(cbById(cb.editing), el, e.inputType);
+            clearTimeout(cbListSyncTimer);
+            cbListSyncTimer = setTimeout(() => {
+                syncListSizes(e.target);
+                const el2 = e.target.closest && e.target.closest('.cb-item');
+                if (el2 && el2.dataset.id === cb.editing) cbFitSticky(cbById(cb.editing), el2); // the indent may have changed the height
+            }, 400);
             return;
         }
         if (e.target.classList && e.target.classList.contains('voice-seek')) {
@@ -20243,9 +20285,15 @@ RemminStore.ready.then(async () => {
                 : 'Aspect ratio free – click to lock the ratio it has now';
         }
         if (cb.sel.size >= 2 && !cb.editing) groups.push($('cbGroupAlign'));
+        // group / ungroup: grouping needs 2+ things (not already one group), ungrouping a grouped thing
+        const groupedOnes = items.filter((it) => it.grp && cbGroupOf(it.id));
+        const oneWholeGroup = items.length > 1 && groupedOnes.length === items.length && new Set(items.map((it) => it.grp)).size === 1;
+        $('cbGroupBtn').hidden = !!cb.editing || items.length < 2 || oneWholeGroup;
+        $('cbUngroupBtn').hidden = !!cb.editing || !groupedOnes.length;
+        if (!$('cbGroupBtn').hidden || !$('cbUngroupBtn').hidden) groups.push($('cbGroupGroup'));
         const one = items.length === 1 && isMedia(items[0]) ? items[0] : null;
         cbCtx.show({
-            key: `${ids.join(',')}|${cb.editing || ''}|${one ? `${!!one.loop}|${(one.src || '').length}|${one.name || ''}` : ''}`,
+            key: `${ids.join(',')}|${cb.editing || ''}|${items.map((it) => it.grp || '').join(',')}|${one ? `${!!one.loop}|${(one.src || '').length}|${one.name || ''}` : ''}`,
             anchor: () => rectOf(ids.flatMap((id) => { const el = cbEls.get(id); return el ? [el, el.querySelector(':scope > .cb-frame-title, :scope > .cb-caption, :scope > .cb-video-bar')] : [cbBoard.querySelector(`[data-arrow="${id}"], [data-shape="${id}"]`)]; })),
             busy: () => !!cbAct && cbPointers.size > 0,
             groups,
@@ -20415,6 +20463,7 @@ RemminStore.ready.then(async () => {
         if (cb.editStart !== null && cb.editStart === cbSnap()) cb.undo.pop(); // nothing changed
         cb.editStart = null;
         if (window.getSelection().rangeCount && t.contains(window.getSelection().anchorNode)) window.getSelection().removeAllRanges();
+        cb.sel = cbWithGroups(cb.sel); // after typing in one thing of a group, the whole group is selected again
         if (save) cbSave();
         cbRender();
     }
@@ -20687,6 +20736,8 @@ RemminStore.ready.then(async () => {
             case 'cbUndo': cbUndoRedo(true); break;
             case 'cbRedo': cbUndoRedo(false); break;
             case 'cbDup': cbDuplicate(); break;
+            case 'cbGroupBtn': cbGroup(); break;
+            case 'cbUngroupBtn': cbUngroup(); break;
             case 'cbSnapBtn': state.prefs.collageSnap = !cbSnapOn(); savePrefs(); cbUpdateToolbar(); break;
             case 'cbFrameARLock': cbFrameARToggle(); break;
             case 'cbShapeRect': cbShapePresets('rect'); break;
@@ -20710,7 +20761,7 @@ RemminStore.ready.then(async () => {
         cbAddImages(e.target.files);
         e.target.value = '';
     });
-    cbCtx = makeCtxBar($('collageToolbar'), [$('cbGroupColors'), $('cbGroupShape'), $('cbGroupFrame'), $('cbGroupFormat'), $('cbGroupArrange'), $('cbGroupAlign')]);
+    cbCtx = makeCtxBar($('collageToolbar'), [$('cbGroupColors'), $('cbGroupShape'), $('cbGroupFrame'), $('cbGroupFormat'), $('cbGroupArrange'), $('cbGroupAlign'), $('cbGroupGroup')]);
     $('cbFrameAR').addEventListener('change', () => cbFrameARApply(false));
     $('cbFrameAR').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); cbFrameARApply(false); e.target.blur(); } }); // (apply at once; blur fires change, which is then a no-op)
     // right-click the Snapping button: type the snap distance in screen pixels
@@ -20777,6 +20828,40 @@ RemminStore.ready.then(async () => {
         });
         return out;
     }
+    // a group: things that share the same `grp` id act as one object. The selection always holds whole
+    // groups, so moving, scaling, duplicating or deleting one member does it to the whole group.
+    function cbGroupOf(id) {
+        const it = cbById(id);
+        if (!it || !it.grp) return null;
+        const members = cb.items.filter((x) => x.grp === it.grp);
+        return members.length > 1 ? members : null;
+    }
+    function cbWithGroups(ids) {
+        const out = new Set(ids);
+        [...ids].forEach((id) => { const g = cbGroupOf(id); if (g) g.forEach((m) => out.add(m.id)); });
+        return out;
+    }
+    function cbGroup() {
+        if (cb.editing || cb.sel.size < 2) return;
+        const items = cb.items.filter((it) => cb.sel.has(it.id));
+        if (items.length < 2) return;
+        const grps = new Set(items.map((it) => it.grp || ''));
+        if (grps.size === 1 && items[0].grp) return; // already one single group
+        cbRecord();
+        const g = uid();
+        items.forEach((it) => { it.grp = g; }); // a fresh id: regrouping merges whatever was selected
+        cbRender();
+        cbSave();
+    }
+    function cbUngroup() {
+        if (cb.editing || !cb.sel.size) return;
+        const items = cb.items.filter((it) => cb.sel.has(it.id) && it.grp);
+        if (!items.length) return;
+        cbRecord();
+        items.forEach((it) => { delete it.grp; });
+        cbRender();
+        cbSave();
+    }
     function cbCopies(list, dx, dy) {
         const map = new Map();
         const copies = list.filter((it) => it.type !== 'arrow').map((it) => {
@@ -20796,6 +20881,13 @@ RemminStore.ready.then(async () => {
                 } else { c[k] = { x: c[k].x + dx, y: c[k].y + dy }; }
             });
             copies.push(c);
+        });
+        // a copied group stays a group, but a new one (no longer tied to the original)
+        const grpMap = new Map();
+        copies.forEach((c) => {
+            if (!c.grp) return;
+            if (!grpMap.has(c.grp)) grpMap.set(c.grp, uid());
+            c.grp = grpMap.get(c.grp);
         });
         return copies;
     }
@@ -21087,11 +21179,15 @@ RemminStore.ready.then(async () => {
         let id = edgeId || (arrowG ? arrowG.dataset.arrow : shapeG ? shapeG.dataset.shape : (itemEl && !onFrameBody ? itemEl.dataset.id : null));
         if (id) {
             cb.ptSel = new Set(); // clicking a thing clears the point selection
+            // a group clicks as one object: selecting or shift-toggling one member does it to all of them
+            const mates = cbGroupOf(id);
+            const together = mates ? new Set(mates.map((m) => m.id)) : new Set([id]);
             if (e.shiftKey) {
-                if (cb.sel.has(id)) cb.sel.delete(id); else cb.sel.add(id);
+                const anyOn = [...together].some((x) => cb.sel.has(x));
+                together.forEach((x) => { if (anyOn) cb.sel.delete(x); else cb.sel.add(x); });
                 cbRender();
                 if (!cb.sel.has(id)) return;
-            } else if (!cb.sel.has(id)) cb.sel = new Set([id]);
+            } else cb.sel = cbWithGroups(cb.sel.has(id) ? cb.sel : together);
             let ids = cbExpanded(cb.sel);
             const startItems = cbSnap();
             if (e.altKey) {
@@ -21331,7 +21427,7 @@ RemminStore.ready.then(async () => {
                     : !(ir.x > r.x + r.w || ir.x + ir.w < r.x || ir.y > r.y + r.h || ir.y + ir.h < r.y);
                 if (hit) sel.add(it.id);
             });
-            cb.sel = sel;
+            cb.sel = cbWithGroups(sel); // a marquee that touches one member takes the whole group
             cbRender();
         }
     });
@@ -21359,7 +21455,9 @@ RemminStore.ready.then(async () => {
                 tapped = true;
                 // a single click on a note: type in it right away (no double-click needed; touch keeps double-tap)
                 const it = act.clickId ? cbById(act.clickId) : null;
-                if (e.type === 'pointerup' && it && (it.type === 'sticky' || it.type === 'text') && e.pointerType === 'mouse' && !e.shiftKey && !e.altKey && cb.tool === 'select') {
+                // a thing inside a group is not edited by a single click: that click selects the whole
+                // group (double-click still opens the thing itself to type in it)
+                if (e.type === 'pointerup' && it && (it.type === 'sticky' || it.type === 'text') && e.pointerType === 'mouse' && !e.shiftKey && !e.altKey && cb.tool === 'select' && !cbGroupOf(it.id)) {
                     cbLastTap = null;
                     cbStartEdit(it.id);
                     return;
@@ -21396,16 +21494,19 @@ RemminStore.ready.then(async () => {
                 tapped = true;
                 if (act.frame) {
                     // a click on a frame body selects the frame; Shift adds it to / removes it from the selection
+                    const fm = cbGroupOf(act.frame);
+                    const fset = fm ? new Set(fm.map((m) => m.id)) : new Set([act.frame]);
                     if (cbDownShift) {
-                        if (cb.sel.has(act.frame)) cb.sel.delete(act.frame); else cb.sel.add(act.frame);
-                    } else cb.sel = new Set([act.frame]);
+                        const anyOn = [...fset].some((x) => cb.sel.has(x));
+                        fset.forEach((x) => { if (anyOn) cb.sel.delete(x); else cb.sel.add(x); });
+                    } else cb.sel = fset;
                     cbRender();
                 }
             }
         } else if (act.type === 'pan') {
             if (!act.moved) {
                 tapped = true;
-                if (act.tapFrame) { cb.sel = new Set([act.tapFrame]); cbRender(); }
+                if (act.tapFrame) { cb.sel = cbWithGroups(new Set([act.tapFrame])); cbRender(); }
                 else if (cb.sel.size || cb.ptSel.size) { cb.sel = new Set(); cb.ptSel = new Set(); cbRender(); }
             }
         }
@@ -21482,7 +21583,7 @@ RemminStore.ready.then(async () => {
             const it = id && cbById(id);
             if (it && !['image', 'video', 'audio'].includes(it.type)) { // those have their own menu on right-mouse-down
                 e.preventDefault();
-                if (!cb.sel.has(id)) { cb.sel = new Set([id]); cb.ptSel = new Set(); }
+                if (!cb.sel.has(id)) { cb.sel = cbWithGroups(new Set([id])); cb.ptSel = new Set(); }
                 cbRender();
                 const title = { shape: 'Shape', frame: 'Frame', ink: 'Line', arrow: 'Arrow' }[it.type] || 'Note';
                 menuAt(e.clientX, e.clientY, title, cbItemMenuActions(it));
@@ -21527,6 +21628,7 @@ RemminStore.ready.then(async () => {
         if (mod && !e.altKey && k === 'z') { e.preventDefault(); cbUndoRedo(!e.shiftKey); return; }
         if (mod && !e.altKey && k === 'y') { e.preventDefault(); cbUndoRedo(false); return; }
         if (mod && k === 'd') { e.preventDefault(); cbDuplicate(); return; }
+        if (mod && k === 'g') { e.preventDefault(); if (e.shiftKey) cbUngroup(); else cbGroup(); return; }
         if (mod && k === 'a') { e.preventDefault(); cb.sel = new Set(cb.items.map((i) => i.id)); cb.ptSel = new Set(); cbRender(); return; }
         if (mod && (e.key === '=' || e.key === '+')) { e.preventDefault(); cbZoomAt(cbBoard.clientWidth / 2, cbBoard.clientHeight / 2, 1.25); return; }
         if (mod && e.key === '-') { e.preventDefault(); cbZoomAt(cbBoard.clientWidth / 2, cbBoard.clientHeight / 2, 0.8); return; }
@@ -21639,7 +21741,7 @@ RemminStore.ready.then(async () => {
     }
     // typing in a sticky note / text: the selected text (or what you type next); selected notes / texts: all of their text
     function cbFont(kind, value, saved) {
-        cbFormat((t) => { if (saved && t.contains(saved.commonAncestorContainer)) restoreRange(saved); applyFont(t, kind, value); });
+        cbFormat((t) => { if (saved && t.contains(saved.commonAncestorContainer)) restoreRange(saved); applyFont(t, kind, value); syncListSizes(t); });
         if (cb.editing) {
             const el = cbEls.get(cb.editing);
             if (el) cbFitSticky(cbById(cb.editing), el);

@@ -7049,7 +7049,8 @@ RemminStore.ready.then(async () => {
             if (title) write(title, mid ? r.x + r.w / 2 : r.x, r.y - TITLE * 0.5, titleFont, textColor, mid ? 'center' : 'left');
             if (it.type === 'frame' || it.type === 'sticky') {
                 g.shadowColor = 'rgba(0,0,0,.3)'; g.shadowBlur = 11 * k; g.shadowOffsetY = 3 * k;
-                fill(r, 3, it.color || CB_DEFAULT[it.type]);
+                // a frame keeps the corner roundness it has on the board (4 = the old fixed look)
+                fill(r, it.type === 'frame' ? (it.radius == null ? 4 : it.radius) : 3, it.color || CB_DEFAULT[it.type]);
                 g.shadowColor = 'transparent';
             }
             if (it.type === 'sticky') { g.save(); box(r, 3); g.clip(); await drawText(el.querySelector('.cb-text')); g.restore(); }
@@ -19625,8 +19626,13 @@ RemminStore.ready.then(async () => {
             const sel = cb.sel.has(it.id), single = sel && cb.sel.size === 1;
             const op = it.opacity == null ? 1 : Math.max(0, Math.min(1, it.opacity));
             const spot = single ? cbShapeAddSpot(it) : null;
+            const d = cbShapePathD(pts);
             out += `<g data-shape="${it.id}" class="cb-shape${sel ? ' cb-sel' : ''}">` +
-                `<path class="cb-shape-fill" d="${cbShapePathD(pts)}" fill="${escapeHtml(it.color || CB_DEFAULT.shape)}" fill-opacity="${op}"/>` +
+                `<path class="cb-shape-fill" d="${d}" fill="${escapeHtml(it.color || CB_DEFAULT.shape)}" fill-opacity="${op}"/>` +
+                // the selection line lies exactly inside the edge: the stroke is clipped to the shape, so its
+                // outer side coincides with the shape's true edge (same accuracy as the item outlines)
+                (sel ? `<clipPath id="cbclip-${it.id}"><path d="${d}"/></clipPath>` +
+                    `<path class="cb-shape-sel" d="${d}" clip-path="url(#cbclip-${it.id})" stroke-width="${4 / s}"/>` : '') +
                 (single ? pts.map((p, i) =>
                     (p.h1 ? `<line class="cb-shape-hline" stroke-width="${1.5 / s}" x1="${p.x}" y1="${p.y}" x2="${p.h1.x}" y2="${p.h1.y}"/>` +
                         `<circle class="cb-shape-h" data-shape="${it.id}" data-pt="${i}" data-h="h1" cx="${p.h1.x}" cy="${p.h1.y}" r="${5 / s}" stroke-width="${1.5 / s}"/>` : '') +
@@ -19705,6 +19711,7 @@ RemminStore.ready.then(async () => {
             if (it.type === 'sticky') { el.style.background = it.color || CB_DEFAULT.sticky; el.style.color = textOn(it.color || CB_DEFAULT.sticky); }
             if (it.type === 'frame') {
                 el.style.background = it.color || CB_DEFAULT.frame;
+                el.style.borderRadius = `${it.radius == null ? 4 : it.radius}px`; // corner roundness, 4 = the old fixed look
                 const t = el.firstChild;
                 if (cb.editing !== it.id && t.textContent !== (it.title || 'Frame')) t.textContent = it.title || 'Frame';
             }
@@ -20283,6 +20290,10 @@ RemminStore.ready.then(async () => {
             lockBtn.title = oneFrame.ar
                 ? 'Aspect ratio locked – click to unlock (scale freely again)'
                 : 'Aspect ratio free – click to lock the ratio it has now';
+            const rad = oneFrame.radius == null ? 4 : oneFrame.radius;
+            const radInput = $('cbFrameRadius');
+            if (document.activeElement !== radInput) radInput.value = String(rad);
+            $('cbFrameRadiusLabel').textContent = String(rad);
         }
         if (cb.sel.size >= 2 && !cb.editing) groups.push($('cbGroupAlign'));
         // group / ungroup: grouping needs 2+ things (not already one group), ungrouping a grouped thing
@@ -20630,6 +20641,20 @@ RemminStore.ready.then(async () => {
         cbRender();
     });
     $('cbShapeOpacity').addEventListener('change', () => { if (cbOpacityRecorded) cbSave(); cbOpacityRecorded = false; });
+
+    // the roundness of a frame's corners (0 = sharp); one undo step per drag, like the shape opacity
+    let cbRadiusRecorded = false;
+    $('cbFrameRadius').addEventListener('pointerdown', () => { cbRadiusRecorded = false; });
+    $('cbFrameRadius').addEventListener('input', (e) => {
+        const it = cb.sel.size === 1 ? cbById([...cb.sel][0]) : null;
+        if (!it || it.type !== 'frame') return;
+        if (!cbRadiusRecorded) { cbRecord(); cbRadiusRecorded = true; }
+        const r = Math.max(0, Math.round(Number(e.target.value) || 0));
+        it.radius = r;
+        $('cbFrameRadiusLabel').textContent = String(r);
+        cbRender();
+    });
+    $('cbFrameRadius').addEventListener('change', () => { if (cbRadiusRecorded) cbSave(); cbRadiusRecorded = false; });
 
     // toolbar buttons keep the text cursor where it is
     $('collageToolbar').addEventListener('pointerdown', (e) => {

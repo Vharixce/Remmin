@@ -2306,7 +2306,9 @@ body.touch-dragging, body.touch-dragging * { -webkit-user-select: none !importan
 }
 .cb-frame.selected .cb-frame-title { color: var(--primary); }
 .cb-image img { display: block; width: 100%; height: 100%; object-fit: fill; pointer-events: none; border-radius: 2px; }
-.cb-item.selected { outline: calc(2px / var(--cbs)) solid var(--primary); outline-offset: calc(2px / var(--cbs)); }
+/* the selection outline lies exactly inside the edge: its outer side coincides with the object's true
+   edge, so what you see is what the Align button and the snapping use */
+.cb-item.selected { outline: calc(2px / var(--cbs)) solid var(--primary); outline-offset: calc(-2px / var(--cbs)); }
 .cb-editing { cursor: text; }
 .cb-editing, .cb-editing * { user-select: text; -webkit-user-select: text; }
 .cb-handle {
@@ -2321,8 +2323,10 @@ body.touch-dragging, body.touch-dragging * { -webkit-user-select: none !importan
 .cb-sel .cb-arrow-line, .cb-sel polygon { filter: drop-shadow(0 0 2px var(--primary)) drop-shadow(0 0 2px var(--primary)); }
 .cb-arrow-end { fill: #fff; stroke: var(--primary); pointer-events: all; cursor: move; }
 /* shapes: a filled polygon in the SVG layer; its points and curve handles only exist while it is the only selection.
-   The fill keeps its true colour when selected (no glow: that would tint semi-transparent fills) — the points mark the selection. */
+   The fill keeps its true colour when selected (no glow: that would tint semi-transparent fills) — an exact
+   outline inside the edge (clipped to the shape) plus the points mark the selection. */
 .cb-shape-fill { pointer-events: none; }
+.cb-shape-sel { fill: none; stroke: var(--primary); pointer-events: none; }
 .collage-board[data-tool="select"] .cb-shape-fill { pointer-events: all; cursor: move; }
 .cb-shape-pt { fill: #fff; stroke: var(--text-dim); pointer-events: all; }
 .collage-board[data-tool="select"] .cb-shape-pt { cursor: move; }
@@ -2582,7 +2586,7 @@ body.touch-dragging, body.touch-dragging * { -webkit-user-select: none !importan
 .cb-video:not(.selected):hover::after { opacity: 1; }
 
 /* scale handle for several selected things */
-.cb-group-box { position: absolute; display: none; pointer-events: none; outline: calc(1.5px / var(--cbs)) dashed var(--primary); outline-offset: calc(6px / var(--cbs)); }
+.cb-group-box { position: absolute; display: none; pointer-events: none; outline: calc(1.5px / var(--cbs)) dashed var(--primary); outline-offset: calc(-1.5px / var(--cbs)); } /* dashed line exactly inside the selection bounds, not around them */
 .cb-group-handle {
     position: absolute; right: calc(-14px / var(--cbs)); bottom: calc(-14px / var(--cbs)); pointer-events: all;
     width: calc(13px / var(--cbs)); height: calc(13px / var(--cbs));
@@ -2692,7 +2696,7 @@ video.missing { min-height: 120px; }
 .cb-audio .cb-chip { width: 100%; margin: 0; box-shadow: 0 4px 14px rgba(0, 0, 0, .35); background: #2a2550; }
 .cb-audio .voice-name { cursor: inherit; flex: 1; min-width: 0; }
 .cb-audio .voice-name:hover { text-decoration: none; }
-.cb-audio.selected .cb-chip { outline: 2px solid var(--primary); outline-offset: 2px; }
+.cb-audio.selected .cb-chip { outline: 2px solid var(--primary); outline-offset: -2px; }
 /* the controls of a video in Draw */
 .draw-video-controls { position: fixed; z-index: 1500; display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 8px; box-sizing: border-box; border-radius: 0 0 6px 6px; background: linear-gradient(transparent, rgba(0, 0, 0, .75) 35%); color: #fff; font-size: 12px; }
 .draw-video-controls[hidden] { display: none; }

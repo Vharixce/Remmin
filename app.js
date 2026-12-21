@@ -20024,41 +20024,47 @@ RemminStore.ready.then(async () => {
     // points. All edges become straight (no curve handles). The shape is rewritten around its new bounding box
     // in world units (vw = w keeps the scale at 1), so nothing drifts.
     // The triangle tries all four rotations (0/90/180/270°) and the hexagon both distinct orientations of a
-    // regular hexagon (flat-top and pointy-top, 90° apart); the orientation wins whose outline the current
-    // points lie closest to. The hexagon is always perfect: six vertices on one circle, so every side has
-    // exactly the same length. (A square looks the same in every rotation, so it has one candidate.)
+    // regular hexagon (flat-top and pointy-top, 90° apart); the orientation wins whose corners lie closest
+    // to the current points. The triangle is always equilateral and the hexagon always regular: vertices on
+    // one circle, so every side has exactly the same length. (A square looks the same in every rotation.)
     function cbShapePreset(it, kind) {
         const pts = cbShapePts(it);
         if (!pts.length) return;
         let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
         pts.forEach((p) => { x1 = Math.min(x1, p.x); y1 = Math.min(y1, p.y); x2 = Math.max(x2, p.x); y2 = Math.max(y2, p.y); });
         const w = Math.max(1, x2 - x1), h = Math.max(1, y2 - y1), cx = (x1 + x2) / 2, cy = (y1 + y2) / 2;
-        // how far a point lies from a polygon's outline (its closest edge)
-        const outlineDist = (p, poly) => {
-            let best = Infinity;
-            for (let i = 0; i < poly.length; i++) {
-                const a = poly[i], b = poly[(i + 1) % poly.length];
-                const dx = b.x - a.x, dy = b.y - a.y, len2 = dx * dx + dy * dy || 1;
-                const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2));
-                best = Math.min(best, Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy));
-            }
-            return best;
-        };
-        const outlineDistSum = (poly) => pts.reduce((sum, p) => sum + outlineDist(p, poly), 0);
-        // the candidate whose outline the current points lie closest to
-        const closest = (cands) => cands.reduce((best, c) => (outlineDistSum(c) < outlineDistSum(best) ? c : best));
+        // how well a candidate matches the current points: every point to its nearest candidate corner, and
+        // every candidate corner to its nearest point — so the corners land where the nodes are
+        const matchError = (poly) =>
+            pts.reduce((s, p) => s + Math.min(...poly.map((v) => Math.hypot(p.x - v.x, p.y - v.y))), 0) +
+            poly.reduce((s, v) => s + Math.min(...pts.map((p) => Math.hypot(p.x - v.x, p.y - v.y))), 0);
+        // the candidate whose corners lie closest to the current points
+        const closest = (cands) => cands.reduce((best, c) => (matchError(c) < matchError(best) ? c : best));
         let world;
         if (kind === 'rect') world = [{ x: x1, y: y1 }, { x: x2, y: y1 }, { x: x2, y: y2 }, { x: x1, y: y2 }];
         else if (kind === 'square') {
             const a = Math.max(w, h) / 2; // the square surrounds the current points, centred on them
             world = [{ x: cx - a, y: cy - a }, { x: cx + a, y: cy - a }, { x: cx + a, y: cy + a }, { x: cx - a, y: cy + a }];
         } else if (kind === 'triangle') {
-            // the four rotations, each fitted to the same bounding box
+            // always a perfect equilateral triangle: three vertices on one circle, so all three sides are
+            // exactly equal (side = √3 × R). The four rotations are distinct orientations; R is chosen to
+            // match the points' bounding box as closely as possible (least squares: up/down have bbox
+            // √3R × 1.5R, left/right 1.5R × √3R), each candidate is centred on the points, and the one
+            // whose corners lie closest to the points wins.
+            const SQ3 = Math.sqrt(3);
+            const tri = (R, apexDeg) => {
+                const vs = Array.from({ length: 3 }, (_, i) => {
+                    const a = (apexDeg + i * 120) * Math.PI / 180;
+                    return { x: cx + R * Math.cos(a), y: cy + R * Math.sin(a) };
+                });
+                const b = cbShapeBox(vs); // centre the candidate's bounding box on the points
+                return vs.map((p) => ({ x: p.x + cx - b.cx, y: p.y + cy - b.cy }));
+            };
             world = closest([
-                [{ x: cx, y: y1 }, { x: x2, y: y2 }, { x: x1, y: y2 }], // 0°: pointing up
-                [{ x: x2, y: cy }, { x: x1, y: y1 }, { x: x1, y: y2 }], // 90°: pointing right
-                [{ x: cx, y: y2 }, { x: x2, y: y1 }, { x: x1, y: y1 }], // 180°: pointing down
-                [{ x: x1, y: cy }, { x: x2, y: y2 }, { x: x2, y: y1 }], // 270°: pointing left
+                tri((4 * SQ3 * w + 6 * h) / 21, 270), // up: bbox √3R × 1.5R
+                tri((6 * w + 4 * SQ3 * h) / 21, 0), // right: bbox 1.5R × √3R
+                tri((4 * SQ3 * w + 6 * h) / 21, 90), // down: bbox √3R × 1.5R
+                tri((6 * w + 4 * SQ3 * h) / 21, 180), // left: bbox 1.5R × √3R
             ]);
         } else {
             // a perfect hexagon: six vertices on a circle of radius R, so every side is exactly R long.

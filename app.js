@@ -19640,6 +19640,8 @@ RemminStore.ready.then(async () => {
             const sel = cb.sel.has(it.id), single = sel && cb.sel.size === 1;
             const op = it.opacity == null ? 1 : Math.max(0, Math.min(1, it.opacity));
             const spot = single ? cbShapeAddSpot(it) : null;
+            const bb = single ? cbShapeBox(pts) : null;
+            const hx = bb ? bb.cx : 0, hy = bb ? bb.y1 - 26 / s : 0; // the rotate handle above the top edge
             const d = cbShapePathD(pts);
             out += `<g data-shape="${it.id}" class="cb-shape${sel ? ' cb-sel' : ''}">` +
                 `<path class="cb-shape-fill" d="${d}" fill="${escapeHtml(it.color || CB_DEFAULT.shape)}" fill-opacity="${op}"/>` +
@@ -19660,6 +19662,12 @@ RemminStore.ready.then(async () => {
                 (spot ? `<g class="cb-shape-add" data-shape="${it.id}">` +
                     `<circle cx="${spot.x}" cy="${spot.y}" r="${9 / s}" stroke-width="${2 / s}"/>` +
                     `<path d="M${spot.x - 4 / s} ${spot.y}H${spot.x + 4 / s}M${spot.x} ${spot.y - 4 / s}V${spot.y + 4 / s}" stroke-width="${2 / s}"/>` +
+                    `</g>` : '') +
+                (single ? `<g class="cb-shape-rot" data-shape="${it.id}">` +
+                    `<title>Rotate: drag in 15° steps, or click to turn 15° clockwise</title>` +
+                    `<circle class="cb-shape-rot-hit" cx="${hx}" cy="${hy}" r="${15 / s}"/>` +
+                    `<circle class="cb-shape-rot-bg" cx="${hx}" cy="${hy}" r="${9 / s}" stroke-width="${1.5 / s}"/>` +
+                    `<path class="cb-shape-rot-ico" d="${cbRotIconD(hx, hy, 6 / s)}" stroke-width="${1.8 / s}"/>` +
                     `</g>` : '') +
                 '</g>';
         });
@@ -20082,6 +20090,48 @@ RemminStore.ready.then(async () => {
         cbRender();
         cbSave();
         updateCbCtx();
+    }
+    // the bounding box of world points and its centre
+    function cbShapeBox(pts) {
+        let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+        pts.forEach((p) => { x1 = Math.min(x1, p.x); y1 = Math.min(y1, p.y); x2 = Math.max(x2, p.x); y2 = Math.max(y2, p.y); });
+        return { x1, y1, x2, y2, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2 };
+    }
+    // rotate world points around a centre and write them back around their new bounding box (vw = w: scale 1,
+    // so nothing drifts and later presets and point drags keep working in world units). The bounding box stays
+    // centred on the rotation centre, so repeated 15° steps spin the shape in place instead of letting it walk.
+    function cbShapeRotate(it, worldPts, center, angle) {
+        const cos = Math.cos(angle), sin = Math.sin(angle);
+        let rot = worldPts.map((q) => ({
+            x: center.x + (q.x - center.x) * cos - (q.y - center.y) * sin,
+            y: center.y + (q.x - center.x) * sin + (q.y - center.y) * cos,
+        }));
+        const b0 = cbShapeBox(rot);
+        const dx = center.x - b0.cx, dy = center.y - b0.cy;
+        if (dx || dy) rot = rot.map((q) => ({ x: q.x + dx, y: q.y + dy }));
+        const bb = cbShapeBox(rot);
+        it.x = bb.x1; it.y = bb.y1; it.w = Math.max(1, bb.x2 - bb.x1); it.h = Math.max(1, bb.y2 - bb.y1);
+        it.vw = it.w; it.vh = it.h;
+        it.pts = rot.map((q) => ({ x: q.x - bb.x1, y: q.y - bb.y1 }));
+    }
+    // the rotate handle turns in steps of 15°
+    const cbRotStep = Math.PI / 12;
+    const cbRotSnap = (a) => Math.round(a / cbRotStep) * cbRotStep;
+    // the classic circular-arrow icon of the rotate handle, in world units around (cx, cy):
+    // a 310° arc with the gap at the top right and an arrowhead pointing along the motion
+    function cbRotIconD(cx, cy, r) {
+        const rad = (d) => d * Math.PI / 180;
+        const pt = (deg) => [cx + r * Math.cos(rad(deg)), cy + r * Math.sin(rad(deg))];
+        const [sx, sy] = pt(340), [ex, ey] = pt(290);
+        const tx = -Math.sin(rad(290)), ty = Math.cos(rad(290)); // the motion direction at the arc's end
+        const barb = (sign) => {
+            const ang = Math.atan2(-ty, -tx) + sign * rad(35);
+            return [ex + r * 0.55 * Math.cos(ang), ey + r * 0.55 * Math.sin(ang)];
+        };
+        const [a1x, a1y] = barb(1), [a2x, a2y] = barb(-1);
+        const f = (n) => Math.round(n * 100) / 100;
+        return `M${f(sx)} ${f(sy)}A${f(r)} ${f(r)} 0 1 1 ${f(ex)} ${f(ey)}` +
+            `M${f(ex)} ${f(ey)}L${f(a1x)} ${f(a1y)}M${f(ex)} ${f(ey)}L${f(a2x)} ${f(a2y)}`;
     }
     // right-click a thing on the board: the arrange actions (also in the toolbar)
     function cbItemMenuActions(it) {
@@ -21194,6 +21244,17 @@ RemminStore.ready.then(async () => {
             if (it && spot) cbShapeInsert(it, spot, spot.seg); // adds the point between the two selected points and selects it
             return;
         }
+        const rot = e.target.closest('.cb-shape-rot');
+        if (rot) {
+            // the rotate handle above a single-selected shape: drag to turn in 15° steps, click to step 15°
+            const rit = cbById(rot.dataset.shape);
+            const rpts = rit && rit.type === 'shape' ? cbShapePts(rit) : null;
+            if (!rpts || !rpts.length) return;
+            const rbb = cbShapeBox(rpts);
+            cbAct = { type: 'shaperot', id: rit.id, center: { x: rbb.cx, y: rbb.cy }, orig: rpts.map((q) => ({ x: q.x, y: q.y })),
+                a0: Math.atan2(p.y - rbb.cy, p.x - rbb.cx), start: p, recorded: false, moved: false };
+            return;
+        }
         const spt = e.target.closest('.cb-shape-pt');
         if (spt) {
             const sid = spt.dataset.shape, i = Number(spt.dataset.pt);
@@ -21454,6 +21515,15 @@ RemminStore.ready.then(async () => {
                 });
             }
             cbRender();
+        } else if (cbAct.type === 'shaperot') {
+            const it = cbById(cbAct.id);
+            if (!it) return;
+            if (!cbAct.moved && !far) return; // a click steps 15° on release; only a real drag rotates
+            if (!cbAct.recorded) { cbRecord(); cbAct.recorded = true; }
+            cbAct.moved = true;
+            const a = Math.atan2(p.y - cbAct.center.y, p.x - cbAct.center.x);
+            cbShapeRotate(it, cbAct.orig, cbAct.center, cbRotSnap(a - cbAct.a0)); // snapped to 15° steps
+            cbRender();
         } else if (cbAct.type === 'newarrow' || cbAct.type === 'arrowend') {
             if (cbAct.type === 'newarrow' && !cbAct.id) {
                 if (!far) return;
@@ -21542,6 +21612,20 @@ RemminStore.ready.then(async () => {
             if (act.recorded && !act.moved) cbSave(); // an Alt-click copy
         } else if (act.type === 'resize' || act.type === 'arrowend' || act.type === 'groupscale' || act.type === 'shapept' || act.type === 'shapeh') {
             if (act.recorded) cbSave();
+        } else if (act.type === 'shaperot') {
+            if (act.moved) { if (act.recorded) cbSave(); }
+            else {
+                // a plain click on the rotate handle steps 15° clockwise
+                const it = cbById(act.id);
+                const wp = it && it.type === 'shape' ? cbShapePts(it) : null;
+                if (wp && wp.length) {
+                    const bb = cbShapeBox(wp);
+                    cbRecord();
+                    cbShapeRotate(it, wp, { x: bb.cx, y: bb.cy }, cbRotStep);
+                    cbRender();
+                    cbSave();
+                }
+            }
         } else if (act.type === 'newtext') {
             cbSetTool('select');
             const b = act.box && act.box.w * cb.view.s >= 12 && act.box.h * cb.view.s >= 12 ? act.box : null;

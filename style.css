@@ -2336,6 +2336,10 @@ body.touch-dragging, body.touch-dragging * { -webkit-user-select: none !importan
 .cb-shape-add path { stroke: #fff; fill: none; pointer-events: none; }
 .cb-shape-h { fill: var(--primary); stroke: #fff; pointer-events: all; cursor: move; }
 .cb-shape-hline { stroke: var(--primary); pointer-events: none; }
+/* the rotate handle above a single-selected shape: a circular arrow in a disc */
+.cb-shape-rot-hit { fill: transparent; pointer-events: all; cursor: grab; }
+.cb-shape-rot-bg { fill: var(--primary); stroke: #fff; }
+.cb-shape-rot-ico { fill: none; stroke: #fff; stroke-linecap: round; stroke-linejoin: round; }
 /* the colour wheel of a shape (in the colour menu) */
 .cb-wheel { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 4px; }
 .cb-wheel canvas { width: 176px; height: 176px; cursor: crosshair; touch-action: none; border-radius: 50%; }

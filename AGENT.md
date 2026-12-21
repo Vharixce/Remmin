@@ -13,6 +13,9 @@ Plain HTML/CSS/JS — no build step, no npm. Open `index.html` to run.
 - `i18n.js` — translations (8 languages)
 - `piper-tts.js` — Piper TTS wrapper module
 - `vendor/piper/` — vendored Piper TTS runtime (~100MB: WASM, ONNX runtime, phonemizer)
+- `vendor/tinyld/` — vendored tinyld 1.3.4 language detector (MIT, classic script exposing
+  `window.tinyld`; converted from the ESM browser bundle). Used by `textLang()` in app.js
+  to pick the voice language of spoken titles / read-aloud text; falls back to the site language
 - `lang/` — language files
 
 ### AI / TTS / STT architecture

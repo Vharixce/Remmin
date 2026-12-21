@@ -24496,7 +24496,7 @@ RemminStore.ready.then(async () => {
         const pref = piperVoicePref();
         // A fixed voice that has since been blocked falls back to auto
         if (pref !== 'auto' && !PiperTTS.isBlocked(pref)) return pref;
-        const lang = readLang(text);
+        const lang = textLang(text);
         const voice = await PiperTTS.voiceForLang(lang);
         return voice || 'en_US-hfc_female-medium';
     }
@@ -24606,6 +24606,75 @@ RemminStore.ready.then(async () => {
             if (n > score) { best = lang; score = n; }
         });
         return score >= 2 ? best : String(I18N.lang || navigator.language || 'en').slice(0, 2).toLowerCase();
+    }
+    // scripts whose alphabet points to one language (no statistics needed): the script must cover
+    // at least half of the letters, so one foreign character does not decide the language
+    const SCRIPT_LANGS = [
+        [/[\u3040-\u30ff]/g, 'ja'],             // kana → Japanese
+        [/[\uac00-\ud7af\u1100-\u11ff]/g, 'ko'], // hangul → Korean
+        [/[\u4e00-\u9fff]/g, 'zh'],             // han → Chinese
+        [/[\u0400-\u04ff]/g, 'ru'],             // cyrillic → Russian (Ukrainian below)
+        [/[\u0370-\u03ff]/g, 'el'],             // greek
+        [/[\u0590-\u05ff]/g, 'he'],             // hebrew
+        [/[\u0600-\u06ff]/g, 'ar'],             // arabic (Persian / Urdu below)
+        [/[\u0900-\u097f]/g, 'hi'],             // devanagari → Hindi
+        [/[\u0980-\u09ff]/g, 'bn'],             // bengali
+        [/[\u0e00-\u0e7f]/g, 'th'],             // thai
+        [/[\u0530-\u058f]/g, 'hy'],             // armenian
+        [/[\u10a0-\u10ff]/g, 'ka']              // georgian
+    ];
+    function scriptLang(text) {
+        const letters = text.match(/\p{L}/gu) || [];
+        if (!letters.length) return '';
+        const count = (re) => (text.match(re) || []).length;
+        // Japanese writes kanji together with kana; Chinese (almost) never uses kana
+        const kana = count(/[\u3040-\u30ff]/g), han = count(/[\u4e00-\u9fff]/g);
+        if (kana && (kana + han) * 2 >= letters.length) return 'ja';
+        let best = '', n = 0;
+        SCRIPT_LANGS.forEach(([re, lang]) => {
+            const c = count(re);
+            if (c > n) { n = c; best = lang; }
+        });
+        if (n * 2 < letters.length) return ''; // not dominant: mixed or latin text
+        if (best === 'ru' && /[іїєґ]/i.test(text)) return 'uk';
+        if (best === 'ar' && /[پچژگی]/.test(text)) return 'fa';
+        if (best === 'ar' && /[ڑںھہٹڈ]/.test(text)) return 'ur';
+        return best;
+    }
+    // languages the detector below may choose from (ISO 639-1): the common ones, so that an
+    // obscure language cannot win a short title by accident
+    const TEXTLANG_ONLY = ['en', 'nl', 'de', 'fr', 'es', 'it', 'pt', 'ru', 'uk', 'be', 'pl', 'cs', 'sk', 'sr', 'mk', 'bg', 'ro', 'hu', 'el', 'tr', 'sv', 'da', 'fi', 'no', 'is', 'lv', 'lt', 'hy', 'he', 'ar', 'fa', 'ur', 'hi', 'bn', 'ta', 'te', 'kn', 'gu', 'th', 'vi', 'id', 'my', 'km', 'ja', 'ko', 'zh', 'mn', 'kk', 'am'];
+    // the language of a piece of text, for choosing a voice: first the script, then the vendored
+    // tinyld detector combined with the common-word lists of readLang (a clear winner wins; a tie
+    // or a weak score is unsure). When all of that is unsure, the website language of the settings
+    // is assumed — titles are usually written in that language.
+    function textLang(text) {
+        const t = String(text || '').trim();
+        const site = String(I18N.lang || navigator.language || 'en').slice(0, 2).toLowerCase();
+        if (!t) return site;
+        const scripted = scriptLang(t);
+        if (scripted) return scripted;
+        let all = [];
+        try {
+            if (window.tinyld && typeof window.tinyld.detectAll === 'function') all = window.tinyld.detectAll(t, { only: TEXTLANG_ONLY }) || [];
+        } catch (_) { all = []; }
+        const words = t.toLowerCase().match(/\p{L}+/gu) || [];
+        const hitCount = {};
+        Object.keys(READ_WORDS).forEach((lang) => {
+            const set = READ_WORDS[lang];
+            hitCount[lang] = words.reduce((n, w) => n + (set.has(w) ? 1 : 0), 0);
+        });
+        // tinyld's accuracy plus a bonus for every common word of that language in the text
+        const score = new Map();
+        all.forEach((r) => { if (r && r.lang) score.set(r.lang, (r.accuracy || 0) + 0.15 * (hitCount[r.lang] || 0)); });
+        Object.keys(hitCount).forEach((lang) => { if (!score.has(lang) && hitCount[lang]) score.set(lang, 0.15 * hitCount[lang]); });
+        let best = '', bestScore = 0, secondScore = 0;
+        score.forEach((v, k) => {
+            if (v > bestScore) { secondScore = bestScore; bestScore = v; best = k; }
+            else if (v > secondScore) secondScore = v;
+        });
+        // a clear winner with real evidence (a tie is unsure); otherwise the website language
+        return best && bestScore >= 0.15 && bestScore > secondScore ? best : site;
     }
 
     /* ---- the bar at the bottom ---- */
@@ -25016,7 +25085,7 @@ RemminStore.ready.then(async () => {
         if (!text) { toast('There is no text to read'); return; }
         ra.parts = readPieces(text);
         if (!ra.parts.length) { toast('There is no text to read'); return; }
-        ra.lang = readLang(text);
+        ra.lang = textLang(text);
         ra.title = String(title || '').trim();
         ra.at = 0;
         ra.off = 0;
@@ -26938,8 +27007,8 @@ RemminStore.ready.then(async () => {
         stopAlarmSpeech();
         const title = speakableTitle(note);
         const text = `${o.final ? `${I18N.tr('Final Alarm.')} ` : ''}${title}`;
-        // the voice follows the language of the title (readLang falls back to the website language of the settings)
-        const lang = readLang(title);
+        // the voice follows the language of the title (textLang falls back to the website language of the settings)
+        const lang = textLang(title);
         const run = { stopped: false, el: null, url: '', timer: null, intro: null, onDone: o.onDone || null };
         alarmSpeech = run;
         if (o.intro) run.intro = playAlarmIntro();

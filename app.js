@@ -19350,6 +19350,28 @@ RemminStore.ready.then(async () => {
         if (lines.length) pjPasteCards(lines.map((l) => ({ text: l.slice(0, 2000) })));
     }
     async function pjPasteButton() {
+        // media first (phones have no Ctrl+V): pictures, audio or video on the clipboard
+        try {
+            if (navigator.clipboard && navigator.clipboard.read) {
+                const files = [];
+                for (const part of await navigator.clipboard.read()) {
+                    for (const type of part.types) {
+                        if (/^(?:image|audio|video)\//.test(type)) {
+                            const blob = await part.getType(type);
+                            files.push(new File([blob], `pasted.${type.split('/')[1].replace(/[^a-z0-9]/gi, '') || 'png'}`, { type }));
+                        }
+                    }
+                }
+                if (files.length) {
+                    await pjPasteMedia({
+                        imgs: files.filter((f) => f.type.startsWith('image/')),
+                        auds: files.filter((f) => f.type.startsWith('audio/')),
+                        vids: files.filter((f) => f.type.startsWith('video/'))
+                    });
+                    return;
+                }
+            }
+        } catch (_) { /* no permission for media: try the text below */ }
         let text = '';
         try { text = navigator.clipboard && navigator.clipboard.readText ? await navigator.clipboard.readText() : ''; } catch (_) { text = ''; }
         if (text) pjPasteText(text);
@@ -19360,6 +19382,86 @@ RemminStore.ready.then(async () => {
         const t = e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]');
         return !!(t && t.offsetParent !== null);
     };
+    // media on the clipboard? Pictures, videos and audio copied in this window, in another tab
+    // (Text / Collage / Draw / Workspace) or in another app or browser tab. Checked synchronously;
+    // the conversion runs in pjPasteMedia. null = no media: the normal text paste continues.
+    function pjClipboardMedia(e) {
+        const dt = e.clipboardData;
+        if (!dt) return null;
+        const plain = (dt.getData('text/plain') || '').trim();
+        // items copied on this board itself keep their own paste (cards, not media)
+        if (pjClip && plain && plain === pjClip.plain.trim()) return null;
+        const editingCard = pj.editing && pj.editing.kind === 'card' ? pj.editing.id : null;
+        if (pjTyping(e) && !editingCard) return null; // typing in a field: leave the paste to that field
+        const files = [...(dt.files || [])];
+        const imgs = files.filter((f) => f.type && f.type.startsWith('image/'));
+        const auds = files.filter((f) => f.type && f.type.startsWith('audio/'));
+        const vids = files.filter((f) => isVideoFile(f));
+        // while editing an item only real files count: everything else must stay a normal text paste
+        if (editingCard) return imgs.length || auds.length || vids.length ? { imgs, auds, vids } : null;
+        // Remmin's own copies from Text / Collage / Draw / Workspace
+        const clipItems = readClipItems(e, true);
+        if (clipItems.length) return { clipItems };
+        const vid = pastedVideoRef(e);
+        if (vid) return { video: vid };
+        const aud = pastedAudio(e);
+        if (aud) return { audio: aud };
+        const ownPics = ownPictureCopy(e);
+        if (ownPics.length) return { pics: ownPics };
+        if (imgs.length || auds.length || vids.length) return { imgs, auds, vids };
+        // a picture copied from a web page in another browser tab: the html holds its address
+        const html = dt.getData('text/html');
+        if (html && /<img/i.test(html)) {
+            const srcs = [...html.matchAll(/<img[^>]+src="([^"]+)"/gi)]
+                .map((m) => m[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&'))
+                .filter((s) => /^(?:data:image\/|https:\/\/)/i.test(s));
+            // only when the copy is (almost) just the picture, not a text with a picture in it
+            if (srcs.length && (!plain || srcs.includes(plain) || (srcs.length === 1 && !/\s/.test(plain) && /^https?:\/\//i.test(plain)))) return { pics: srcs };
+        }
+        // a YouTube / Vimeo link on its own: the video
+        if (plain && !/\s/.test(plain) && videoEmbedUrl(plain)) return { video: plain };
+        return null;
+    }
+    // put the media into the item being edited, into the one selected item, or into a new item
+    async function pjPasteMedia(desc) {
+        const items = [];
+        (desc.clipItems || []).forEach((it) => {
+            if (it.kind === 'image') items.push({ kind: 'image', src: it.src });
+            else if (it.kind === 'video') items.push({ kind: 'video', src: it.src });
+            else items.push({ kind: 'audio', src: audioRef(it.src), name: it.name, duration: it.duration });
+        });
+        if (desc.video) items.push({ kind: 'video', src: desc.video });
+        if (desc.audio) items.push({ kind: 'audio', src: audioRef(desc.audio.src), name: desc.audio.name, duration: desc.audio.duration });
+        if (desc.pics) items.push(...await pjImagesToMedia(desc.pics));
+        if (desc.imgs) items.push(...await pjImagesToMedia(desc.imgs));
+        if (desc.auds) items.push(...await pjAudioFilesToMedia(desc.auds));
+        if (desc.vids) {
+            const srcs = await readVideoFiles(desc.vids);
+            srcs.forEach((src) => items.push({ kind: 'video', src, ...(mediaFileNames.get(src) ? { name: mediaFileNames.get(src) } : {}) }));
+        }
+        const ok = items.filter(pjMediaOk);
+        if (!ok.length) { toast('Could not paste that media'); return; }
+        const editingCard = pj.editing && pj.editing.kind === 'card' ? pj.editing.id : null;
+        const sel = [...pj.sel].map(pjFindCard).filter(Boolean);
+        const targetId = editingCard || (sel.length === 1 ? sel[0].card.id : null);
+        if (targetId) {
+            const found = !!pjFindCard(targetId);
+            pjAddMedia(targetId, ok);
+            if (found) toast('Media added to the item');
+            return;
+        }
+        const spot = pjPasteSpot();
+        if (!spot) return;
+        pjRecord();
+        const card = { id: uid(), text: '', media: ok };
+        spot.col.cards.splice(spot.index, 0, card);
+        pj.sel = new Set([card.id]);
+        renderProject();
+        pjSave();
+        const el = pjCols.querySelector(`[data-card="${card.id}"]`);
+        if (el) el.scrollIntoView({ block: 'nearest' });
+        toast('Item pasted with media');
+    }
     ['copy', 'cut'].forEach((type) => document.addEventListener(type, (e) => {
         if (!pjActive() || pj.editing || pjTyping(e) || !pj.sel.size) return;
         const sel = window.getSelection();
@@ -19370,8 +19472,13 @@ RemminStore.ready.then(async () => {
         e.clipboardData.setData('text/plain', clip.plain);
     }));
     document.addEventListener('paste', (e) => {
-        if (!pjActive() || pj.editing || pjTyping(e)) return;
-        const text = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
+        if (!pjActive() || !e.clipboardData) return;
+        // media first: pictures, videos and audio from the clipboard (this window, another tab,
+        // another app or another browser tab) go into the item
+        const media = pjClipboardMedia(e);
+        if (media) { e.preventDefault(); pjPasteMedia(media).catch(() => toast('Could not paste that media')); return; }
+        if (pj.editing || pjTyping(e)) return;
+        const text = e.clipboardData.getData('text/plain');
         if (!text && !pjClip) return;
         e.preventDefault();
         if (text) pjPasteText(text); else pjPasteCards(pjClip.cards);

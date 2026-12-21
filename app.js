@@ -4396,6 +4396,49 @@ RemminStore.ready.then(async () => {
             }
         };
     }
+    // ---- the typing caret, made unmistakable ----
+    // The native caret is a thin blinking line in the text colour — easy to lose on a busy board or against a
+    // light note. This draws a solid two-tone marker (light core, dark edge) at the real caret position, so you
+    // always see where the next letter lands. It follows the caret rect every frame while an editable is
+    // focused, and hides exactly when the native caret would (no focus, or a text selection is active).
+    const caretMark = document.createElement('div');
+    caretMark.className = 'caret-mark';
+    document.body.appendChild(caretMark);
+    let caretRaf = 0;
+    function caretTick() {
+        const host = document.activeElement;
+        const editable = host && host.contentEditable === 'true' ? host : null;
+        const editing = document.hasFocus() && editable ? editable : null;
+        let rect = null;
+        if (editing) {
+            const sel = window.getSelection();
+            if (sel && sel.rangeCount && sel.isCollapsed) {
+                const r = sel.getRangeAt(0);
+                if (editing.contains(r.commonAncestorContainer)) {
+                    const b = r.getBoundingClientRect();
+                    if (b && (b.height > 1 || b.top || b.left)) rect = b;
+                }
+            }
+        }
+        if (rect) {
+            let h = rect.height;
+            if (!(h > 1)) {
+                const cs = getComputedStyle(editing);
+                h = parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) || 16) * 1.4;
+            }
+            caretMark.style.display = 'block';
+            caretMark.style.left = `${rect.left}px`;
+            caretMark.style.top = `${rect.top}px`;
+            caretMark.style.height = `${h}px`;
+        } else {
+            caretMark.style.display = 'none';
+        }
+        if (!editable) { caretRaf = 0; return; } // focus left the text: stop until the next focusin
+        caretRaf = requestAnimationFrame(caretTick);
+    }
+    function caretKick() { if (!caretRaf) caretRaf = requestAnimationFrame(caretTick); }
+    document.addEventListener('focusin', (e) => { if (e.target && e.target.contentEditable === 'true') caretKick(); });
+    window.addEventListener('focus', caretKick); // (back from another window: the editable still has focus)
     // the date and time for a file name: "2026-11-30 14.05.12"
     function fileStamp() {
         const d = new Date();

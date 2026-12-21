@@ -5202,6 +5202,48 @@ RemminStore.ready.then(async () => {
             if (after) after();
         }, 0);
     }
+    // the explicit font / size attrs at the cursor ('' = the normal one) — only the app's own spans count,
+    // not the CSS default, so lines without a chosen font stay untouched
+    function fontAttrsAt(host) {
+        const sel = window.getSelection();
+        const r = sel && sel.rangeCount ? sel.getRangeAt(0) : null;
+        if (!r || !host.contains(r.commonAncestorContainer)) return null;
+        const n = r.startContainer;
+        const el = n.nodeType === 1 ? n : n.parentElement;
+        if (!el) return null;
+        const f = el.closest('[data-font]'), s = el.closest('[data-size]');
+        return {
+            font: f && host.contains(f) ? f.getAttribute('data-font') : '',
+            size: s && host.contains(s) ? s.getAttribute('data-size') : '',
+        };
+    }
+    // Enter keeps the font and size of the line you leave: the browser does not carry the app's font spans
+    // into the new line, so give the cursor the same attrs again — an invisible character holds them until
+    // the next typed letter (sanitizeHtml removes it once there is real text)
+    function keepFontOnEnter(e, host, after) {
+        if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.metaKey || e.isComposing) return;
+        const before = fontAttrsAt(host);
+        if (!before || (!before.font && !before.size)) return;
+        setTimeout(() => {
+            const now = fontAttrsAt(host);
+            const sel = window.getSelection();
+            if (!sel.rangeCount || !sel.isCollapsed || !host.contains(sel.getRangeAt(0).commonAncestorContainer)) { if (after) after(); return; }
+            const span = document.createElement('span');
+            if (before.font && (!now || now.font !== before.font)) setFontAttr(span, 'font', before.font);
+            if (before.size && (!now || now.size !== before.size)) setFontAttr(span, 'size', before.size);
+            if (span.attributes.length) {
+                span.textContent = '\u200B';
+                const r = sel.getRangeAt(0);
+                r.insertNode(span);
+                const caret = document.createRange();
+                caret.setStart(span.firstChild, 1);
+                caret.collapse(true);
+                sel.removeAllRanges();
+                sel.addRange(caret);
+            }
+            if (after) after();
+        }, 0);
+    }
     function sanitizeTextHost(host) {
         normalizeTextAlign(host);
         return sanitizeHtml(host.innerHTML);
@@ -5244,6 +5286,7 @@ RemminStore.ready.then(async () => {
 
     editorEl.addEventListener('keydown', (e) => keepHeadingOnEnter(e, editorEl, () => { markTextChanged(); updateToolbarState(); }));
     editorEl.addEventListener('keydown', (e) => keepTextAlignOnEnter(e, editorEl, () => { markTextChanged(); updateToolbarState(); }));
+    editorEl.addEventListener('keydown', (e) => keepFontOnEnter(e, editorEl, () => { markTextChanged(); updateToolbarState(); }));
     editorEl.addEventListener('keydown', (e) => {
         if ((e.ctrlKey || e.metaKey) && e.altKey && e.key === '2') { e.preventDefault(); toggleHeading(); }
     });
@@ -20403,6 +20446,7 @@ RemminStore.ready.then(async () => {
         if (textEl) {
             keepHeadingOnEnter(e, textEl, updateCbHeadingBtn);
             keepTextAlignOnEnter(e, textEl, updateCbHeadingBtn);
+            keepFontOnEnter(e, textEl, updateCbHeadingBtn);
         }
         const it = cbById(cb.editing);
         // Backspace/Delete in an empty sticky note removes the note (there is no text to delete anyway)

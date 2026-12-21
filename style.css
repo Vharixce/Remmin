@@ -1710,7 +1710,11 @@ body.voice-dragging, body.voice-dragging * { cursor: grabbing !important; -webki
 .rich-editor ul ul { list-style: circle; }
 .rich-editor ol ol { list-style: lower-alpha; }
 .rich-editor li { margin: 2px 0; }
-.rich-editor li::marker { font-size: var(--limarker, 1em); }
+.rich-editor li::marker { font-size: var(--limarker, 1em); color: var(--limk, currentColor); }
+/* a text background (marker / highlight) covers the full height of the letters: the padding fills the
+   line spacing, and the colour reaches the inline elements inside it so larger text stays covered too */
+.rich-editor [data-hl], .cb-item .cb-text [data-hl], .mini-textview [data-hl] { padding-top: 0.16em; padding-bottom: 0.16em; }
+.rich-editor [data-hl] :where(span, a, b, strong, i, em, u, s, font, mark, sub, sup, code), .cb-item .cb-text [data-hl] :where(span, a, b, strong, i, em, u, s, font, mark, sub, sup, code), .mini-textview [data-hl] :where(span, a, b, strong, i, em, u, s, font, mark, sub, sup, code) { background-color: var(--hlbg); padding-top: 0.16em; padding-bottom: 0.16em; }
 
 /* text colours, strikethrough, links */
 .text-colors { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; border-left: 1px solid var(--border); border-right: 1px solid var(--border); }
@@ -2297,7 +2301,7 @@ body.touch-dragging, body.touch-dragging * { -webkit-user-select: none !importan
 .cb-textbox > .cb-text { min-height: 24px; }
 .cb-item .cb-text h1, .cb-item .cb-text h2, .cb-item .cb-text h3 { font-size: 1.6em; line-height: 1.2; margin: .1em 0; }
 .cb-item .cb-text ul, .cb-item .cb-text ol { margin: 0; padding-left: var(--liindent, 1.3em); }
-.cb-item .cb-text li::marker { font-size: var(--limarker, 1em); }
+.cb-item .cb-text li::marker { font-size: var(--limarker, 1em); color: var(--limk, currentColor); }
 .cb-item .cb-text img { max-width: 100%; }
 .cb-frame { border-radius: 4px; box-shadow: 0 2px 10px rgba(0, 0, 0, .25); }
 .cb-frame-title {

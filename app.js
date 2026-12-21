@@ -2455,7 +2455,7 @@ RemminStore.ready.then(async () => {
         updateMemoBtn(note);
         stopVoicePlayback();
         editorEl.innerHTML = sanitizeHtml(note.html);   // (also turns web addresses into links)
-        syncListSizes(editorEl);
+        syncListStyles(editorEl);
         resetTextHistory();
         decorateVoiceChips();
         $('gridType').value = currentGridType(note);
@@ -4663,7 +4663,10 @@ RemminStore.ready.then(async () => {
                     const span = doc.createElement('span');
                     if (font) span.setAttribute('data-font', font[0]);
                     if (size) span.setAttribute('data-size', String(size));
-                    span.setAttribute('style', [color && `color:${color}`, bgOk && `background-color:${bgOk}`, font && `font-family:${font[2]}`, size && `font-size:${size}pt`].filter(Boolean).join(';'));
+                    span.setAttribute('style', [color && `color:${color}`, bgOk && `background-color:${bgOk}`, bgOk && `--hlbg:${bgOk}`, font && `font-family:${font[2]}`, size && `font-size:${size}pt`].filter(Boolean).join(';'));
+                    // data-hl / --hlbg let the CSS give the background the full height of the letters,
+                    // also around larger text inside the highlighted part
+                    if (bgOk) span.setAttribute('data-hl', '1');
                     span.append(...child.childNodes);
                     // the invisible character that held the cursor is not needed once there is text
                     if ((font || size) && span.textContent.replace(/\u200B/g, '')) {
@@ -5000,7 +5003,7 @@ RemminStore.ready.then(async () => {
     editorEl.addEventListener('input', markTextChanged);
     // list markers and indent follow the text size (also after pasting or a new list line)
     let listSyncTimer = 0;
-    editorEl.addEventListener('input', () => { clearTimeout(listSyncTimer); listSyncTimer = setTimeout(() => syncListSizes(editorEl), 400); });
+    editorEl.addEventListener('input', () => { clearTimeout(listSyncTimer); listSyncTimer = setTimeout(() => syncListStyles(editorEl), 400); });
 
     // A web address becomes a link as soon as you type a space or Enter after it
     editorEl.addEventListener('input', (e) => {
@@ -5075,6 +5078,7 @@ RemminStore.ready.then(async () => {
             });
         }
         markTextChanged();
+        syncListStyles(editorEl);   // list bullets / numbers follow the text colour at once
     }
     // take the text colour off an element; a marker colour behind the text stays
     function dropColor(el) {
@@ -5239,6 +5243,7 @@ RemminStore.ready.then(async () => {
                 try { if (range.intersectsNode(el)) el.style.textAlign = align; } catch (_) { /* ignore */ }
             });
         }
+        syncListStyles(host);   // right-aligned lists move their bullets / numbers to the right side
     }
     function keepTextAlignOnEnter(e, host, after) {
         if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.metaKey || e.isComposing) return;
@@ -5246,6 +5251,7 @@ RemminStore.ready.then(async () => {
         if (!align) return;
         setTimeout(() => {
             normalizeTextAlign(host, align);
+            syncListStyles(host);
             if (after) after();
         }, 0);
     }
@@ -5376,10 +5382,51 @@ RemminStore.ready.then(async () => {
         showHiliteColor();
     }
     // the selected text (in root) gets this background; '' = no background
+    // the selected text gets this background ('' = none). Done by hand, not with execCommand('hiliteColor'):
+    // browsers differ there and it can disturb the text colour. The selection is marked with a dummy font
+    // (same trick as applyFont), then every mark becomes a plain span that only carries the background —
+    // the text colour itself is never touched, so the marker can never change it.
+    const HILITE_MARK = 'remmin-hilite-mark';
     function hiliteRange(color) {
-        try { document.execCommand('styleWithCSS', false, true); } catch (_) { /* ignore */ }
-        document.execCommand('hiliteColor', false, color || 'transparent');
+        const sel = window.getSelection();
+        if (!sel.rangeCount || sel.isCollapsed) return;
+        let root = sel.anchorNode;
+        if (root && root.nodeType === 3) root = root.parentElement;
+        while (root && !root.isContentEditable) root = root.parentElement;
+        if (!root) return;
         try { document.execCommand('styleWithCSS', false, false); } catch (_) { /* ignore */ }
+        document.execCommand('fontName', false, HILITE_MARK);
+        let first = null, last = null;
+        root.querySelectorAll(`font[face="${HILITE_MARK}"], span[style*="${HILITE_MARK}"]`).forEach((m) => {
+            const span = document.createElement('span');
+            span.append(...m.childNodes);
+            m.replaceWith(span);
+            // a new background replaces an older one inside the selection (the text colour stays)
+            span.querySelectorAll('span, font').forEach((d) => {
+                d.removeAttribute('data-hl');
+                d.style.removeProperty('--hlbg');
+                d.style.removeProperty('background-color');
+            });
+            if (color) {
+                span.setAttribute('data-hl', '1');
+                span.style.setProperty('--hlbg', color);
+                span.style.backgroundColor = color;
+            }
+            // a span with nothing left on it is not needed
+            if (!span.attributes.length && span.parentNode) {
+                if (!first) first = span.firstChild;
+                if (span.lastChild) last = span.lastChild;
+                span.replaceWith(...span.childNodes);
+            } else { if (!first) first = span; last = span; }
+        });
+        // keep the text selected, like the font buttons do
+        if (first && last && first.isConnected && last.isConnected) {
+            const r = document.createRange();
+            r.setStartBefore(first);
+            r.setEndAfter(last);
+            sel.removeAllRanges();
+            sel.addRange(r);
+        }
     }
     // the selected text inside root (a copy of the range), or null when nothing is selected there
     function selRangeIn(root) {
@@ -5543,33 +5590,56 @@ RemminStore.ready.then(async () => {
     // a step bigger / smaller (Ctrl+Shift+> / <, like Word)
     const nextFontSize = (now, up) => (up ? FONT_SIZES.find((n) => n > now) || FONT_SIZES[FONT_SIZES.length - 1] : [...FONT_SIZES].reverse().find((n) => n < now) || FONT_SIZES[0]);
 
-    // List bullets/numbers and the indent follow the size of the text in the list. The size buttons put the
-    // size on spans inside the list item, so the li/ul themselves would keep the old size: the marker would
-    // stay tiny and the indent too narrow. These custom properties are presentation only — sanitizeHtml
-    // strips them on save — so this runs again after every load, render, input and font change.
-    function syncListSizes(root) {
+    // List bullets/numbers and the indent follow the size and colour of the text in the list, and with
+    // right-aligned text they move to the right side. The size buttons put the size on spans inside the
+    // list item, so the li/ul themselves would keep the old size: the marker would stay tiny and the indent
+    // too narrow. These custom properties are presentation only — sanitizeHtml strips them on save — so
+    // this runs again after every load, render, input and font change.
+    function syncListStyles(root) {
         if (!root || !root.querySelectorAll) return;
         const lists = root.querySelectorAll('ul, ol');
         if (!lists.length) return;
-        // the size of the first real text that belongs to el itself (not to a nested list or list item)
-        const sizeOfText = (el, sel) => {
+        // the element of the first real text that belongs to el itself (not to a nested list or list item)
+        const textElOf = (el, sel) => {
             const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
             for (let t = w.nextNode(); t; t = w.nextNode()) {
                 if (!t.data.replace(/\u200B/g, '').trim()) continue;
                 const p = t.parentElement;
-                if (p && p.closest(sel) === el) return parseFloat(getComputedStyle(p).fontSize) || 0;
+                if (p && p.closest(sel) === el) return p;
             }
-            return 0;
+            return null;
         };
         // the indent ratio keeps the current look at the normal size: 24px at 15px in the note, 1.3em on the board
         const ratio = root.classList && root.classList.contains('cb-text') ? 1.3 : 1.6;
         lists.forEach((list) => {
-            const size = sizeOfText(list, 'ul, ol') || parseFloat(getComputedStyle(list).fontSize) || 16;
-            list.style.setProperty('--liindent', `${Math.round(size * ratio * 10) / 10}px`);
-            [...list.children].forEach((li) => {
-                if (li.tagName !== 'LI') return;
-                const s = sizeOfText(li, 'li');
+            const sizeEl = textElOf(list, 'ul, ol');
+            const size = (sizeEl && parseFloat(getComputedStyle(sizeEl).fontSize)) || parseFloat(getComputedStyle(list).fontSize) || 16;
+            const indent = `${Math.round(size * ratio * 10) / 10}px`;
+            list.style.setProperty('--liindent', indent);
+            const lis = [...list.children].filter((li) => li.tagName === 'LI');
+            // right-aligned text: the bullets / numbers move to the right side of the list
+            const right = lis.some((li) => getComputedStyle(li).textAlign === 'right');
+            if (right) {
+                list.style.direction = 'rtl';
+                list.style.paddingRight = indent;
+                list.style.paddingLeft = '0px';
+            } else {
+                list.style.direction = '';
+                list.style.paddingRight = '';
+                list.style.paddingLeft = '';
+            }
+            lis.forEach((li) => {
+                const el = textElOf(li, 'li');
+                const s = el && parseFloat(getComputedStyle(el).fontSize);
                 li.style.setProperty('--limarker', s ? `${Math.round(s * 10) / 10}px` : '1em');
+                // the bullet / number takes the colour of the text in the item; when the text has the
+                // normal colour of the item no variable is needed — the marker simply inherits it
+                const col = el && getComputedStyle(el).color;
+                if (col && col !== getComputedStyle(li).color) li.style.setProperty('--limk', col);
+                else li.style.removeProperty('--limk');
+                // keep left-to-right text readable in a right-to-left list item (punctuation stays put)
+                if (right) li.style.unicodeBidi = 'plaintext';
+                else li.style.unicodeBidi = '';
             });
         });
     }
@@ -5580,7 +5650,7 @@ RemminStore.ready.then(async () => {
         editorEl.focus();
         if (saved) restoreRange(saved);
         recordText();
-        if (applyFont(editorEl, kind, value)) { markTextChanged(); syncListSizes(editorEl); }
+        if (applyFont(editorEl, kind, value)) { markTextChanged(); syncListStyles(editorEl); }
         updateFontBtnsText();
     }
     function updateFontBtnsText() { showFontBtns($('textFontBtn'), $('textSizeBtn'), fontAt(editorEl)); }
@@ -19755,7 +19825,7 @@ RemminStore.ready.then(async () => {
                 } else if (cap) cap.remove();
             }
             const t = el.querySelector('.cb-text');
-            if (t && cb.editing !== it.id && el._html !== it.html) { t.innerHTML = sanitizeHtml(it.html || ''); el._html = it.html; syncListSizes(t); }
+            if (t && cb.editing !== it.id && el._html !== it.html) { t.innerHTML = sanitizeHtml(it.html || ''); el._html = it.html; syncListStyles(t); }
             el.classList.toggle('selected', cb.sel.has(it.id));
             let handle = el.querySelector(':scope > .cb-handle');
             // the corner dot also stays while editing (select tool), so the field can be resized mid-typing
@@ -20217,7 +20287,7 @@ RemminStore.ready.then(async () => {
             if (el && el.dataset.id === cb.editing) cbFitSticky(cbById(cb.editing), el, e.inputType);
             clearTimeout(cbListSyncTimer);
             cbListSyncTimer = setTimeout(() => {
-                syncListSizes(e.target);
+                syncListStyles(e.target);
                 const el2 = e.target.closest && e.target.closest('.cb-item');
                 if (el2 && el2.dataset.id === cb.editing) cbFitSticky(cbById(cb.editing), el2); // the indent may have changed the height
             }, 400);
@@ -20375,7 +20445,9 @@ RemminStore.ready.then(async () => {
         const items = ids.map(cbById);
         const isMedia = (it) => it.type === 'image' || it.type === 'video' || it.type === 'audio';
         const groups = [];
-        if (items.some((it) => !isMedia(it))) groups.push($('cbGroupColors'));
+        // no separate Colour button for texts: their colour IS the text colour (the swatches in the format
+        // group do that), so a text would otherwise show two colour options
+        if (items.some((it) => !isMedia(it) && it.type !== 'text')) groups.push($('cbGroupColors'));
         const allShapes = items.length > 0 && items.every((it) => it.type === 'shape');
         if (allShapes) {
             groups.push($('cbGroupShape'));
@@ -20712,11 +20784,12 @@ RemminStore.ready.then(async () => {
     }
     function cbTextColor(t, color) {
         try { document.execCommand('styleWithCSS', false, false); } catch (_) {}
-        if (color) { document.execCommand('foreColor', false, color); return; }
+        if (color) { document.execCommand('foreColor', false, color); syncListStyles(t); return; }
         const sel = window.getSelection();
         if (!sel.rangeCount || sel.isCollapsed) {
             // nothing selected: type on in the normal colour of this sticky note / text
             document.execCommand('foreColor', false, cssColorToHex(getComputedStyle(t.parentElement).color) || '#ffffff');
+            syncListStyles(t);
             return;
         }
         const MARK = COLOR_MARK;
@@ -20727,6 +20800,7 @@ RemminStore.ready.then(async () => {
             el.querySelectorAll('font[color], span[style*="color"]').forEach(dropColor);
             dropColor(el);
         });
+        syncListStyles(t);
     }
     $('cbTextColors').innerHTML = swatchGridHtml(PAL_TEXT, 'data-cb-text-color', { cls: 'pal-text' });
     // the colour of sticky notes / frames / arrows / texts: one button, the colours open next to it
@@ -21907,7 +21981,7 @@ RemminStore.ready.then(async () => {
     }
     // typing in a sticky note / text: the selected text (or what you type next); selected notes / texts: all of their text
     function cbFont(kind, value, saved) {
-        cbFormat((t) => { if (saved && t.contains(saved.commonAncestorContainer)) restoreRange(saved); applyFont(t, kind, value); syncListSizes(t); });
+        cbFormat((t) => { if (saved && t.contains(saved.commonAncestorContainer)) restoreRange(saved); applyFont(t, kind, value); syncListStyles(t); });
         if (cb.editing) {
             const el = cbEls.get(cb.editing);
             if (el) cbFitSticky(cbById(cb.editing), el);

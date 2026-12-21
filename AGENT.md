@@ -1,4 +1,4 @@
-# MISTRAL.md
+# AGENT.md
 
 ## Project: Remmin
 
@@ -59,6 +59,12 @@ Plain HTML/CSS/JS — no build step, no npm. Open `index.html` to run.
 - OpenAI: `gpt-4o-transcribe-diarize` with voice references.
 - Mistral: Voxtral with diarize (speakers numbered per piece).
 - "Copy speech only" button copies text without timestamps/speaker labels.
+
+## Summary language (standing user instruction)
+
+- The conversation itself may be in Dutch, but **the summary at the end of every task
+  must always be written in English**. The user has the replies read aloud by TTS
+  (text-to-speech), and TTS pronounces English much better than Dutch.
 
 ## Na elke taak: committen én pushen
 

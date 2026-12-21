@@ -4330,12 +4330,42 @@ RemminStore.ready.then(async () => {
             const o = bar.getBoundingClientRect();
             const tb = toolbar.getBoundingClientRect();
             const minTop = Math.max(8, tb.bottom + 6);
-            const x = Math.max(8, Math.min(window.innerWidth - o.width - 8, r.left + r.width / 2 - o.width / 2));
-            let y = r.top - o.height - 8;
-            if (y < minTop) y = r.bottom + 8;
-            if (y + o.height > window.innerHeight - 8) y = Math.max(minTop, Math.min(r.top + 8, window.innerHeight - o.height - 8));
-            bar.style.left = `${x - o.left}px`;
-            bar.style.top = `${y - o.top}px`;
+            const maxX = Math.max(8, window.innerWidth - o.width - 8);
+            const maxY = Math.max(minTop, window.innerHeight - o.height - 8);
+            const cx = Math.max(8, Math.min(maxX, r.left + r.width / 2 - o.width / 2));
+            const cy = Math.max(minTop, Math.min(maxY, r.top + r.height / 2 - o.height / 2));
+            // the line being typed (or the selected text) inside the anchor: the bar must not cover that either
+            let caret = null;
+            const sel = window.getSelection();
+            if (sel && sel.rangeCount && !bar.contains(sel.anchorNode)) {
+                const sr = sel.getRangeAt(0).getBoundingClientRect();
+                if (sr && (sr.top || sr.bottom || sr.left || sr.width) &&
+                    sr.top >= r.top - 2 && sr.bottom <= r.bottom + 2 && sr.left >= r.left - 2 && sr.right <= r.right + 2) caret = sr;
+            }
+            const clampX = (x) => Math.max(8, Math.min(maxX, x));
+            const clampY = (y) => Math.max(minTop, Math.min(maxY, y));
+            const hits = (s, q) => s.x < q.right + 4 && s.x + o.width > q.left - 4 && s.y < q.bottom + 4 && s.y + o.height > q.top - 4;
+            // candidate spots, best first: above, below, right, left of the anchor — the bar never sits on top of it
+            const spots = [
+                { x: clampX(cx), y: clampY(r.top - o.height - 8) },
+                { x: clampX(cx), y: clampY(r.bottom + 8) },
+                { x: clampX(r.right + 8), y: clampY(cy) },
+                { x: clampX(r.left - o.width - 8), y: clampY(cy) },
+            ];
+            let pick = spots.find((s) => !hits(s, r) && (!caret || !hits(s, caret)));
+            if (!pick) {
+                // no spot clears the anchor: take the one that overlaps it least — and while typing, the one
+                // farthest from the caret line (above or below), so the line being typed stays visible
+                if (caret) {
+                    const lineY = (caret.top + caret.bottom) / 2;
+                    pick = spots.slice(0, 2).reduce((a, b) => (Math.abs(b.y + o.height / 2 - lineY) > Math.abs(a.y + o.height / 2 - lineY) ? b : a));
+                } else {
+                    const area = (s) => Math.max(0, Math.min(s.x + o.width, r.right) - Math.max(s.x, r.left)) * Math.max(0, Math.min(s.y + o.height, r.bottom) - Math.max(s.y, r.top));
+                    pick = spots.reduce((a, b) => (area(b) < area(a) ? b : a));
+                }
+            }
+            bar.style.left = `${pick.x - o.left}px`;
+            bar.style.top = `${pick.y - o.top}px`;
         }
         function renderActs(list) {
             const count = {};

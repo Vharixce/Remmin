@@ -19840,6 +19840,40 @@ RemminStore.ready.then(async () => {
         const a = pts[i], b = pts[j], c1 = a.h2 || a, c2 = b.h1 || b;
         return { x: (a.x + 3 * c1.x + 3 * c2.x + b.x) / 8, y: (a.y + 3 * c1.y + 3 * c2.y + b.y) / 8, seg: i };
     }
+    // preset shapes: rewrite the points as a rectangle / triangle / square / hexagon fitted around the current
+    // points. All edges become straight (no curve handles). The shape is rewritten around its new bounding box
+    // in world units (vw = w keeps the scale at 1), so nothing drifts.
+    function cbShapePreset(it, kind) {
+        const pts = cbShapePts(it);
+        if (!pts.length) return;
+        let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+        pts.forEach((p) => { x1 = Math.min(x1, p.x); y1 = Math.min(y1, p.y); x2 = Math.max(x2, p.x); y2 = Math.max(y2, p.y); });
+        const w = Math.max(1, x2 - x1), h = Math.max(1, y2 - y1), cx = (x1 + x2) / 2, cy = (y1 + y2) / 2;
+        let world;
+        if (kind === 'rect') world = [{ x: x1, y: y1 }, { x: x2, y: y1 }, { x: x2, y: y2 }, { x: x1, y: y2 }];
+        else if (kind === 'square') {
+            const a = Math.max(w, h) / 2; // the square surrounds the current points, centred on them
+            world = [{ x: cx - a, y: cy - a }, { x: cx + a, y: cy - a }, { x: cx + a, y: cy + a }, { x: cx - a, y: cy + a }];
+        } else if (kind === 'triangle') world = [{ x: cx, y: y1 }, { x: x2, y: y2 }, { x: x1, y: y2 }];
+        else world = [ // hexagon, flat top, inscribed in the bounding box
+            { x: x1 + w / 4, y: y1 }, { x: x1 + (3 * w) / 4, y: y1 }, { x: x2, y: cy },
+            { x: x1 + (3 * w) / 4, y: y2 }, { x: x1 + w / 4, y: y2 }, { x: x1, y: cy }];
+        const nx1 = Math.min(...world.map((p) => p.x)), ny1 = Math.min(...world.map((p) => p.y));
+        const nx2 = Math.max(...world.map((p) => p.x)), ny2 = Math.max(...world.map((p) => p.y));
+        it.x = nx1; it.y = ny1; it.w = Math.max(1, nx2 - nx1); it.h = Math.max(1, ny2 - ny1);
+        it.vw = it.w; it.vh = it.h;
+        it.pts = world.map((p) => ({ x: p.x - nx1, y: p.y - ny1 }));
+    }
+    function cbShapePresets(kind) {
+        const shapes = [...cb.sel].map(cbById).filter((it) => it && it.type === 'shape');
+        if (!shapes.length) return;
+        cbRecord();
+        shapes.forEach((it) => cbShapePreset(it, kind));
+        cb.ptSel = new Set();
+        cbRender();
+        cbSave();
+        updateCbCtx();
+    }
     // right-click a thing on the board: the arrange actions (also in the toolbar)
     function cbItemMenuActions(it) {
         const pick = () => { cb.sel = new Set([it.id]); cb.ptSel = new Set(); };
@@ -20538,6 +20572,10 @@ RemminStore.ready.then(async () => {
             case 'cbDup': cbDuplicate(); break;
             case 'cbSnapBtn': state.prefs.collageSnap = !cbSnapOn(); savePrefs(); cbUpdateToolbar(); break;
             case 'cbFrameARLock': cbFrameARToggle(); break;
+            case 'cbShapeRect': cbShapePresets('rect'); break;
+            case 'cbShapeTriangle': cbShapePresets('triangle'); break;
+            case 'cbShapeSquare': cbShapePresets('square'); break;
+            case 'cbShapeHexagon': cbShapePresets('hexagon'); break;
             case 'cbAlignBtn': {
                 const r = btn.getBoundingClientRect();
                 menuAt(r.left, r.bottom + 4, 'Align first to last', cbAlignActions());
@@ -20874,18 +20912,29 @@ RemminStore.ready.then(async () => {
         const spt = e.target.closest('.cb-shape-pt');
         if (spt) {
             const sid = spt.dataset.shape, i = Number(spt.dataset.pt);
-            // select the point: a plain click selects just it, Shift adds it to / removes it from the selection
+            const sit = cbById(sid);
+            if (!sit || !sit.pts || !sit.pts[i]) return;
+            // select the point: Shift adds it to / removes it from the selection; a plain click on a point that is
+            // already selected keeps the whole selection, so a drag moves all selected points together
             if (cb.sel.size !== 1 || !cb.sel.has(sid)) { cb.sel = new Set([sid]); cb.ptSel = new Set(); }
             if (e.shiftKey) {
                 if (cb.ptSel.has(i)) cb.ptSel.delete(i); else cb.ptSel.add(i);
-            } else if (!(cb.ptSel.size === 1 && cb.ptSel.has(i))) cb.ptSel = new Set([i]);
-            cbAct = { type: 'shapept', id: sid, i, start: p, recorded: false, moved: false };
+            } else if (!cb.ptSel.has(i)) cb.ptSel = new Set([i]);
+            const sxr = (sit.vw || sit.w) / Math.max(1, sit.w), syr = (sit.vh || sit.h) / Math.max(1, sit.h);
+            const w0 = { x: sit.x + sit.pts[i].x / sxr, y: sit.y + sit.pts[i].y / syr };
+            const mov = (cb.ptSel.has(i) ? [...cb.ptSel] : [i]).map((k) => sit.pts[k] ? { i: k, x: sit.pts[k].x, y: sit.pts[k].y } : null).filter(Boolean);
+            cbAct = { type: 'shapept', id: sid, i, start: p, w0, mov, recorded: false, moved: false };
             cbRender();
             return;
         }
         const shz = e.target.closest('.cb-shape-h');
         if (shz) {
-            cbAct = { type: 'shapeh', id: shz.dataset.shape, i: Number(shz.dataset.pt), which: shz.dataset.h, start: p, recorded: false, moved: false };
+            const hid = shz.dataset.shape, hi = Number(shz.dataset.pt), which = shz.dataset.h;
+            const hit = cbById(hid), hpt = hit && hit.pts && hit.pts[hi] && hit.pts[hi][which];
+            if (!hpt) return;
+            const sxr = (hit.vw || hit.w) / Math.max(1, hit.w), syr = (hit.vh || hit.h) / Math.max(1, hit.h);
+            cbAct = { type: 'shapeh', id: hid, i: hi, which, start: p, recorded: false, moved: false,
+                w0: { x: hit.x + hpt.x / sxr, y: hit.y + hpt.y / syr } };
             return;
         }
         if (e.target.closest('.cb-group-handle')) {
@@ -20949,6 +20998,12 @@ RemminStore.ready.then(async () => {
         }
         // empty board (or inside a frame)
         if (e.pointerType === 'touch') { cbStartPan(e); cbAct.tapFrame = onFrameBody ? itemEl.dataset.id : null; return; }
+        // exactly one shape selected: a drag on empty board draws a rectangle that selects its points
+        const ptShape = cb.sel.size === 1 ? cbById([...cb.sel][0]) : null;
+        if (ptShape && ptShape.type === 'shape' && !onFrameBody) {
+            cbAct = { type: 'ptmarquee', id: ptShape.id, start: p, base: e.shiftKey ? new Set(cb.ptSel) : new Set(), moved: false };
+            return;
+        }
         cbAct = { type: 'marquee', start: p, base: e.shiftKey ? new Set(cb.sel) : new Set(), frame: onFrameBody ? itemEl.dataset.id : null, moved: false };
         if (!e.shiftKey && (cb.sel.size || cb.ptSel.size)) { cb.sel = new Set(); cb.ptSel = new Set(); cbRender(); }
     });
@@ -21087,13 +21142,28 @@ RemminStore.ready.then(async () => {
             if (!cbAct.moved && !far) return; // a click selects the point; only a real drag moves it
             if (!cbAct.recorded) { cbRecord(); cbAct.recorded = true; }
             cbAct.moved = true;
+            const sxr = (it.vw || it.w) / Math.max(1, it.w), syr = (it.vh || it.h) / Math.max(1, it.h);
+            // Ctrl (or Cmd): move along one axis only — the dominant direction, like moving an item
+            const lock = (e.ctrlKey || e.metaKey) ? (Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y') : null;
+            let tx = p.x, ty = p.y;
+            if (lock === 'x') ty = cbAct.w0.y;
+            else if (lock === 'y') tx = cbAct.w0.x;
             // the dragged point snaps to the edges and centres of the other things, the same way a moved item does
-            const snap = cbSnapMove({ b0: { x: p.x, y: p.y, w: 0, h: 0 }, orig: new Map([[it.id, pt]]) }, 0, 0);
-            cb.guides = snap.guides.length ? snap.guides : null;
-            const rx = (p.x + snap.dx - it.x) * (it.vw || it.w) / Math.max(1, it.w);
-            const ry = (p.y + snap.dy - it.y) * (it.vh || it.h) / Math.max(1, it.h);
-            if (cbAct.type === 'shapept') { pt.x = rx; pt.y = ry; }
-            else pt[cbAct.which] = { x: rx, y: ry };
+            const snap = cbSnapMove({ b0: { x: tx, y: ty, w: 0, h: 0 }, orig: new Map([[it.id, pt]]) }, 0, 0);
+            let sdx = snap.dx, sdy = snap.dy, guides = snap.guides;
+            if (lock === 'x') { sdy = 0; guides = guides.filter((g) => g.x1 === g.x2); }
+            else if (lock === 'y') { sdx = 0; guides = guides.filter((g) => g.y1 === g.y2); }
+            cb.guides = guides.length ? guides : null;
+            const fx = tx + sdx, fy = ty + sdy;
+            if (cbAct.type === 'shapeh') pt[cbAct.which] = { x: (fx - it.x) * sxr, y: (fy - it.y) * syr };
+            else {
+                // all selected points move together; the grabbed point follows the cursor
+                const dxr = (fx - cbAct.w0.x) * sxr, dyr = (fy - cbAct.w0.y) * syr;
+                cbAct.mov.forEach((q) => {
+                    const q2 = it.pts[q.i];
+                    if (q2) { q2.x = q.x + dxr; q2.y = q.y + dyr; }
+                });
+            }
             cbRender();
         } else if (cbAct.type === 'newarrow' || cbAct.type === 'arrowend') {
             if (cbAct.type === 'newarrow' && !cbAct.id) {
@@ -21109,6 +21179,21 @@ RemminStore.ready.then(async () => {
             const hit = cbItemAt(e.clientX, e.clientY, other.id);
             a[which] = hit ? { id: hit.id } : { x: p.x, y: p.y };
             cbRender();
+        } else if (cbAct.type === 'ptmarquee') {
+            if (!cbAct.moved && !far) return;
+            cbAct.moved = true;
+            const x1 = Math.min(cbAct.start.x, p.x), y1 = Math.min(cbAct.start.y, p.y);
+            const r = { x: x1, y: y1, w: Math.abs(dx), h: Math.abs(dy) };
+            const s = cb.view.s;
+            cbMarquee.hidden = false;
+            Object.assign(cbMarquee.style, { left: `${x1 * s + cb.view.x}px`, top: `${y1 * s + cb.view.y}px`, width: `${r.w * s}px`, height: `${r.h * s}px` });
+            const it = cbById(cbAct.id);
+            if (it) {
+                const sel = new Set(cbAct.base);
+                cbShapePts(it).forEach((q, i) => { if (cbInside({ x: q.x, y: q.y, w: 0, h: 0 }, r)) sel.add(i); });
+                cb.ptSel = sel;
+                cbRender();
+            }
         } else if (cbAct.type === 'marquee') {
             if (!cbAct.moved && !far) return;
             cbAct.moved = true;
@@ -21183,6 +21268,12 @@ RemminStore.ready.then(async () => {
             cbSave();
         } else if (act.type === 'newarrow') {
             if (act.id) { cbSetTool('select'); cbSave(); }
+        } else if (act.type === 'ptmarquee') {
+            if (!act.moved) {
+                // a plain click on empty board deselects, like before; Shift+click keeps the selection
+                tapped = true;
+                if (!cbDownShift) { cb.sel = new Set(); cb.ptSel = new Set(); cbRender(); }
+            }
         } else if (act.type === 'marquee') {
             if (!act.moved) {
                 tapped = true;

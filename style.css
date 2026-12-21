@@ -2281,6 +2281,7 @@ body.touch-dragging, body.touch-dragging * { -webkit-user-select: none !importan
 .collage-board[data-tool="select"] .cb-item { cursor: move; }
 .collage-board[data-tool="select"] .cb-frame { cursor: default; } /* dragging a frame's body draws a marquee; its title and edge move it */
 .collage-board[data-tool="select"] .cb-item.cb-editing, .collage-board[data-tool="select"] .cb-item.cb-editing .cb-frame-title { cursor: text; }
+.collage-board[data-tool="select"] .cb-item.cb-editing.cb-edge-hover { cursor: move; } /* the edge ring drags the field while editing */
 .collage-board[data-tool="select"] .cb-arrow-hit { cursor: move; }
 .cb-world { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; --cbs: 1; }
 .cb-layer { position: absolute; left: 0; top: 0; }
@@ -2311,6 +2312,7 @@ body.touch-dragging, body.touch-dragging * { -webkit-user-select: none !importan
     width: calc(13px / var(--cbs)); height: calc(13px / var(--cbs));
     background: #fff; border: calc(2px / var(--cbs)) solid var(--primary); border-radius: 3px; cursor: nwse-resize;
 }
+.cb-sticky .cb-handle { right: calc(4px / var(--cbs)); bottom: calc(4px / var(--cbs)); } /* a sticky clips its children (overflow: hidden), so its dot sits inside the corner */
 .cb-arrows { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
 .cb-arrow-hit { stroke: transparent; stroke-width: 16; fill: none; pointer-events: stroke; cursor: pointer; }
 .cb-arrow-line { fill: none; stroke-width: 2.5; stroke-linecap: round; }

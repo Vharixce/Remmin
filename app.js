@@ -19578,7 +19578,8 @@ RemminStore.ready.then(async () => {
             if (t && cb.editing !== it.id && el._html !== it.html) { t.innerHTML = sanitizeHtml(it.html || ''); el._html = it.html; }
             el.classList.toggle('selected', cb.sel.has(it.id));
             let handle = el.querySelector(':scope > .cb-handle');
-            if (single === it.id && cb.editing !== it.id) {
+            // the corner dot also stays while editing (select tool), so the field can be resized mid-typing
+            if (single === it.id && (cb.editing !== it.id || cb.tool === 'select')) {
                 if (!handle) { handle = document.createElement('div'); handle.className = 'cb-handle'; el.appendChild(handle); }
             } else if (handle) handle.remove();
         });
@@ -20248,6 +20249,7 @@ RemminStore.ready.then(async () => {
         const t = it.type === 'frame' ? el.firstChild : el.querySelector('.cb-text');
         t.contentEditable = 'false';
         el.classList.remove('cb-editing');
+        el.classList.remove('cb-edge-hover');
         if (it.type === 'frame') it.title = t.textContent.trim() || 'Frame';
         else {
             cbStripPlainColor(t, el);
@@ -20796,7 +20798,20 @@ RemminStore.ready.then(async () => {
                 return;
             }
         }
-        if (cb.editing && e.target.closest('.cb-editing') && e.button === 0) { cbMarkerDown = cb.tool === 'marker'; return; } // place the text cursor
+        // while editing, a click inside the field places the text cursor — but the corner dot still resizes the field
+        // and the edge ring of a note / text still drags it; those fall through to the select-tool handling below
+        let cbDragEdit = false;
+        if (cb.editing && e.target.closest('.cb-editing') && e.button === 0) {
+            const edEl = e.target.closest('.cb-item'), edIt = edEl && cbById(edEl.dataset.id);
+            const onDot = !!e.target.closest('.cb-handle');
+            const onRing = !onDot && edIt && edIt.type !== 'frame' && !e.shiftKey && !e.altKey && cbNearItemEdge(edIt, cbWorldPt(e));
+            if (cb.tool === 'select' && !cbSpace && edIt && (onDot || onRing)) {
+                cbDragEdit = true;
+                // sync the typed text into the model first, so the drag's undo snapshot keeps it (cbEndEdit syncs again later)
+                const t = edIt.type === 'frame' ? edEl.firstChild : edEl.querySelector('.cb-text');
+                if (t) { if (edIt.type === 'frame') edIt.title = t.textContent.trim() || 'Frame'; else edIt.html = sanitizeHtml(t.innerHTML); }
+            } else { cbMarkerDown = cb.tool === 'marker'; return; } // place the text cursor
+        }
         // 🖍 Marker on a sticky note / text: type in it; the drag selects text, which gets a thick yellow stroke behind it on release
         if (cb.tool === 'marker' && e.button === 0 && !cbSpace) {
             const tEl = e.target.closest('.cb-sticky, .cb-textbox');
@@ -20823,7 +20838,7 @@ RemminStore.ready.then(async () => {
         e.preventDefault(); // no mouse focus change: a new text keeps its cursor
         const ae = document.activeElement;
         if (ae && ae !== document.body && !cbBoard.contains(ae) && ae.blur) ae.blur();
-        if (cb.editing) cbEndEdit(true);
+        if (cb.editing && !cbDragEdit) cbEndEdit(true);
         const p = cbWorldPt(e);
         if (e.button === 1) cbMiddleAt = Date.now();
         if (e.button === 1 || (e.button === 0 && (cb.tool === 'hand' || cbSpace))) { e.preventDefault(); cbStartPan(e); return; }
@@ -20940,6 +20955,13 @@ RemminStore.ready.then(async () => {
 
     cbBoard.addEventListener('pointermove', (e) => {
         if (cbPointers.has(e.pointerId)) cbPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        // while editing a note / text, its edge ring drags the field: show the move cursor there
+        if (!cbAct && cb.editing && cb.tool === 'select') {
+            const edEl = cbEls.get(cb.editing), edIt = cbById(cb.editing);
+            const onRing = edEl && edIt && edIt.type !== 'frame' && !e.target.closest('.cb-handle') &&
+                e.target.closest('.cb-item') === edEl && cbNearItemEdge(edIt, cbWorldPt(e));
+            if (edEl) edEl.classList.toggle('cb-edge-hover', !!onRing);
+        }
         if (!cbAct) return;
         if (cbAct.type === 'pinch') {
             if (cbPointers.size < 2) return;
@@ -21123,7 +21145,10 @@ RemminStore.ready.then(async () => {
         const p = cbWorldPt(e);
         let tapped = false;
         if (act.type === 'move') {
-            if (act.moved) cbSave(); else {
+            if (act.moved) cbSave(); else if (cb.editing && cb.editing === act.clickId) {
+                // a click on the edge ring of the field being edited: keep editing, don't start it again
+                cbLastTap = null;
+            } else {
                 tapped = true;
                 // a single click on a note: type in it right away (no double-click needed; touch keeps double-tap)
                 const it = act.clickId ? cbById(act.clickId) : null;

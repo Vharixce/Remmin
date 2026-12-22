@@ -49,23 +49,32 @@
         ];
     }
 
-    function pointInTriangle(base, x, y) {
-        for (let i = 0; i < 3; i++) {
-            const a = base[i], b = base[(i + 1) % 3];
+    function cellPolygon(cell) {
+        if (cell.shape === 't') return triangleBase(cell.a, cell.b);
+        const base = [];
+        for (let i = 0; i < 6; i++) {
+            const angle = i * Math.PI / 3;
+            base.push([cell.center[0] + Math.cos(angle), cell.center[1] + Math.sin(angle)]);
+        }
+        return base;
+    }
+
+    function pointInPolygon(base, x, y) {
+        for (let i = 0; i < base.length; i++) {
+            const a = base[i], b = base[(i + 1) % base.length];
             const cross = (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]);
             if (cross < -1e-9) return false;
         }
         return true;
     }
 
-    function circleIntersectsTriangle(cell, x, y, radius) {
+    function circleIntersectsPolygon(cell, base, x, y, radius) {
         const b = cell.bounds;
         if (x + radius < b.min[0] || x - radius > b.max[0] || y + radius < b.min[1] || y - radius > b.max[1]) return false;
-        const base = triangleBase(cell.a, cell.b);
-        if (pointInTriangle(base, x, y)) return true;
+        if (pointInPolygon(base, x, y)) return true;
         const radius2 = radius * radius;
-        for (let i = 0; i < 3; i++) {
-            const a = base[i], c = base[(i + 1) % 3];
+        for (let i = 0; i < base.length; i++) {
+            const a = base[i], c = base[(i + 1) % base.length];
             const dx = c[0] - a[0], dy = c[1] - a[1];
             const length2 = dx * dx + dy * dy;
             const t = length2 ? clamp(((x - a[0]) * dx + (y - a[1]) * dy) / length2, 0, 1) : 0;
@@ -231,13 +240,9 @@
             }
             return faces;
         }
-        const bottom = [], top = [];
-        for (let i = 0; i < 6; i++) {
-            const angle = i * Math.PI / 3;
-            const x = center[0] + Math.cos(angle), y = center[1] + Math.sin(angle);
-            bottom.push([x, y, z]);
-            top.push([x, y, z + 1]);
-        }
+        const base = cellPolygon(cell);
+        const bottom = base.map((v) => [v[0], v[1], z]);
+        const top = base.map((v) => [v[0], v[1], z + 1]);
         const faces = [
             { normal: [0, 0, -1], vertices: bottom.slice().reverse(), neighbor: keyText('h', cell.a, cell.b, z - 1) },
             { normal: [0, 0, 1], vertices: top, neighbor: keyText('h', cell.a, cell.b, z + 1) }
@@ -607,11 +612,7 @@
             player.velocityZ = 0;
             player.onGround = true;
             player.crouch = false;
-            if (collides(player.x, player.y, player.z)) {
-                const safeGround = groundAt(player.x, player.y, worldHeight(world.settings.shape));
-                if (!collides(player.x, player.y, safeGround)) player.z = safeGround;
-            }
-            playerDirty = false;
+            playerDirty = resolvePlayerPosition();
         }
         function applyProjection() {
             camera = world.settings.projection === 'orthographic' ? orthographic : perspective;
@@ -843,46 +844,77 @@
             if (hit && hit.cellKey) toggleLight(hit.cellKey);
         }
 
-        function nearbyCells(x, y, z, radius) {
+        function nearbyCells(x, y, z, radius, allZ = false) {
             const out = [];
             const cx = Math.floor(x / CHUNK), cy = Math.floor(y / CHUNK), cz = Math.floor(z / CHUNK);
             const reach = Math.ceil(radius / CHUNK) + 1;
-            for (let i = cx - reach; i <= cx + reach; i++) for (let j = cy - reach; j <= cy + reach; j++) for (let k = cz - reach; k <= cz + reach; k++) {
+            const minK = allZ ? 0 : cz - reach;
+            const maxK = allZ ? Math.floor(worldHeight(world.settings.shape) / CHUNK) : cz + reach;
+            for (let i = cx - reach; i <= cx + reach; i++) for (let j = cy - reach; j <= cy + reach; j++) for (let k = minK; k <= maxK; k++) {
                 const list = chunkCells.get(`${i},${j},${k}`);
                 if (list) list.forEach((cell) => out.push(cell));
             }
             return out;
         }
-        function collides(x, y, z) {
-            const size = world.settings.characterSize;
-            const height = size * (player.crouch ? 0.62 : 1);
-            const radius = 0.26 * size / 1.8;
+        function playerRadius() { return 0.26 * world.settings.characterSize / 1.8; }
+        function playerHeight(crouched = player.crouch) { return world.settings.characterSize * (crouched ? 0.62 : 1); }
+        function cellOverlapsXY(cell, x, y, radius) {
+            if (cell.shape !== 'c') return circleIntersectsPolygon(cell, cellPolygon(cell), x, y, radius);
+            const b = cell.bounds;
+            return x + radius > b.min[0] && x - radius < b.max[0] && y + radius > b.min[1] && y - radius < b.max[1];
+        }
+        function collides(x, y, z, height = playerHeight()) {
+            const radius = playerRadius();
             if (x - radius < 0 || y - radius < 0 || x + radius > LIMIT.x || y + radius > LIMIT.y || z < 0 || z + height > worldHeight(world.settings.shape) + 4) return true;
             return nearbyCells(x, y, z + height / 2, radius + 1).some((cell) => {
                 const b = cell.bounds;
                 if (z + height <= b.min[2] + 0.001 || z >= b.max[2] - 0.001) return false;
-                if (cell.shape === 't') return circleIntersectsTriangle(cell, x, y, radius);
-                return x + radius > b.min[0] && x - radius < b.max[0] && y + radius > b.min[1] && y - radius < b.max[1];
+                return cellOverlapsXY(cell, x, y, radius);
             });
         }
         function groundAt(x, y, z) {
             let ground = 0;
-            nearbyCells(x, y, z, 1.5).forEach((cell) => {
+            const radius = playerRadius();
+            nearbyCells(x, y, z, radius, true).forEach((cell) => {
                 const b = cell.bounds;
-                if (x < b.min[0] || x > b.max[0] || y < b.min[1] || y > b.max[1]) return;
-                if (cell.shape === 't' && !pointInTriangle(triangleBase(cell.a, cell.b), x, y)) return;
+                if (!cellOverlapsXY(cell, x, y, radius)) return;
                 if (b.max[2] <= z + 0.35 && b.max[2] > ground) ground = b.max[2];
             });
             return ground;
+        }
+        function resolvePlayerPosition() {
+            const radius = playerRadius();
+            const x = clamp(player.x, radius, LIMIT.x - radius), y = clamp(player.y, radius, LIMIT.y - radius);
+            const moved = x !== player.x || y !== player.y;
+            player.x = x; player.y = y;
+            if (!collides(x, y, player.z)) return moved;
+            if (!player.crouch && !collides(x, y, player.z, playerHeight(true))) {
+                player.crouch = true;
+                return true;
+            }
+            const safeGround = groundAt(x, y, worldHeight(world.settings.shape));
+            if (!collides(x, y, safeGround)) {
+                player.z = safeGround;
+                player.velocityZ = 0;
+                player.onGround = true;
+                return true;
+            }
+            player.x = 50; player.y = 50;
+            player.z = groundAt(50, 50, worldHeight(world.settings.shape));
+            player.velocityZ = 0;
+            player.onGround = true;
+            return true;
         }
         function movePlayer(dt) {
             if (cameraMode === 'orbit') return false;
             const size = world.settings.characterSize;
             const flight = cameraMode === 'flight';
-            const speed = (flight ? 10 : (player.crouch ? 2.4 : 4.8)) * Math.max(0.75, size / 1.8);
+            if (!flight) player.crouch = !!(keys.ControlLeft || keys.ControlRight);
             const forward = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0);
             const side = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
             let moved = false;
+            if (!flight && resolvePlayerPosition()) moved = true;
+            const speed = (flight ? 10 : (player.crouch ? 2.4 : 4.8)) * Math.max(0.75, size / 1.8);
             if (forward || side) {
                 const length = Math.hypot(forward, side) || 1;
                 const f = forward / length, s = side / length;
@@ -902,14 +934,18 @@
                 if (vertical) { player.z = clamp(player.z + vertical * speed * dt, 0, worldHeight(world.settings.shape) + 4); moved = true; }
                 player.velocityZ = 0;
             } else {
-                player.crouch = !!(keys.ControlLeft || keys.ControlRight);
                 if (keys.Space && player.onGround) { player.velocityZ = 7.2 * Math.max(0.8, size / 1.8); player.onGround = false; keys.Space = false; moved = true; }
+                const previousZ = player.z, previousOnGround = player.onGround;
                 player.velocityZ -= 18 * dt;
-                const nextZ = player.z + player.velocityZ * dt;
-                const ground = groundAt(player.x, player.y, player.z);
+                const nextZ = previousZ + player.velocityZ * dt;
+                const ground = groundAt(player.x, player.y, previousZ);
                 if (nextZ <= ground && player.velocityZ <= 0) { player.z = ground; player.velocityZ = 0; player.onGround = true; }
                 else { player.z = nextZ; player.onGround = false; }
-                if (collides(player.x, player.y, player.z)) { player.z = ground; player.velocityZ = 0; player.onGround = true; }
+                if (collides(player.x, player.y, player.z)) {
+                    player.z = previousZ;
+                    player.velocityZ = 0;
+                    player.onGround = previousOnGround;
+                }
                 moved = true;
             }
             if (moved) { playerDirty = true; markRender(); }
@@ -956,6 +992,7 @@
                 world.settings.moveMode = cameraMode;
                 player.crouch = false;
                 player.velocityZ = 0;
+                if (cameraMode === 'walk') resolvePlayerPosition();
                 changed();
             }
             keys.KeyW = keys.KeyA = keys.KeyS = keys.KeyD = keys.Space = keys.ControlLeft = keys.ControlRight = false;

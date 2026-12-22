@@ -3789,6 +3789,20 @@ button.dictate-agenda:hover { border-color: var(--primary); }
 #grid3dContainer { position: relative; height: max(454px, calc((100dvh - 230px) * 1.08)); touch-action: none; background: #050505; }
 #grid3dCanvas { display: block; width: 100%; height: 100%; outline: none; cursor: crosshair; }
 #grid3dCanvas:focus { outline: 1px solid var(--primary); outline-offset: -1px; }
+.grid-3d-controls {
+    position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 3;
+    width: max-content; max-width: calc(100% - 20px); padding: 6px 10px;
+    border: 1px solid var(--border); border-radius: 6px; background: rgba(5, 5, 5, .82); color: #f5f5f5;
+    font-size: 14px; font-weight: 600; line-height: 1.35; text-align: center; pointer-events: none; user-select: none;
+}
+.grid-3d-fullscreen-button {
+    position: absolute; right: 10px; bottom: 10px; z-index: 6; margin: 0; white-space: nowrap;
+}
+html.grid3d-fullscreen, html.grid3d-fullscreen body { overflow: hidden; }
+html.grid3d-fullscreen #grid3dContainer {
+    position: fixed; inset: 0; z-index: 80; width: 100vw; height: 100vh; height: 100dvh;
+    max-width: none; max-height: none; margin: 0;
+}
 .grid-3d-crosshair {
     position: absolute; left: 50%; top: 50%; width: 18px; height: 18px;
     transform: translate(-50%, -50%); pointer-events: none; user-select: none;
@@ -3801,7 +3815,7 @@ button.dictate-agenda:hover { border-color: var(--primary); }
 }
 .grid-3d-crosshair::after { transform: rotate(-45deg); }
 .grid-3d-status {
-    position: absolute; left: 10px; bottom: 10px; max-width: calc(100% - 20px); padding: 5px 8px;
+    position: absolute; left: 10px; bottom: 10px; max-width: calc(100% - 150px); padding: 5px 8px;
     border: 1px solid var(--border); border-radius: 6px; background: rgba(5, 5, 5, .78); color: #f5f5f5;
     font-size: 11px; line-height: 1.35; pointer-events: none; user-select: none;
 }
@@ -3814,11 +3828,24 @@ button.dictate-agenda:hover { border-color: var(--primary); }
 .grid-3d-pause[hidden] { display: none; }
 .grid-3d-pause-message {
     padding: 18px 24px; border: 1px solid rgba(255, 255, 255, .22); border-radius: 12px;
-    background: rgba(5, 5, 5, .88); color: #f5f5f5; text-align: center;
+    background: rgba(5, 5, 5, .94); color: #f5f5f5; text-align: left;
     box-shadow: 0 12px 36px rgba(0, 0, 0, .45); line-height: 1.45;
+    width: min(760px, 100%); max-height: 100%; overflow-y: auto; overscroll-behavior: contain;
+    pointer-events: auto; user-select: text;
 }
-.grid-3d-pause-message strong { display: block; font-size: 22px; }
-.grid-3d-pause-message span { display: block; margin-top: 5px; color: rgba(255, 255, 255, .72); font-size: 13px; }
+.grid-3d-pause-message strong { display: block; font-size: 22px; text-align: center; }
+.grid-3d-pause-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.grid-3d-menu-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px 12px; align-items: center; }
+.grid-3d-menu-controls > .tool-btn { width: 100%; }
+.grid-3d-menu-field { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; min-width: 0; }
+.grid-3d-menu-field .grid-3d-select { flex: 1; min-width: 110px; width: auto; max-width: none; }
+.grid-3d-menu-field .grid-3d-layers { flex: 0 1 80px; width: 80px; }
+.grid-3d-menu-field .tool-btn { white-space: nowrap; }
+.grid-3d-menu-controls .draw-mode-switch { grid-column: 1 / -1; width: 100%; margin-left: 0; }
+@media (max-width: 600px) {
+    .grid-3d-menu-controls { grid-template-columns: 1fr; }
+    .grid-3d-menu-controls .draw-mode-switch { grid-column: auto; }
+}
 .grid-3d-toolbar .draw-tools { gap: 6px; }
 #drawToolbar .text-download, #gridToolbar .text-download, #grid3dToolbar .text-download { margin-left: 0; }
 .draw-mode-switch {

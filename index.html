@@ -412,7 +412,7 @@
                         <div class="draw-tools">
                             <button class="tool-btn" id="grid3dUndo" type="button" title="Undo the last 3D edit (Ctrl+Z)">Undo</button>
                             <button class="tool-btn" id="grid3dRedo" type="button" title="Redo the last 3D edit (Ctrl+Y)">Redo</button>
-                            <button class="swatch" id="grid3dColorSwatch" type="button" title="Block colour: use the standard drawing palette"></button>
+                            <button class="swatch" id="grid3dColorSwatch" type="button" title="Block colour: use the full colour scheme"></button>
                             <button class="tool-btn" id="grid3dEmit" type="button" aria-pressed="false" title="New blocks emit coloured light. Press E or Alt+click a block to toggle its light.">Emits Light</button>
                             <label class="grid-3d-label" for="grid3dGraphics">Graphics</label>
                             <select class="folder-select grid-3d-select" id="grid3dGraphics" title="3D graphics setting">
@@ -523,10 +523,19 @@
                         </div>
                         <div class="draw-container zoom-viewport" id="grid3dContainer" style="display:none;">
                             <canvas id="grid3dCanvas" width="800" height="600" tabindex="0" aria-label="3D grid world"></canvas>
+                            <div class="grid-3d-controls" id="grid3dControls">Controls: WASD Space Cntrl, Q for Pause, E for Light</div>
                             <div class="grid-3d-crosshair" id="grid3dCrosshair" aria-hidden="true" hidden></div>
                             <div class="grid-3d-status" id="grid3dStatus" aria-live="polite">3D view is loading…</div>
-                            <div class="grid-3d-pause" id="grid3dPause" role="status" aria-live="assertive" aria-label="Simulation Paused. Press Q to unpause." hidden>
-                                <div class="grid-3d-pause-message"><strong>Simulation Paused</strong><span>Press Q to unpause</span></div>
+                            <button class="tool-btn grid-3d-fullscreen-button grid-3d-fullscreen-toggle" id="grid3dFullscreen" type="button" aria-pressed="false" title="Fullscreen">Fullscreen</button>
+                            <div class="grid-3d-pause" id="grid3dPause" role="dialog" aria-modal="false" aria-label="Simulation Paused. Press Q to unpause." hidden>
+                                <div class="grid-3d-pause-message">
+                                    <strong>Simulation Paused</strong>
+                                    <div class="grid-3d-pause-actions">
+                                        <button class="tool-btn" id="grid3dResume" type="button">Press Q to unpause</button>
+                                        <button class="tool-btn grid-3d-fullscreen-toggle" id="grid3dMenuFullscreen" type="button" aria-pressed="false" title="Fullscreen">Fullscreen</button>
+                                    </div>
+                                    <div class="grid-3d-menu-controls" id="grid3dMenuControls"></div>
+                                </div>
                             </div>
                         </div>
                         <div class="zoom-hint" id="zoomHint" style="display:none;">Pinch with two fingers to zoom and move · on a computer: Ctrl + scroll to zoom, Shift + scroll to move sideways, middle mouse button to move</div>
@@ -593,6 +602,19 @@
             </div>
             <div class="palette" id="palette"></div>
             <input type="color" id="colorCustom" value="#d1d5db" aria-label="Custom color">
+        </div>
+    </div>
+
+    <!-- 3D Grid block colour: the six-row FULL COLOUR SCHEME from colours.svg -->
+    <div class="modal" id="grid3dColorModal">
+        <div class="modal-backdrop" id="grid3dColorBackdrop"></div>
+        <div class="modal-content">
+            <div class="modal-header">
+                <div>Choose a color</div>
+                <button class="icon-btn" id="grid3dColorClose" title="Close">&times;</button>
+            </div>
+            <div class="palette" id="grid3dPalette"></div>
+            <input type="color" id="grid3dColorCustom" value="#d1d5db" aria-label="Custom color">
         </div>
     </div>
 

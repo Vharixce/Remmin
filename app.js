@@ -349,6 +349,17 @@ RemminStore.ready.then(async () => {
         ['#545454', '#570000', '#572c00', '#575700', '#415700', '#005700', '#005741', '#005757', '#002c57', '#000057', '#2c0057', '#570057', '#57002c'],
         ['#050505', '#290000', '#291500', '#292900', '#1f2900', '#002900', '#00291f', '#002929', '#001529', '#000029', '#150029', '#290029', '#290015']
     ];
+    // 3D blocks use the six-row FULL COLOUR SCHEME from colours.svg / colours.png.
+    // The chromatic rows match PAL_DRAW; the neutral column has six steps there.
+    const PAL_FULL = [
+        PAL_DRAW[0],
+        PAL_DRAW[1],
+        ['#808080', ...PAL_DRAW[2].slice(1)],
+        ['#545454', ...PAL_DRAW[3].slice(1)],
+        ['#2b2b2b', '#362121', '#362c21', '#363621', '#313621', '#213621', '#213631', '#213636', '#212c36', '#212136', '#2c2136', '#362136', '#36212c'],
+        ['#050505', '#9e6161', '#9e8161', '#9e9e61', '#8f9e61', '#619e61', '#619e90', '#619e9e', '#61809e', '#61619e', '#81619e', '#9e619e', '#9e6181']
+    ];
+    const GRID3D_PALETTE = PAL_FULL.flat();
     // background colours of folders and notes (in the list on the left)
     const PAL_FOLDER = [
         ['', '#d4d4d4', '#362121', '#362c21', '#363621', '#313621', '#213621', '#213631'],
@@ -23556,7 +23567,7 @@ RemminStore.ready.then(async () => {
             `Fill ${cells.toLocaleString()} block${cells === 1 ? '' : 's'} in the bottom ${layers} ${layers === 1 ? 'layer' : 'layers'} with ${color}${emit ? ' (Emits Light on)' : ''}? Existing blocks in these layers will be replaced.`,
             'Fill layers'
         ),
-        openColor: () => openModal('colorModal'),
+        openColor: () => openModal('grid3dColorModal'),
         exportName: () => exportName('draw'),
         toast: (message) => toast(message)
     }) : null;
@@ -23564,11 +23575,11 @@ RemminStore.ready.then(async () => {
 
     /* ---------------- kleuren ---------------- */
 
-    function buildPalette(host, onPick) {
+    function buildPalette(host, onPick, colors = PALETTE) {
         const persistentToast = host.querySelector('.toast[data-persistent="true"]');
         if (!persistentToast) host.innerHTML = '';
         host.style.setProperty('--cols', PAL_DRAW[0].length);
-        PALETTE.forEach((color) => {
+        colors.forEach((color) => {
             const b = document.createElement('button');
             b.className = 'palette-color';
             b.style.background = color;
@@ -23651,7 +23662,7 @@ RemminStore.ready.then(async () => {
 
     // the pen colour (Draw and ✎ in Collage)
     function penColorChosen() { if (state.prefs.mode === 'collage') cbSetTool('pen'); }
-    buildPalette($('palette'), (color) => {
+    const drawColorPicked = (color) => {
         state.draw.color = color;
         $('colorSwatch').style.background = color;
         $('cbInkColor').style.background = color;
@@ -23659,9 +23670,12 @@ RemminStore.ready.then(async () => {
         $('gridColorSwatch').style.background = color;
         if (grid3d) grid3d.syncColor();
         $('colorCustom').value = color;
+        $('grid3dColorCustom').value = color;
         setTool('pen');
         setGridTool('pen');
-    });
+    };
+    buildPalette($('palette'), drawColorPicked);
+    buildPalette($('grid3dPalette'), drawColorPicked, GRID3D_PALETTE);
 
     buildPalette($('canvasPalette'), (color) => {
         const note = noteById(state.currentNoteId);
@@ -23677,16 +23691,10 @@ RemminStore.ready.then(async () => {
     $('colorClose').addEventListener('click', closeModals);
     $('colorBackdrop').addEventListener('click', closeModals);
 
-    $('colorCustom').addEventListener('input', (e) => {
-        state.draw.color = e.target.value;
-        $('colorSwatch').style.background = e.target.value;
-        $('cbInkColor').style.background = e.target.value;
-        penColorChosen();
-        $('gridColorSwatch').style.background = e.target.value;
-        if (grid3d) grid3d.syncColor();
-        setTool('pen');
-        setGridTool('pen');
-    });
+    $('colorCustom').addEventListener('input', (e) => drawColorPicked(e.target.value));
+    $('grid3dColorCustom').addEventListener('input', (e) => drawColorPicked(e.target.value));
+    $('grid3dColorClose').addEventListener('click', closeModals);
+    $('grid3dColorBackdrop').addEventListener('click', closeModals);
 
     $('toolCanvasBg').addEventListener('click', () => {
         const note = noteById(state.currentNoteId);

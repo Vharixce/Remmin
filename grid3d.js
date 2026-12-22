@@ -876,13 +876,13 @@
             syncControls();
         }
         function undo() {
-            if (!canUse() || paused || !history.length) return;
+            if (!canUse() || !history.length) return;
             const entry = history.pop();
             redoStack.push(entry);
             applyHistory(entry, true);
         }
         function redo() {
-            if (!canUse() || paused || !redoStack.length) return;
+            if (!canUse() || !redoStack.length) return;
             const entry = redoStack.pop();
             history.push(entry);
             applyHistory(entry, false);
@@ -1051,25 +1051,81 @@
             if (crosshair) crosshair.hidden = paused || cameraMode === 'orbit';
             syncInputLock();
         }
+        function fullscreenActive() {
+            const doc = root.document;
+            return !!(doc && doc.fullscreenElement === doc.documentElement && doc.documentElement.classList.contains('grid3d-fullscreen'));
+        }
+        function syncFullscreenUi() {
+            const on = fullscreenActive();
+            container.classList.toggle('fullscreen', on);
+            root.document.querySelectorAll('.grid-3d-fullscreen-toggle').forEach((button) => {
+                const label = on ? 'Exit fullscreen' : 'Fullscreen';
+                button.textContent = label;
+                button.title = label;
+                button.setAttribute('aria-pressed', String(on));
+            });
+        }
+        async function leaveFullscreen() {
+            const doc = root.document;
+            const mine = doc.documentElement.classList.contains('grid3d-fullscreen');
+            doc.documentElement.classList.remove('grid3d-fullscreen');
+            try {
+                if (mine && doc.fullscreenElement && doc.exitFullscreen) await doc.exitFullscreen();
+            } catch (_) { /* the browser already left fullscreen */ }
+            syncFullscreenUi();
+            if (active) resize();
+        }
+        async function toggleFullscreen() {
+            stopInteraction();
+            if (fullscreenActive()) { await leaveFullscreen(); return; }
+            const doc = root.document;
+            try {
+                if (doc.fullscreenElement && doc.exitFullscreen) await doc.exitFullscreen();
+                if (!doc.documentElement.requestFullscreen) throw new Error('Fullscreen is unavailable');
+                doc.documentElement.classList.add('grid3d-fullscreen');
+                await doc.documentElement.requestFullscreen();
+            } catch (_) {
+                doc.documentElement.classList.remove('grid3d-fullscreen');
+                if (api.toast) api.toast('Fullscreen is unavailable in this browser.');
+            }
+            syncFullscreenUi();
+            if (active) resize();
+        }
+        function fullscreenChanged() {
+            const doc = root.document;
+            if (doc.fullscreenElement !== doc.documentElement) doc.documentElement.classList.remove('grid3d-fullscreen');
+            syncFullscreenUi();
+            if (active) resize();
+        }
+        const controlCopies = (id) => [...root.document.querySelectorAll(`[data-grid3d-source="${id}"]`)];
+        function eachControl(id, fn) {
+            const el = $(id);
+            if (el) fn(el);
+            controlCopies(id).forEach(fn);
+        }
         function syncControls() {
-            const setValue = (id, value) => { const el = $(id); if (el) el.value = value; };
+            const setValue = (id, value) => eachControl(id, (el) => { el.value = value; });
             setValue('grid3dGraphics', world.settings.graphics);
             setValue('grid3dProjection', world.settings.projection);
             setValue('grid3dShape', world.settings.shape);
             setValue('grid3dCharacterSize', String(world.settings.characterSize));
-            const emit = $('grid3dEmit');
-            if (emit) { emit.classList.toggle('active', world.settings.emit); emit.setAttribute('aria-pressed', String(world.settings.emit)); }
-            const move = $('grid3dMoveMode');
-            if (move) { move.textContent = world.settings.moveMode === 'walk' ? 'Walk mode' : 'Flight mode'; move.classList.toggle('active', cameraMode !== 'orbit'); }
-            const orbitButton = $('grid3dOrbit');
-            if (orbitButton) orbitButton.classList.toggle('active', cameraMode === 'orbit');
+            eachControl('grid3dEmit', (emit) => {
+                emit.classList.toggle('active', world.settings.emit);
+                emit.setAttribute('aria-pressed', String(world.settings.emit));
+            });
+            eachControl('grid3dMoveMode', (move) => {
+                move.textContent = world.settings.moveMode === 'walk' ? 'Walk mode' : 'Flight mode';
+                move.classList.toggle('active', cameraMode !== 'orbit');
+            });
+            eachControl('grid3dOrbit', (button) => button.classList.toggle('active', cameraMode === 'orbit'));
             syncPauseUi();
+            syncFullscreenUi();
             syncColor();
             updateStatus(true);
         }
         function syncColor() {
-            const swatch = $('grid3dColorSwatch');
-            if (swatch) swatch.style.background = api.getColor ? api.getColor() : '#f5f5f5';
+            const color = api.getColor ? api.getColor() : '#f5f5f5';
+            eachControl('grid3dColorSwatch', (swatch) => { swatch.style.background = color; });
         }
         function updateStatus(force) {
             const now = Date.now();
@@ -1098,9 +1154,9 @@
             markRender();
         }
         function clearWorld() {
-            if (!canUse() || paused) return;
+            if (!canUse()) return;
             Promise.resolve(api.confirmClear ? api.confirmClear() : true).then((ok) => {
-                if (!ok || !canUse() || paused) return;
+                if (!ok || !canUse()) return;
                 const changes = [];
                 [...cellMap.keys()].forEach((key) => { changes.push([key, copyValue(world.cells[key]), undefined]); removeCell(key); });
                 record(changes);
@@ -1110,7 +1166,7 @@
             });
         }
         function fillBottomLayers() {
-            if (!canUse() || paused) return;
+            if (!canUse()) return;
             const input = $('grid3dFillLayers');
             const layers = input ? Number(input.value) : 1;
             if (!Number.isInteger(layers) || layers < 1 || layers > LIMIT.z) {
@@ -1150,7 +1206,7 @@
                 return;
             }
             Promise.resolve(api.confirmFill(details)).then((ok) => {
-                if (!ok || !canUse() || paused || note !== targetNote || world !== targetWorld || world.settings.shape !== shape) return;
+                if (!ok || !canUse() || note !== targetNote || world !== targetWorld || world.settings.shape !== shape) return;
                 stopInteraction();
                 changes.forEach(([key, , value]) => setCell(key, value));
                 record(changes);
@@ -1268,6 +1324,7 @@
             paused = false;
             stopInteraction();
             active = false;
+            leaveFullscreen();
             syncPauseUi();
             cancelAnimationFrame(raf);
             raf = 0;
@@ -1487,6 +1544,7 @@
             if (!paused) stopInteraction();
             updateStatus(true);
         });
+        document.addEventListener('fullscreenchange', fullscreenChanged);
         document.addEventListener('pointerlockerror', () => {
             stopInteraction();
             if (api.toast) api.toast('Pointer lock is unavailable. Use Shift+drag to look or Orbit mode to edit.');
@@ -1498,6 +1556,66 @@
         document.addEventListener('visibilitychange', syncInputLock);
         root.addEventListener('resize', () => { if (active) resize(); });
         if (root.ResizeObserver) new root.ResizeObserver(() => { if (active) resize(); }).observe(container);
+
+        function copyToolbarToMenu() {
+            const toolbar = $('grid3dToolbar'), host = $('grid3dMenuControls');
+            if (!toolbar || !host) return;
+            const tools = toolbar.querySelector('.draw-tools');
+            if (!tools) return;
+            host.innerHTML = '';
+            let field = null;
+            [...tools.children].forEach((child) => {
+                const copy = child.cloneNode(true);
+                const rename = (el) => {
+                    if (el.id) {
+                        el.dataset.grid3dSource = el.id;
+                        el.id = `grid3dMenu-${el.id}`;
+                    }
+                    if (el.tagName === 'LABEL' && el.htmlFor) el.htmlFor = `grid3dMenu-${el.htmlFor}`;
+                };
+                rename(copy);
+                copy.querySelectorAll('*').forEach(rename);
+                if (child.tagName === 'LABEL') {
+                    field = document.createElement('div');
+                    field.className = 'grid-3d-menu-field';
+                    host.appendChild(field);
+                    field.appendChild(copy);
+                } else if (field && (child.tagName === 'SELECT' || child.tagName === 'INPUT' || child.id === 'grid3dFill')) {
+                    field.appendChild(copy);
+                    if (child.id !== 'grid3dFillLayers') field = null;
+                } else {
+                    field = null;
+                    host.appendChild(copy);
+                }
+            });
+        }
+        function linkToolbarCopies() {
+            const host = $('grid3dMenuControls');
+            if (!host) return;
+            host.querySelectorAll('[data-grid3d-source]').forEach((copy) => {
+                const source = $(copy.dataset.grid3dSource);
+                if (!source) return;
+                if (copy.tagName === 'SELECT') {
+                    copy.addEventListener('change', () => {
+                        source.value = copy.value;
+                        source.dispatchEvent(new Event('change', { bubbles: true }));
+                    });
+                    source.addEventListener('change', () => { copy.value = source.value; });
+                } else if (copy.tagName === 'INPUT') {
+                    copy.addEventListener('input', () => { source.value = copy.value; });
+                    source.addEventListener('input', () => { copy.value = source.value; });
+                    copy.addEventListener('keydown', (event) => {
+                        if (event.key !== 'Enter') return;
+                        event.preventDefault();
+                        event.stopPropagation();
+                        source.value = copy.value;
+                        fillBottomLayers();
+                    });
+                } else if (copy.tagName === 'BUTTON') {
+                    copy.addEventListener('click', () => source.click());
+                }
+            });
+        }
 
         const bind = (id, event, fn) => { const el = $(id); if (el) el.addEventListener(event, fn); };
         bind('grid3dUndo', 'click', undo);
@@ -1547,6 +1665,11 @@
         });
         bind('grid3dClear', 'click', clearWorld);
         bind('grid3dDownload', 'click', downloadPNG);
+        bind('grid3dFullscreen', 'click', toggleFullscreen);
+        bind('grid3dMenuFullscreen', 'click', toggleFullscreen);
+        bind('grid3dResume', 'click', () => setPaused(false));
+        copyToolbarToMenu();
+        linkToolbarCopies();
 
         makeMaterials();
         return {

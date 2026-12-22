@@ -15,7 +15,11 @@ Plain HTML/CSS/JS — no build step, no npm. Open `index.html` to run.
 - `vendor/piper/` — vendored Piper TTS runtime (~100MB: WASM, ONNX runtime, phonemizer)
 - `vendor/tinyld/` — vendored tinyld 1.3.4 language detector (MIT, classic script exposing
   `window.tinyld`; converted from the ESM browser bundle). Used by `textLang()` in app.js
-  to pick the voice language of spoken titles / read-aloud text; falls back to the site language
+  to pick the voice language of longer read-aloud text; falls back to the site language
+- `vendor/eld/` — eld 2.1.1 language detector (Apache-2.0), only the n-grams of en/nl/de/fr/es,
+  as a classic script exposing `window.eldTitles`. Built by `scripts/build-eld-titles.mjs`.
+  Used by `shortTextLang()` in app.js for texts of 2–12 words (note titles, alarm speech):
+  tinyld cannot tell the language of such short texts. One-word titles keep the site language
 - `lang/` — language files
 
 ### AI / TTS / STT architecture

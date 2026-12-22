@@ -24676,11 +24676,12 @@ RemminStore.ready.then(async () => {
     const piperVoicePref = () => RemminStore.get(PIPER_VOICE_KEY) || 'auto';
     // Resolve which Piper voice to use for a given text: "auto" detects the language
     // per text (so one reading can switch voices mid-text); a fixed voiceId is used as-is.
-    async function piperVoiceForText(text) {
+    // lang: the language when the caller already knows it (an alarm knows it from the title alone)
+    async function piperVoiceForText(text, lang = '') {
         const pref = piperVoicePref();
         // A fixed voice that has since been blocked falls back to auto
         if (pref !== 'auto' && !PiperTTS.isBlocked(pref)) return pref;
-        const lang = textLang(text);
+        lang = lang || textLang(text);
         const voice = await PiperTTS.voiceForLang(lang);
         return voice || 'en_US-hfc_female-medium';
     }
@@ -24828,16 +24829,36 @@ RemminStore.ready.then(async () => {
     // languages the detector below may choose from (ISO 639-1): the common ones, so that an
     // obscure language cannot win a short title by accident
     const TEXTLANG_ONLY = ['en', 'nl', 'de', 'fr', 'es', 'it', 'pt', 'ru', 'uk', 'be', 'pl', 'cs', 'sk', 'sr', 'mk', 'bg', 'ro', 'hu', 'el', 'tr', 'sv', 'da', 'fi', 'no', 'is', 'lv', 'lt', 'hy', 'he', 'ar', 'fa', 'ur', 'hi', 'bn', 'ta', 'te', 'kn', 'gu', 'th', 'vi', 'id', 'my', 'km', 'ja', 'ko', 'zh', 'mn', 'kk', 'am'];
-    // the language of a piece of text, for choosing a voice: first the script, then the vendored
-    // tinyld detector with the common-word lists of readLang as supporting evidence. A detector
-    // win must be confident and clear, or backed by words that are distinctive for that language.
-    // Shared words never add a bonus, and an unsure short title follows the website language.
+    // Short texts such as note titles: tinyld cannot tell their language (its scores stay near 0.06),
+    // so they use the ELD n-grams of the latin-script website languages (vendor/eld/eld-titles.js).
+    // Tested on 250 everyday titles in en/nl/de/fr/es against every website language: with these
+    // settings a multi-word title almost never gets a wrong voice (left: real look-alikes such as
+    // "Hotel in Berlin"). One word is never clear enough ("Pizza", "Backup", "Lisa", "Kapper").
+    const SHORT_TEXT_WORDS = 12;  // up to this many words: the short-text detector
+    const SHORT_TEXT_RATIO = 1.05; // the winner must score 5% above the website language and the runner-up
+    function shortTextLang(t, site) {
+        if ((t.match(/\p{L}+/gu) || []).length < 2 || !window.eldTitles) return site;
+        let s = {};
+        try { s = window.eldTitles.scores(t) || {}; } catch (_) { return site; }
+        const ranked = Object.entries(s).sort((a, b) => b[1] - a[1]);
+        if (!ranked.length || ranked[0][0] === site) return site;
+        const [best, top] = ranked[0];
+        const rival = Math.max(s[site] || 0, ranked[1] ? ranked[1][1] : 0);
+        // only one language matched at all: it must match well
+        if (!rival) return top >= 0.6 ? best : site;
+        return top >= rival * SHORT_TEXT_RATIO ? best : site;
+    }
+    // the language of a piece of text, for choosing a voice: first the script; a short text (a title)
+    // then goes to shortTextLang. A longer text uses the vendored tinyld detector with the common-word
+    // lists of readLang as supporting evidence. A detector win must be confident and clear, or backed
+    // by words that are distinctive for that language. When unsure: the website language.
     function textLang(text) {
         const t = String(text || '').trim();
         const site = String(I18N.lang || navigator.language || 'en').slice(0, 2).toLowerCase();
         if (!t) return site;
         const scripted = scriptLang(t);
         if (scripted) return scripted;
+        if ((t.match(/\p{L}+/gu) || []).length <= SHORT_TEXT_WORDS) return shortTextLang(t, site);
         let all = [];
         try {
             if (window.tinyld && typeof window.tinyld.detectAll === 'function') all = window.tinyld.detectAll(t, { only: TEXTLANG_ONLY }) || [];
@@ -27138,12 +27159,13 @@ RemminStore.ready.then(async () => {
         const t = alarmTitleText(note).replace(SPEAK_STRIP_RE, '').replace(/\s{2,}/g, ' ').trim();
         return t || 'Untitled note'; // (a title of only emojis: say the fallback, not the emojis)
     };
-    async function alarmAiVoice(text) {
+    // lang: the language of the title (not of the whole text: "Final Alarm." before it is in the website language)
+    async function alarmAiVoice(text, lang) {
         const cfg = dictateCfg(), svc = dictateService();
         if (cfg.speak !== 'ai') return null;
         // Piper local neural voice
         if (readPiperOk() && RemminStore.get(READ_KEY) === 'piper') {
-            const voiceId = await piperVoiceForText(text);
+            const voiceId = await piperVoiceForText(text, lang);
             const key = `piper|${voiceId}|${text}`;
             if (alarmTtsCache.has(key)) return alarmTtsCache.get(key);
             try {
@@ -27229,7 +27251,7 @@ RemminStore.ready.then(async () => {
             begin(() => next(sayOnce));
             return true;
         };
-        alarmAiVoice(text).then((blob) => {
+        alarmAiVoice(text, lang).then((blob) => {
             if (run.stopped) return;
             if (blob) {
                 run.url = URL.createObjectURL(blob);

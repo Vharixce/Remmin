@@ -3,7 +3,8 @@
     'use strict';
 
     const LIMIT = { x: 100, y: 100, z: 50 };
-    const TRIANGLE_H = Math.sqrt(3) / 2;
+    const TRIANGLE_H = Math.sqrt(3) / 2; // altitude of an equilateral base whose sides are 1
+    const TRIANGLE_Z = 1; // vertical prism height, matching the base side length
     const CHUNK = 12;
     const MAX_LIGHTS = 16;
     // A full 100 x 100 x 50 triangular world contains 1,209,500 edge-inclusive cells.
@@ -45,7 +46,7 @@
         return [
             (base[0][0] + base[1][0] + base[2][0]) / 3,
             (base[0][1] + base[1][1] + base[2][1]) / 3,
-            (z + 0.5) * TRIANGLE_H
+            (z + 0.5) * TRIANGLE_Z
         ];
     }
 
@@ -84,7 +85,7 @@
         return false;
     }
 
-    function worldHeight(shape) { return shape === 'triangles' ? LIMIT.z * TRIANGLE_H : LIMIT.z; }
+    function worldHeight(shape) { return shape === 'triangles' ? LIMIT.z * TRIANGLE_Z : LIMIT.z; }
 
     function validKey(key) {
         const p = parseKey(key);
@@ -179,7 +180,7 @@
     function cellKeyAtWorldShape(x, y, z, shape) {
         if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return null;
         if (shape === 'triangles') {
-            const layer = Math.floor(z / TRIANGLE_H);
+            const layer = Math.floor(z / TRIANGLE_Z);
             if (layer < 0 || layer >= LIMIT.z) return null;
             const j = (y - 50) / TRIANGLE_H;
             const i = (x - 50) - j / 2;
@@ -219,8 +220,8 @@
         }
         if (cell.shape === 't') {
             const base = triangleBase(cell.a, cell.b);
-            const bottom = base.map((v) => [v[0], v[1], z * TRIANGLE_H]);
-            const top = base.map((v) => [v[0], v[1], (z + 1) * TRIANGLE_H]);
+            const bottom = base.map((v) => [v[0], v[1], z * TRIANGLE_Z]);
+            const top = base.map((v) => [v[0], v[1], (z + 1) * TRIANGLE_Z]);
             const faces = [
                 { normal: [0, 0, -1], vertices: bottom.slice().reverse(), neighbor: keyText('t', cell.a, cell.b, z - 1) },
                 { normal: [0, 0, 1], vertices: top, neighbor: keyText('t', cell.a, cell.b, z + 1) }
@@ -273,8 +274,8 @@
             const base = triangleBase(p.a, p.b);
             const xs = base.map((v) => v[0]), ys = base.map((v) => v[1]);
             bounds = {
-                min: [Math.min(...xs), Math.min(...ys), p.z * TRIANGLE_H],
-                max: [Math.max(...xs), Math.max(...ys), (p.z + 1) * TRIANGLE_H]
+                min: [Math.min(...xs), Math.min(...ys), p.z * TRIANGLE_Z],
+                max: [Math.max(...xs), Math.max(...ys), (p.z + 1) * TRIANGLE_Z]
             };
         } else {
             bounds = {
@@ -1415,7 +1416,7 @@
         };
     }
 
-    const exported = { create, normalizeWorld, normalizeKey, makeCell, cellKeyAtWorldShape, hexCoordsAt, worldHeight, TRIANGLE_H, LIMIT };
+    const exported = { create, normalizeWorld, normalizeKey, makeCell, cellKeyAtWorldShape, hexCoordsAt, worldHeight, TRIANGLE_H, TRIANGLE_Z, LIMIT };
     root.RemminGrid3D = exported;
     if (typeof module !== 'undefined' && module.exports) module.exports = exported;
 })(typeof window !== 'undefined' ? window : globalThis);

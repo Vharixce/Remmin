@@ -3785,6 +3785,26 @@ button.dictate-agenda:hover { border-color: var(--primary); }
 #gridCanvas { height: 100%; }
 #gridContainer.space-pan #gridCanvas, #gridContainer.hand-tool #gridCanvas { cursor: grab !important; }
 #gridContainer.panning #gridCanvas { cursor: grabbing !important; }
+/* 3D Grid: a separate WebGL board so the 2D Grid handlers stay untouched */
+#grid3dContainer { position: relative; height: max(454px, calc((100dvh - 230px) * 1.08)); touch-action: none; background: #050505; }
+#grid3dCanvas { display: block; width: 100%; height: 100%; outline: none; cursor: crosshair; }
+#grid3dCanvas:focus { outline: 1px solid var(--primary); outline-offset: -1px; }
+.grid-3d-status {
+    position: absolute; left: 10px; bottom: 10px; max-width: calc(100% - 20px); padding: 5px 8px;
+    border: 1px solid var(--border); border-radius: 6px; background: rgba(5, 5, 5, .78); color: #f5f5f5;
+    font-size: 11px; line-height: 1.35; pointer-events: none; user-select: none;
+}
+.grid-3d-toolbar .draw-tools { gap: 6px; }
+.grid-3d-toolbar .text-download { margin-left: 0; }
+.grid-3d-toggle-slot { margin-left: auto; display: inline-flex; align-items: center; }
+.grid-3d-label { color: var(--text-dim); font-size: 12px; white-space: nowrap; }
+.grid-3d-select { width: auto; max-width: 190px; min-height: 32px; }
+#grid3dMoveMode, #grid3dOrbit, #grid3dEmit { white-space: nowrap; }
+@media (max-width: 760px) {
+    .grid-3d-toggle-slot { margin-left: 0; }
+    .grid-3d-select { max-width: 155px; }
+    .grid-3d-status { font-size: 10px; }
+}
 
 /* Collage: | divider in the bar, and lines drawn with ✎ */
 .tool-divider { color: var(--text-dim); opacity: .6; padding: 0 2px; user-select: none; align-self: center; }

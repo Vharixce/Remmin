@@ -428,6 +428,7 @@ RemminStore.ready.then(async () => {
             current: null
         }
     };
+    let grid3d = null;
 //test2
     const $ = (id) => document.getElementById(id);
     /* ---- colour theme (Settings → Preferences): the colours are in style.css, :root[data-theme="…"] ----
@@ -824,7 +825,7 @@ RemminStore.ready.then(async () => {
         Object.keys(value).forEach((k) => {
             const v = value[k];
             if (typeof v === 'string') value[k] = migrateMediaString(v);
-            else if (v && typeof v === 'object' && k !== 'points') migrateNoteMedia(v);
+            else if (v && typeof v === 'object' && k !== 'points' && k !== 'grid3d') migrateNoteMedia(v);
         });
     }
     function migrateMediaString(v) {
@@ -833,11 +834,11 @@ RemminStore.ready.then(async () => {
         if (v.length > 200 && v.includes('data-voice="data:audio/')) v = v.replace(/data-voice="(data:audio\/[^"]+)"/g, (m, d) => `data-voice="${mediaIdFor(d)}"`);
         return v;
     }
-    // every text in a note (or a list of notes…), except the points of drawn lines
+    // every text in a note (or a list of notes…), except stroke points and media-free 3D Grid data
     function eachText(v, fn) {
         if (typeof v === 'string') fn(v);
         else if (Array.isArray(v)) v.forEach((x) => eachText(x, fn));
-        else if (v && typeof v === 'object') Object.keys(v).forEach((k) => { if (k !== 'points') eachText(v[k], fn); });
+        else if (v && typeof v === 'object') Object.keys(v).forEach((k) => { if (k !== 'points' && k !== 'grid3d') eachText(v[k], fn); });
     }
     // the media used by these notes and trash; only those are kept and synced
     function pickMedia(media, notes, trash, sounds) {
@@ -875,7 +876,7 @@ RemminStore.ready.then(async () => {
         if (!v || typeof v !== 'object') return v;
         let out = null;
         for (const k of Object.keys(v)) {
-            if (k === 'points') continue;
+            if (k === 'points' || k === 'grid3d') continue; // voxel data has no embedded media and can be very large
             const n = mapTexts(v[k], fn);
             if (n === v[k]) continue;
             if (!out) out = Array.isArray(v) ? v.slice() : { ...v };
@@ -1164,6 +1165,7 @@ RemminStore.ready.then(async () => {
         note.gridType = note.gridType || 'square';
         note.grids = note.grids && typeof note.grids === 'object' ? note.grids : {};
         migrateGridSizes(note);
+        if (note.grid3d != null && window.RemminGrid3D) note.grid3d = window.RemminGrid3D.normalizeWorld(note.grid3d);
         note.private = !!note.private;
         // private notes show a 🔒 at the start of their title (like memos show 📝)
         if (note.private && !/^(?:📝\s*)?🔒/u.test((note.title || '').trim())) note.title = `🔒 ${(note.title || '').trim()}`.trim();
@@ -2208,6 +2210,7 @@ RemminStore.ready.then(async () => {
             html: '',
             gridType: 'square',
             grids: {},
+            grid3d: null,
             strokes: [],
             windows: [], // a new note starts without windows: add them with the + button (they are saved in the Workspace)
             wins: [],
@@ -2424,6 +2427,7 @@ RemminStore.ready.then(async () => {
         editorEl._remminTextAlign = '';
         gridHistory = [];
         gridRedo = [];
+        if (grid3d) grid3d.resetHistory();
         drawRedo = [];
         drawUndo = [];
         drawPick = [];
@@ -2748,6 +2752,7 @@ RemminStore.ready.then(async () => {
         clearTimeout(editorTimer);
         const note = noteById(state.currentNoteId);
         if (!note || isPrivateLocked(note)) return;
+        if (grid3d) grid3d.flush();
         let title = $('noteTitle').value;
         if ((note.memo || note.private) && markTitle(note, title) !== title.trim()) { title = markTitle(note, title); $('noteTitle').value = title; } // memos keep their 📝, private notes their 🔒
         let html = note.html;
@@ -12377,6 +12382,7 @@ RemminStore.ready.then(async () => {
     // letting go of the right button after zooming: no right-click menu
     window.addEventListener('contextmenu', (e) => { if (rightZoomed) { rightZoomed = false; e.preventDefault(); e.stopPropagation(); } }, true);
     function rightZoomWheel(e) {
+        if (e.target && e.target.id === 'grid3dCanvas') return false;
         if (e.ctrlKey || e.metaKey || !(rightHeld || (e.buttons & 2))) return false;
         if (!rightZoomed) { rightZoomed = true; closeMenu(); }
         return true;
@@ -13915,7 +13921,7 @@ RemminStore.ready.then(async () => {
     const WIN_FIELDS = {
         text: ['html', 'content'],
         collage: ['collage'],
-        draw: ['strokes', 'canvasBackground', 'drawSize', 'grids', 'gridBgs', 'gridType', 'gridRotation', 'gridEdges', 'gridDots'],
+        draw: ['strokes', 'canvasBackground', 'drawSize', 'grids', 'gridBgs', 'gridType', 'gridRotation', 'gridEdges', 'gridDots', 'grid3d'],
         project: ['project'],
         meeting: ['meeting']
     };
@@ -13998,7 +14004,7 @@ RemminStore.ready.then(async () => {
                 return !(html ? htmlToText(html) : (v.content || '')).trim();
             }
             case 'collage': return !(v.collage && Array.isArray(v.collage.items) && v.collage.items.length);
-            case 'draw': return !(Array.isArray(v.strokes) && v.strokes.length) && (none(v.grids) || Object.values(v.grids).every(none));
+            case 'draw': return !(Array.isArray(v.strokes) && v.strokes.length) && (none(v.grids) || Object.values(v.grids).every(none)) && !(v.grid3d && v.grid3d.cells && Object.keys(v.grid3d.cells).length);
             case 'project': return !(v.project && Array.isArray(v.project.columns) && v.project.columns.some((c) => c && Array.isArray(c.cards) && c.cards.length));
             case 'meeting': return !(v.meeting && Array.isArray(v.meeting.sessions) && v.meeting.sessions.some((x) => x && Array.isArray(x.recs) && x.recs.length));
             default: return false;
@@ -14043,7 +14049,7 @@ RemminStore.ready.then(async () => {
     }
     // the window shown now (null: the Workspace)
     function shownWin(note) {
-        const mode = state.prefs.mode === 'grid' ? 'draw' : state.prefs.mode;
+        const mode = state.prefs.mode === 'grid' || state.prefs.mode === 'grid3d' ? 'draw' : state.prefs.mode;
         if (!note || !ALL_WINDOWS.includes(mode)) return null;
         const w = activeWin(note, mode);
         return w && openTabs(note).includes(w.id) ? w : null;
@@ -14322,10 +14328,11 @@ RemminStore.ready.then(async () => {
     });
 
     function setMode(mode) {
-        if (!['text', 'collage', 'project', 'draw', 'grid', 'files', 'meeting'].includes(mode)) mode = 'files';
-        // only the windows that are open as a tab (Grid is part of Draw); otherwise the Workspace
+        if (!['text', 'collage', 'project', 'draw', 'grid', 'grid3d', 'files', 'meeting'].includes(mode)) mode = 'files';
+        // only the windows that are open as a tab (Grid and 3D Grid are part of Draw); otherwise the Workspace
         const winNote = noteById(state.currentNoteId);
-        if (winNote && mode !== 'files') { const w = activeWin(winNote, mode === 'grid' ? 'draw' : mode); if (!w || !openTabs(winNote).includes(w.id)) mode = 'files'; }
+        if (winNote && mode !== 'files') { const w = activeWin(winNote, mode === 'grid' || mode === 'grid3d' ? 'draw' : mode); if (!w || !openTabs(winNote).includes(w.id)) mode = 'files'; }
+        if (mode !== 'grid3d' && grid3d && grid3d.active) grid3d.deactivate();
         if (typeof placeImgHandle === 'function') requestAnimationFrame(placeImgHandle);
         if (mode !== 'collage' && typeof cbEndEdit === 'function') cbEndEdit(true);
         state.prefs.mode = mode;
@@ -14342,18 +14349,22 @@ RemminStore.ready.then(async () => {
         $('modeMeeting').classList.toggle('active', mode === 'meeting');
         $('meetingBoard').style.display = mode === 'meeting' ? 'flex' : 'none';
         if (mode === 'meeting') renderMeeting();
-        $('modeDraw').classList.toggle('active', mode === 'draw' || mode === 'grid'); // Grid lives inside Draw
+        $('modeDraw').classList.toggle('active', mode === 'draw' || mode === 'grid' || mode === 'grid3d'); // Grid lives inside Draw
         editorEl.style.display = mode === 'text' ? 'block' : 'none';
         $('textToolbar').style.display = mode === 'text' ? 'block' : 'none';
         drawContainer.style.display = mode === 'draw' ? 'block' : 'none';
         $('drawToolbar').style.display = mode === 'draw' ? 'block' : 'none';
         gridContainer.style.display = mode === 'grid' ? 'block' : 'none';
         $('gridToolbar').style.display = mode === 'grid' ? 'block' : 'none';
+        $('grid3dContainer').style.display = mode === 'grid3d' ? 'block' : 'none';
+        $('grid3dToolbar').style.display = mode === 'grid3d' ? 'block' : 'none';
         $('zoomHint').style.display = mode === 'text' || mode === 'project' || mode === 'files' || mode === 'meeting' ? 'none' : 'block';
         // Collage / Draw / Grid: little room under the hint below the board
-        $('viewNote').classList.toggle('board-mode', mode === 'collage' || mode === 'draw' || mode === 'grid');
+        $('viewNote').classList.toggle('board-mode', mode === 'collage' || mode === 'draw' || mode === 'grid' || mode === 'grid3d');
         $('zoomHint').textContent = mode === 'collage'
             ? 'Ctrl + scroll to zoom · Shift + scroll to move sideways · drag with the middle mouse button (or hold Space) to move · double-click to add a sticky note · ✎ (P) draws on the board, ⌫ (E) erases lines · pinch with two fingers on a phone'
+            : mode === 'grid3d'
+            ? 'MB1 place · MB2 remove · drag to orbit · wheel to zoom · Walk/Flight: WASD move, Space and Ctrl change height · E or Alt+MB1 toggles light on the targeted block · Esc releases the mouse'
             : mode === 'draw' || mode === 'grid'
             ? 'Ctrl + scroll to zoom · Shift + scroll to move sideways · drag with the middle mouse button, ✋ or hold Space to move · two fingers on a phone to move and zoom · ⛶ shows everything'
             : 'Pinch with two fingers to zoom and move · on a computer: Ctrl + scroll to zoom, Shift + scroll to move sideways, middle mouse button to move';
@@ -14365,6 +14376,10 @@ RemminStore.ready.then(async () => {
             });
         }
         if (mode === 'grid') requestAnimationFrame(fitGrid);
+        if (mode === 'grid3d') requestAnimationFrame(() => {
+            if (grid3d) grid3d.activate(noteById(state.currentNoteId));
+            else $('grid3dStatus').textContent = 'The 3D renderer could not be loaded. The 2D Grid is still available.';
+        });
     }
 
     $('modeText').addEventListener('click', () => setMode('text'));
@@ -14372,6 +14387,9 @@ RemminStore.ready.then(async () => {
     $('modeDraw').addEventListener('click', () => setMode('draw'));
     $('modeGrid').addEventListener('click', () => setMode('grid'));
     $('gridBack').addEventListener('click', () => setMode('draw'));
+    $('grid3dOpen').addEventListener('click', () => setMode('grid3d'));
+    $('grid3dClose').addEventListener('click', () => setMode('grid'));
+    $('grid3dBack').addEventListener('click', () => setMode('draw'));
     $('modeProject').addEventListener('click', () => setMode('project'));
     $('modeFiles').addEventListener('click', () => setMode('files'));
     $('modeMeeting').addEventListener('click', () => setMode('meeting'));
@@ -23501,6 +23519,21 @@ RemminStore.ready.then(async () => {
 
     window.addEventListener('resize', fitGrid);
 
+    grid3d = window.RemminGrid3D ? window.RemminGrid3D.create({
+        canvas: $('grid3dCanvas'),
+        container: $('grid3dContainer'),
+        getNote: () => noteById(state.currentNoteId),
+        isLocked: (note) => isPrivateLocked(note),
+        canUse: () => state.prefs.mode === 'grid3d' && state.prefs.activeTab !== 'calendar' && !!state.currentNoteId,
+        canRender: () => state.prefs.mode === 'grid3d' && state.prefs.activeTab !== 'calendar' && !document.hidden && !document.querySelector('.modal.active'),
+        getColor: () => state.draw.color,
+        changed: (note) => { touch(note); renderTree(); },
+        confirmClear: () => askConfirm('Clear 3D grid', 'Clear all blocks of the current tessellation?', 'Clear'),
+        openColor: () => openModal('colorModal'),
+        exportName: () => exportName('draw'),
+        toast: (message) => toast(message)
+    }) : null;
+
 
     /* ---------------- kleuren ---------------- */
 
@@ -23597,6 +23630,7 @@ RemminStore.ready.then(async () => {
         $('cbInkColor').style.background = color;
         penColorChosen();
         $('gridColorSwatch').style.background = color;
+        if (grid3d) grid3d.syncColor();
         $('colorCustom').value = color;
         setTool('pen');
         setGridTool('pen');
@@ -23622,6 +23656,7 @@ RemminStore.ready.then(async () => {
         $('cbInkColor').style.background = e.target.value;
         penColorChosen();
         $('gridColorSwatch').style.background = e.target.value;
+        if (grid3d) grid3d.syncColor();
         setTool('pen');
         setGridTool('pen');
     });
@@ -27642,11 +27677,13 @@ RemminStore.ready.then(async () => {
             const mode = state.prefs.mode;
             const typing = e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]');
             const modalOpen = document.querySelector('.modal.active');
-            if ((mode === 'draw' || mode === 'grid') && state.prefs.activeTab !== 'calendar' && !modalOpen
+            if ((mode === 'draw' || mode === 'grid' || mode === 'grid3d') && state.prefs.activeTab !== 'calendar' && !modalOpen
                 && !(typing && typing.offsetParent !== null) && state.currentNoteId
                 && !isPrivateLocked(noteById(state.currentNoteId))) {
                 e.preventDefault();
-                if (isUndo) $(mode === 'draw' ? 'toolUndo' : 'gridUndo').click();
+                if (mode === 'grid3d') {
+                    if (grid3d) { if (isUndo) grid3d.undo(); else grid3d.redo(); }
+                } else if (isUndo) $(mode === 'draw' ? 'toolUndo' : 'gridUndo').click();
                 else if (mode === 'draw') redoDraw();
                 else redoGrid();
             }
@@ -27776,7 +27813,7 @@ RemminStore.ready.then(async () => {
         picIdsIn(note).forEach((id) => { if (state.pics[id]) pictures += sizeOfData(state.pics[id]); });
         const parts = {
             Text: len(note.html),
-            Draw: [note.strokes, note.grids, note.gridBgs, note.gridEdges, note.drawing].reduce((t, v) => t + len(v), 0),
+            Draw: [note.strokes, note.grids, note.gridBgs, note.gridEdges, note.grid3d, note.drawing].reduce((t, v) => t + len(v), 0),
             Collage: len(note.collage),
             Project: len(note.project),
             Pictures: pictures

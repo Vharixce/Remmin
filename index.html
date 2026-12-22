@@ -399,6 +399,44 @@
                                 <button class="tool-btn pick-btn danger" id="gridPickDelete" type="button" title="Delete (Delete key)">🗑 Delete</button>
                             </span>
                             <button class="tool-btn text-download" id="gridDownload" type="button" title="Download this drawing as SVG or PNG">⬇ Download</button>
+                            <span class="grid-3d-toggle-slot"><button class="tool-btn mode-grid-btn" id="grid3dOpen" type="button" title="Open the 3D Grid world">3D Grid</button></span>
+                        </div>
+                    </div>
+
+                    <div class="card draw-toolbar grid-3d-toolbar" id="grid3dToolbar" style="display:none;">
+                        <div class="draw-tools">
+                            <button class="tool-btn" id="grid3dUndo" type="button" title="Undo the last 3D edit (Ctrl+Z)">Undo</button>
+                            <button class="tool-btn" id="grid3dRedo" type="button" title="Redo the last 3D edit (Ctrl+Y)">Redo</button>
+                            <button class="swatch" id="grid3dColorSwatch" type="button" title="Block colour: use the standard drawing palette"></button>
+                            <button class="tool-btn" id="grid3dEmit" type="button" aria-pressed="false" title="New blocks emit coloured light. Press E or Alt+click a block to toggle its light.">Emits Light</button>
+                            <label class="grid-3d-label" for="grid3dGraphics">Graphics</label>
+                            <select class="folder-select grid-3d-select" id="grid3dGraphics" title="3D graphics setting">
+                                <option value="wireframe">Wireframe</option>
+                                <option value="lit">Lit</option>
+                                <option value="shaded" selected>Shaded</option>
+                            </select>
+                            <label class="grid-3d-label" for="grid3dProjection">Projection</label>
+                            <select class="folder-select grid-3d-select" id="grid3dProjection" title="Perspective or axonometric projection">
+                                <option value="perspective" selected>Perspective</option>
+                                <option value="axonometric">Axonometric</option>
+                            </select>
+                            <label class="grid-3d-label" for="grid3dShape">Tessellation</label>
+                            <select class="folder-select grid-3d-select" id="grid3dShape" title="Cubic cells or experimental hexagonal prisms; each shape keeps its own blocks">
+                                <option value="cubic" selected>Cubic grid</option>
+                                <option value="hex">Hexagonal prisms (experimental)</option>
+                            </select>
+                            <label class="grid-3d-label" for="grid3dCharacterSize">Character</label>
+                            <select class="folder-select grid-3d-select" id="grid3dCharacterSize" title="Character height in metres">
+                                <option value="1.8" selected>1.8 m</option>
+                                <option value="2.7">2.7 m</option>
+                                <option value="3.8">3.8 m</option>
+                            </select>
+                            <button class="tool-btn active" id="grid3dOrbit" type="button" title="Orbit the camera; drag to rotate, Shift+drag to pan, wheel to zoom">Orbit camera</button>
+                            <button class="tool-btn" id="grid3dMoveMode" type="button" title="Enter Walk or Flight mode; click again to switch between them">Walk mode</button>
+                            <button class="tool-btn" id="grid3dClear" type="button" title="Clear blocks of the current tessellation">Clear</button>
+                            <button class="tool-btn text-download" id="grid3dDownload" type="button" title="Download the current 3D view as a PNG">Download PNG</button>
+                            <button class="tool-btn mode-grid-btn" id="grid3dBack" type="button" title="Back to Draw">Draw</button>
+                            <span class="grid-3d-toggle-slot"><button class="tool-btn mode-grid-btn" id="grid3dClose" type="button" title="Return to the 2D Grid">2D Grid</button></span>
                         </div>
                     </div>
 
@@ -471,6 +509,10 @@
                         </div>
                         <div class="draw-container zoom-viewport" id="gridContainer" style="display:none;">
                             <canvas id="gridCanvas" width="800" height="600"></canvas>
+                        </div>
+                        <div class="draw-container zoom-viewport" id="grid3dContainer" style="display:none;">
+                            <canvas id="grid3dCanvas" width="800" height="600" tabindex="0" aria-label="3D grid world"></canvas>
+                            <div class="grid-3d-status" id="grid3dStatus" aria-live="polite">3D view is loading…</div>
                         </div>
                         <div class="zoom-hint" id="zoomHint" style="display:none;">Pinch with two fingers to zoom and move · on a computer: Ctrl + scroll to zoom, Shift + scroll to move sideways, middle mouse button to move</div>
                     </div>
@@ -1222,6 +1264,8 @@
 
     <div id="toastHost"></div>
 
+    <script src="vendor/three/three.min.js"></script>
+    <script src="grid3d.js"></script>
     <script src="app.js"></script>
 </body>
 </html>

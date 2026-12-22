@@ -23539,6 +23539,11 @@ RemminStore.ready.then(async () => {
         getColor: () => state.draw.color,
         changed: (note) => { touch(note); renderTree(); },
         confirmClear: () => askConfirm('Clear 3D grid', 'Clear all blocks of the current tessellation?', 'Clear'),
+        confirmFill: ({ layers, cells, color, emit }) => askConfirm(
+            'Fill bottom layers',
+            `Fill ${cells.toLocaleString()} block${cells === 1 ? '' : 's'} in the bottom ${layers} ${layers === 1 ? 'layer' : 'layers'} with ${color}${emit ? ' (Emits Light on)' : ''}? Existing blocks in these layers will be replaced.`,
+            'Fill layers'
+        ),
         openColor: () => openModal('colorModal'),
         exportName: () => exportName('draw'),
         toast: (message) => toast(message)
@@ -23959,6 +23964,8 @@ RemminStore.ready.then(async () => {
         const g = canvas.getContext('2d');
         const LIFE = 320; // ms a point stays visible
         let pts = [], W = 0, H = 0, dpr = 1, running = false;
+        const in3dGrid = () => state.prefs.mode === 'grid3d' && state.prefs.activeTab !== 'calendar';
+        function clearTrail() { pts = []; g.clearRect(0, 0, W, H); }
         function resize() {
             dpr = Math.min(2, window.devicePixelRatio || 1);
             W = window.innerWidth; H = window.innerHeight;
@@ -23966,6 +23973,7 @@ RemminStore.ready.then(async () => {
             g.setTransform(dpr, 0, 0, dpr, 0, 0);
         }
         function frame() {
+            if (in3dGrid()) { clearTrail(); running = false; return; }
             const now = performance.now();
             pts = pts.filter((p) => now - p.t < LIFE);
             g.clearRect(0, 0, W, H);
@@ -23986,6 +23994,10 @@ RemminStore.ready.then(async () => {
         }
         document.addEventListener('pointermove', (e) => {
             if (e.pointerType !== 'mouse') return;
+            if (in3dGrid()) {
+                if (pts.length || running) clearTrail();
+                return;
+            }
             pts.push({ x: e.clientX, y: e.clientY, t: performance.now() });
             if (pts.length > 80) pts.shift();
             if (!running) { running = true; requestAnimationFrame(frame); }

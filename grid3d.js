@@ -9,6 +9,7 @@
     const MAX_LIGHTS = 16;
     // A full 100 x 100 x 50 triangular world contains 1,209,500 edge-inclusive cells.
     const MAX_CELLS = 1250000;
+    const MAX_FILL_CELLS = 100000;
     const COLOR_RE = /^#[0-9a-f]{6}$/i;
     const DEFAULT_SETTINGS = {
         graphics: 'shaded',
@@ -122,6 +123,42 @@
         return emit ? [color, 1] : color;
     }
 
+    function surfaceNormalData(size = 64) {
+        const height = new Float32Array(size * size);
+        const hash = (x, y) => {
+            let h = Math.imul(x + 101, 374761393) ^ Math.imul(y + 173, 668265263);
+            h = Math.imul(h ^ (h >>> 13), 1274126177);
+            return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
+        };
+        const smooth = (t) => t * t * (3 - 2 * t);
+        const noise = (x, y, period) => {
+            const xi = Math.floor(x), yi = Math.floor(y);
+            const tx = smooth(x - xi), ty = smooth(y - yi);
+            const x0 = ((xi % period) + period) % period, y0 = ((yi % period) + period) % period;
+            const x1 = (x0 + 1) % period, y1 = (y0 + 1) % period;
+            const a = hash(x0, y0), b = hash(x1, y0), c = hash(x0, y1), d = hash(x1, y1);
+            const top = a + (b - a) * tx, bottom = c + (d - c) * tx;
+            return top + (bottom - top) * ty;
+        };
+        for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+            const u = x / size, v = y / size;
+            height[y * size + x] = 0.55 * noise(u * 8, v * 8, 8)
+                + 0.30 * noise(u * 16, v * 16, 16) + 0.15 * noise(u * 32, v * 32, 32);
+        }
+        const data = new Uint8Array(size * size * 4);
+        const at = (x, y) => height[((y + size) % size) * size + ((x + size) % size)];
+        for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+            const nx = -(at(x + 1, y) - at(x - 1, y)) * 2.4;
+            const ny = -(at(x, y + 1) - at(x, y - 1)) * 2.4;
+            const length = Math.hypot(nx, ny, 1), atData = (y * size + x) * 4;
+            data[atData] = Math.round((nx / length * 0.5 + 0.5) * 255);
+            data[atData + 1] = Math.round((ny / length * 0.5 + 0.5) * 255);
+            data[atData + 2] = Math.round((1 / length * 0.5 + 0.5) * 255);
+            data[atData + 3] = 255;
+        }
+        return data;
+    }
+
     function valueParts(value) {
         const normalized = normalizeValue(value);
         return Array.isArray(normalized) ? { color: normalized[0], emit: true } : { color: normalized, emit: false };
@@ -198,6 +235,30 @@
         const h = hexCoordsAt(x, y);
         const key = keyText('h', h.q, h.r, layer);
         return validKey(key) ? key : null;
+    }
+
+    function forEachCellKey(shape, z, fn) {
+        if (!Number.isInteger(z) || z < 0 || z >= LIMIT.z) return 0;
+        let count = 0;
+        const emit = (key) => { count++; fn(key); };
+        if (shape === 'cubic') {
+            for (let x = 0; x < LIMIT.x; x++) for (let y = 0; y < LIMIT.y; y++) emit(keyText('c', x, y, z));
+        } else if (shape === 'hex') {
+            const extent = 51 / Math.sqrt(3);
+            for (let q = -34; q <= 34; q++) {
+                const minR = Math.ceil(-extent - q / 2), maxR = Math.floor(extent - q / 2);
+                for (let r = minR; r <= maxR; r++) {
+                    const key = keyText('h', q, r, z);
+                    if (validKey(key)) emit(key);
+                }
+            }
+        } else if (shape === 'triangles') {
+            for (let i = -90; i <= 90; i++) for (let j = -80; j <= 80; j++) for (let half = 0; half < 2; half++) {
+                const key = keyText('t', 2 * i + half, j, z);
+                if (validKey(key)) emit(key);
+            }
+        }
+        return count;
     }
 
     const CUBE_FACES = [
@@ -350,7 +411,7 @@
         let cellMap = new Map(), chunkCells = new Map(), chunkMeshes = new Map(), pickMeshes = [];
         let emitterCells = new Map(), history = [], redoStack = [], needsRender = true, lightsDirty = true;
         let raf = 0, lastFrame = 0, lastStatus = 0, lastLightPosition = new THREE.Vector3(Infinity, Infinity, Infinity);
-        let normalMaterial, emitterMaterial, hoverBox, hoverKey = null, gridLines;
+        let normalMaterial, emitterMaterial, surfaceNormalMap, hoverBox, hoverKey = null, gridLines;
         let press = null, drag = null, lastPointer = null, lastHit = null;
         let saveDeferred = false, renderBlocked = false, desktopLock = false, paused = false, pausedDrag = null, pausedChordUsed = false;
         const keys = Object.create(null);
@@ -386,16 +447,32 @@
         }
         function markRender() { needsRender = true; }
 
+        function surfaceTexture() {
+            if (surfaceNormalMap) return surfaceNormalMap;
+            const size = 64;
+            const texture = new THREE.DataTexture(surfaceNormalData(size), size, size, THREE.RGBAFormat);
+            texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+            texture.repeat.set(2, 2);
+            texture.magFilter = THREE.LinearFilter;
+            texture.minFilter = THREE.LinearMipmapLinearFilter;
+            texture.generateMipmaps = true;
+            if (renderer.capabilities && renderer.capabilities.getMaxAnisotropy) {
+                texture.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+            }
+            texture.needsUpdate = true;
+            surfaceNormalMap = texture;
+            return texture;
+        }
         function makeMaterials() {
             const common = { vertexColors: true, side: THREE.DoubleSide };
             if (world.settings.graphics === 'wireframe') {
                 normalMaterial = new THREE.MeshLambertMaterial({ ...common, wireframe: true });
                 emitterMaterial = new THREE.MeshBasicMaterial({ ...common, wireframe: true });
-            } else if (world.settings.graphics === 'lit') {
-                normalMaterial = new THREE.MeshLambertMaterial({ ...common, flatShading: true });
-                emitterMaterial = new THREE.MeshBasicMaterial(common);
             } else {
-                normalMaterial = new THREE.MeshStandardMaterial({ ...common, roughness: 0.42, metalness: 0.08, flatShading: false });
+                const detail = { normalMap: surfaceTexture(), normalScale: new THREE.Vector2(0.28, 0.28) };
+                normalMaterial = world.settings.graphics === 'lit'
+                    ? new THREE.MeshStandardMaterial({ ...common, roughness: 0.88, metalness: 0, flatShading: true, ...detail })
+                    : new THREE.MeshStandardMaterial({ ...common, roughness: 0.42, metalness: 0.08, flatShading: false, ...detail });
                 emitterMaterial = new THREE.MeshBasicMaterial(common);
             }
         }
@@ -415,12 +492,13 @@
             chunkMeshes.clear();
             pickMeshes = [];
         }
-        function addGeometry(pair, emitter, positions, normals, colors, indices, faceInfo) {
+        function addGeometry(pair, emitter, positions, normals, colors, uvs, indices, faceInfo) {
             if (!positions.length) return null;
             const geometry = new THREE.BufferGeometry();
             geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
             geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
             geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+            geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
             geometry.setIndex(indices);
             geometry.computeBoundingSphere();
             geometry.userData.faceInfo = faceInfo;
@@ -435,17 +513,21 @@
         }
         function appendFace(target, cell, face, color) {
             const base = target.positions.length / 3;
+            const ax = Math.abs(face.normal[0]), ay = Math.abs(face.normal[1]), az = Math.abs(face.normal[2]);
             face.vertices.forEach((v) => {
                 target.positions.push(v[0], v[1], v[2]);
                 target.normals.push(face.normal[0], face.normal[1], face.normal[2]);
                 target.colors.push(color.r, color.g, color.b);
+                if (az >= ax && az >= ay) target.uvs.push(v[0], v[1]);
+                else if (ax >= ay) target.uvs.push(v[2], v[1]);
+                else target.uvs.push(v[0], v[2]);
             });
             for (let i = 1; i < face.vertices.length - 1; i++) {
                 target.indices.push(base, base + i, base + i + 1);
                 target.faceInfo.push({ cell: cell.key, neighbor: face.neighbor, normal: face.normal });
             }
         }
-        function newFaceTarget() { return { positions: [], normals: [], colors: [], indices: [], faceInfo: [] }; }
+        function newFaceTarget() { return { positions: [], normals: [], colors: [], uvs: [], indices: [], faceInfo: [] }; }
         function rebuildChunk(key) {
             const old = chunkMeshes.get(key);
             if (old) Object.values(old).forEach(disposeMesh);
@@ -461,8 +543,8 @@
                     if (!cellMap.has(face.neighbor)) appendFace(target, cell, face, color);
                 });
             });
-            addGeometry(pair, false, normal.positions, normal.normals, normal.colors, normal.indices, normal.faceInfo);
-            addGeometry(pair, true, emitter.positions, emitter.normals, emitter.colors, emitter.indices, emitter.faceInfo);
+            addGeometry(pair, false, normal.positions, normal.normals, normal.colors, normal.uvs, normal.indices, normal.faceInfo);
+            addGeometry(pair, true, emitter.positions, emitter.normals, emitter.colors, emitter.uvs, emitter.indices, emitter.faceInfo);
             if (Object.keys(pair).length) chunkMeshes.set(key, pair);
         }
         function rebuildAllMeshes() {
@@ -1027,6 +1109,57 @@
                 syncControls();
             });
         }
+        function fillBottomLayers() {
+            if (!canUse() || paused) return;
+            const input = $('grid3dFillLayers');
+            const layers = input ? Number(input.value) : 1;
+            if (!Number.isInteger(layers) || layers < 1 || layers > LIMIT.z) {
+                if (api.toast) api.toast(`Enter a whole number of layers from 1 to ${LIMIT.z}.`);
+                return;
+            }
+            const targetNote = note, targetWorld = world, shape = world.settings.shape;
+            const keys = [];
+            for (let z = 0; z < layers; z++) {
+                forEachCellKey(shape, z, (key) => keys.push(key));
+                if (keys.length > MAX_FILL_CELLS) break;
+            }
+            if (keys.length > MAX_FILL_CELLS) {
+                if (api.toast) api.toast(`This fill exceeds ${MAX_FILL_CELLS.toLocaleString()} blocks. Choose fewer layers.`);
+                return;
+            }
+            const color = api.getColor ? api.getColor() : '#f5f5f5';
+            const after = normalizeValue([color, world.settings.emit ? 1 : 0]);
+            const afterCode = JSON.stringify(after), changes = [];
+            keys.forEach((key) => {
+                const before = world.cells[key];
+                if (before !== undefined && JSON.stringify(normalizeValue(before)) === afterCode) return;
+                changes.push([key, copyValue(before), copyValue(after)]);
+            });
+            if (!changes.length) {
+                if (api.toast) api.toast('The bottom layers already use this colour and light setting.');
+                return;
+            }
+            const additions = changes.reduce((count, [, before]) => count + (before === undefined ? 1 : 0), 0);
+            if (Object.keys(world.cells).length + additions > MAX_CELLS) {
+                if (api.toast) api.toast(`This fill would exceed the ${MAX_CELLS.toLocaleString()}-block world limit. Choose fewer layers or clear some blocks.`);
+                return;
+            }
+            const details = { layers, cells: changes.length, color: valueParts(after).color, emit: world.settings.emit };
+            if (!api.confirmFill) {
+                if (api.toast) api.toast('Fill confirmation is unavailable.');
+                return;
+            }
+            Promise.resolve(api.confirmFill(details)).then((ok) => {
+                if (!ok || !canUse() || paused || note !== targetNote || world !== targetWorld || world.settings.shape !== shape) return;
+                stopInteraction();
+                changes.forEach(([key, , value]) => setCell(key, value));
+                record(changes);
+                rebuildAllMeshes();
+                changed();
+                syncControls();
+                if (api.toast) api.toast(`Filled ${changes.length.toLocaleString()} blocks in bottom ${layers} ${layers === 1 ? 'layer' : 'layers'}.`);
+            });
+        }
         function downloadPNG() {
             if (!canUse()) return;
             updateCamera();
@@ -1405,6 +1538,13 @@
             setCameraMode(cameraMode === 'orbit' ? world.settings.moveMode : (cameraMode === 'walk' ? 'flight' : 'walk'));
         });
         bind('grid3dOrbit', 'click', () => { if (canUse()) { setCameraMode('orbit'); resetOrbit(); } });
+        bind('grid3dFill', 'click', fillBottomLayers);
+        bind('grid3dFillLayers', 'keydown', (event) => {
+            if (event.key !== 'Enter') return;
+            event.preventDefault();
+            event.stopPropagation();
+            fillBottomLayers();
+        });
         bind('grid3dClear', 'click', clearWorld);
         bind('grid3dDownload', 'click', downloadPNG);
 
@@ -1416,7 +1556,7 @@
         };
     }
 
-    const exported = { create, normalizeWorld, normalizeKey, makeCell, cellKeyAtWorldShape, hexCoordsAt, worldHeight, TRIANGLE_H, TRIANGLE_Z, LIMIT };
+    const exported = { create, normalizeWorld, normalizeKey, makeCell, cellKeyAtWorldShape, forEachCellKey, hexCoordsAt, worldHeight, surfaceNormalData, TRIANGLE_H, TRIANGLE_Z, MAX_FILL_CELLS, LIMIT };
     root.RemminGrid3D = exported;
     if (typeof module !== 'undefined' && module.exports) module.exports = exported;
 })(typeof window !== 'undefined' ? window : globalThis);

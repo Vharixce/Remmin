@@ -431,6 +431,9 @@
                                 <option value="hex">Hexagonal prisms (experimental)</option>
                                 <option value="triangles">Triangular prisms</option>
                             </select>
+                            <label class="grid-3d-label" for="grid3dFillLayers">Bottom layers</label>
+                            <input class="folder-select grid-3d-layers" id="grid3dFillLayers" type="number" min="1" max="50" step="1" value="1" title="Number of bottom layers to fill; maximum 100,000 blocks per fill">
+                            <button class="tool-btn" id="grid3dFill" type="button" title="Replace blocks in the bottom layers with the current block colour, after confirmation">Fill bottom</button>
                             <label class="grid-3d-label" for="grid3dCharacterSize">Character</label>
                             <select class="folder-select grid-3d-select" id="grid3dCharacterSize" title="Character height in metres">
                                 <option value="1.8" selected>1.8 m</option>

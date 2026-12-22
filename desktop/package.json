@@ -1,0 +1,17 @@
+{
+  "name": "remmin-desktop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Optional Electron shell for Remmin with focused 3D Grid shortcut locking",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "kiosk": "electron . --kiosk"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "devDependencies": {
+    "electron": "45.8.2"
+  }
+}

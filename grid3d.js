@@ -351,7 +351,7 @@
         let raf = 0, lastFrame = 0, lastStatus = 0, lastLightPosition = new THREE.Vector3(Infinity, Infinity, Infinity);
         let normalMaterial, emitterMaterial, hoverBox, hoverKey = null, gridLines;
         let press = null, drag = null, lastPointer = null, lastHit = null;
-        let saveDeferred = false, renderBlocked = false, paused = false, pausedDrag = null, pausedChordUsed = false;
+        let saveDeferred = false, renderBlocked = false, desktopLock = false, paused = false, pausedDrag = null, pausedChordUsed = false;
         const keys = Object.create(null);
         const orbit = { target: new THREE.Vector3(50, 50, 15), yaw: Math.PI / 4, pitch: 0.65, distance: 145 };
         const player = { x: 50, y: 50, z: 0, yaw: 0, pitch: 0, velocityZ: 0, onGround: true, crouch: false };
@@ -952,12 +952,21 @@
             return moved;
         }
 
+        function syncInputLock() {
+            const next = !!(active && !paused && !document.hidden && canUse()
+                && !typing(document.activeElement) && !document.querySelector('.modal.active'));
+            const desktop = root.remminDesktop;
+            if (!desktop || !desktop.setGridLock || next === desktopLock) return;
+            try { desktop.setGridLock(next); desktopLock = next; }
+            catch (_) { /* the desktop shell is unavailable */ }
+        }
         function syncPauseUi() {
             const overlay = $('grid3dPause');
             if (overlay) overlay.hidden = !paused;
             container.classList.toggle('paused', paused);
             const crosshair = $('grid3dCrosshair');
             if (crosshair) crosshair.hidden = paused || cameraMode === 'orbit';
+            syncInputLock();
         }
         function syncControls() {
             const setValue = (id, value) => { const el = $(id); if (el) el.value = value; };
@@ -1071,6 +1080,7 @@
         }
         function frame(time) {
             if (!active) return;
+            syncInputLock();
             raf = requestAnimationFrame(frame);
             const dt = Math.min(0.05, Math.max(0, (time - (lastFrame || time)) / 1000));
             lastFrame = time;
@@ -1123,8 +1133,8 @@
             if (!active) return;
             paused = false;
             stopInteraction();
-            syncPauseUi();
             active = false;
+            syncPauseUi();
             cancelAnimationFrame(raf);
             raf = 0;
             if (document.pointerLockElement === canvas && document.exitPointerLock) document.exitPointerLock();
@@ -1143,44 +1153,44 @@
         function typing(target) {
             return target && target.closest && target.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]');
         }
+        function containKey(event) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+        }
         function keyDown(event) {
             if (!canUse() || typing(event.target) || document.querySelector('.modal.active')) return;
             const key = event.key.toLowerCase();
             const mod = event.ctrlKey || event.metaKey;
             if (event.code === 'KeyQ' && !event.repeat && !mod && !event.altKey && !event.shiftKey) {
-                event.preventDefault(); event.stopPropagation();
+                containKey(event);
                 setPaused(!paused);
                 return;
             }
             if (paused) return;
+            containKey(event);
             if (mod && (key === 'z' || key === 'y')) {
-                event.preventDefault(); event.stopPropagation();
                 stopInteraction();
                 if (key === 'y' || event.shiftKey) redo(); else undo();
                 return;
             }
-            if (event.code === 'KeyE' && !event.repeat && !mod && !event.altKey) { event.preventDefault(); event.stopPropagation(); toggleTargetLight(); return; }
+            if (event.code === 'KeyE' && !event.repeat && !mod && !event.altKey) { toggleTargetLight(); return; }
             if (event.code === 'Escape') {
                 stopInteraction();
                 if (document.pointerLockElement === canvas && document.exitPointerLock) document.exitPointerLock();
                 return;
             }
             if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ControlLeft', 'ControlRight'].includes(event.code)) {
-                // Ctrl remains usable for crouch/flight descent, except for the app's save chord.
+                // Modified movement chords stay contained without starting movement.
                 if (event.metaKey || event.altKey || (mod && key === 's')) return;
-                event.preventDefault(); event.stopPropagation();
                 if (event.code !== 'Space' || !event.repeat) keys[event.code] = true;
                 markRender();
             }
         }
         function keyUp(event) {
             if (!active || paused) return;
-            if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ControlLeft', 'ControlRight'].includes(event.code)) {
-                keys[event.code] = false;
-                const key = event.key.toLowerCase();
-                if (event.metaKey || event.altKey || ((event.ctrlKey || event.metaKey) && key === 's')) return;
-                if (canUse() && !typing(event.target)) { event.preventDefault(); event.stopPropagation(); }
-            }
+            if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ControlLeft', 'ControlRight'].includes(event.code)) keys[event.code] = false;
+            if (!canUse() || typing(event.target) || document.querySelector('.modal.active')) return;
+            containKey(event);
         }
         function clearKeys() { Object.keys(keys).forEach((key) => { keys[key] = false; }); }
         function pausedCameraChord(event) {
@@ -1336,8 +1346,8 @@
             if (active && !paused) event.preventDefault();
             else suppressPausedContextMenu(event);
         });
-        document.addEventListener('keydown', keyDown, true);
-        document.addEventListener('keyup', keyUp, true);
+        root.addEventListener('keydown', keyDown, true);
+        root.addEventListener('keyup', keyUp, true);
         document.addEventListener('mousemove', mouseLook);
         document.addEventListener('pointerlockchange', () => {
             if (!paused) stopInteraction();
@@ -1349,6 +1359,9 @@
             updateStatus(true);
         });
         root.addEventListener('blur', stopInteraction);
+        root.addEventListener('focusin', syncInputLock);
+        root.addEventListener('focusout', syncInputLock);
+        document.addEventListener('visibilitychange', syncInputLock);
         root.addEventListener('resize', () => { if (active) resize(); });
         if (root.ResizeObserver) new root.ResizeObserver(() => { if (active) resize(); }).observe(container);
 

@@ -344,7 +344,7 @@
         let cellMap = new Map(), chunkCells = new Map(), chunkMeshes = new Map(), pickMeshes = [];
         let emitterCells = new Map(), history = [], redoStack = [], needsRender = true, lightsDirty = true;
         let raf = 0, lastFrame = 0, lastStatus = 0, lastLightPosition = new THREE.Vector3(Infinity, Infinity, Infinity);
-        let normalMaterial, emitterMaterial, hoverBox, gridLines;
+        let normalMaterial, emitterMaterial, hoverBox, hoverKey = null, gridLines;
         let press = null, drag = null, lastPointer = null, lastHit = null;
         let saveDeferred = false, renderBlocked = false;
         const keys = Object.create(null);
@@ -688,19 +688,46 @@
             markRender();
         }
 
+        function makeHoverGeometry(cell) {
+            const positions = [], seen = new Set();
+            const vertexKey = (v) => v.map((n) => n.toFixed(5)).join(',');
+            cell.faces.forEach((face) => {
+                for (let i = 0; i < face.vertices.length; i++) {
+                    const a = face.vertices[i], b = face.vertices[(i + 1) % face.vertices.length];
+                    const ka = vertexKey(a), kb = vertexKey(b);
+                    const edge = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+                    if (seen.has(edge)) continue;
+                    seen.add(edge);
+                    positions.push(
+                        a[0] - cell.center[0], a[1] - cell.center[1], a[2] - cell.center[2],
+                        b[0] - cell.center[0], b[1] - cell.center[1], b[2] - cell.center[2]
+                    );
+                }
+            });
+            const geometry = new THREE.BufferGeometry();
+            geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+            return geometry;
+        }
         function setHover(cell, targetKey) {
+            const shown = cell || (targetKey && makeCell(targetKey));
+            if (!shown) {
+                if (hoverBox && hoverBox.visible) { hoverBox.visible = false; markRender(); }
+                return;
+            }
             if (!hoverBox) {
                 hoverBox = new THREE.LineSegments(
-                    new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)),
+                    new THREE.BufferGeometry(),
                     new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85 })
                 );
                 scene.add(hoverBox);
             }
-            const shown = cell || (targetKey && makeCell(targetKey));
-            if (!shown) { hoverBox.visible = false; return; }
-            const size = [shown.bounds.max[0] - shown.bounds.min[0], shown.bounds.max[1] - shown.bounds.min[1], shown.bounds.max[2] - shown.bounds.min[2]];
-            hoverBox.position.set((shown.bounds.min[0] + shown.bounds.max[0]) / 2, (shown.bounds.min[1] + shown.bounds.max[1]) / 2, (shown.bounds.min[2] + shown.bounds.max[2]) / 2);
-            hoverBox.scale.set(size[0] + 0.035, size[1] + 0.035, size[2] + 0.035);
+            if (hoverKey !== shown.key) {
+                hoverBox.geometry.dispose();
+                hoverBox.geometry = makeHoverGeometry(shown);
+                hoverKey = shown.key;
+            }
+            hoverBox.position.set(shown.center[0], shown.center[1], shown.center[2]);
+            hoverBox.scale.setScalar(1.002);
             hoverBox.visible = true;
             markRender();
         }
@@ -976,7 +1003,7 @@
             drag = null;
             lastPointer = null;
             lastHit = null;
-            if (hoverBox) hoverBox.visible = false;
+            if (hoverBox && hoverBox.visible) { hoverBox.visible = false; markRender(); }
         }
         function stopInteraction() {
             cancelPress();

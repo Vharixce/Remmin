@@ -24829,9 +24829,9 @@ RemminStore.ready.then(async () => {
     // obscure language cannot win a short title by accident
     const TEXTLANG_ONLY = ['en', 'nl', 'de', 'fr', 'es', 'it', 'pt', 'ru', 'uk', 'be', 'pl', 'cs', 'sk', 'sr', 'mk', 'bg', 'ro', 'hu', 'el', 'tr', 'sv', 'da', 'fi', 'no', 'is', 'lv', 'lt', 'hy', 'he', 'ar', 'fa', 'ur', 'hi', 'bn', 'ta', 'te', 'kn', 'gu', 'th', 'vi', 'id', 'my', 'km', 'ja', 'ko', 'zh', 'mn', 'kk', 'am'];
     // the language of a piece of text, for choosing a voice: first the script, then the vendored
-    // tinyld detector combined with the common-word lists of readLang (a clear winner wins; a tie
-    // or a weak score is unsure). When all of that is unsure, the website language of the settings
-    // is assumed — titles are usually written in that language.
+    // tinyld detector with the common-word lists of readLang as supporting evidence. A detector
+    // win must be confident and clear, or backed by words that are distinctive for that language.
+    // Shared words never add a bonus, and an unsure short title follows the website language.
     function textLang(text) {
         const t = String(text || '').trim();
         const site = String(I18N.lang || navigator.language || 'en').slice(0, 2).toLowerCase();
@@ -24842,23 +24842,25 @@ RemminStore.ready.then(async () => {
         try {
             if (window.tinyld && typeof window.tinyld.detectAll === 'function') all = window.tinyld.detectAll(t, { only: TEXTLANG_ONLY }) || [];
         } catch (_) { all = []; }
-        const words = t.toLowerCase().match(/\p{L}+/gu) || [];
-        const hitCount = {};
-        Object.keys(READ_WORDS).forEach((lang) => {
-            const set = READ_WORDS[lang];
-            hitCount[lang] = words.reduce((n, w) => n + (set.has(w) ? 1 : 0), 0);
-        });
-        // tinyld's accuracy plus a bonus for every common word of that language in the text
-        const score = new Map();
-        all.forEach((r) => { if (r && r.lang) score.set(r.lang, (r.accuracy || 0) + 0.15 * (hitCount[r.lang] || 0)); });
-        Object.keys(hitCount).forEach((lang) => { if (!score.has(lang) && hitCount[lang]) score.set(lang, 0.15 * hitCount[lang]); });
-        let best = '', bestScore = 0, secondScore = 0;
-        score.forEach((v, k) => {
-            if (v > bestScore) { secondScore = bestScore; bestScore = v; best = k; }
-            else if (v > secondScore) secondScore = v;
-        });
-        // a clear winner with real evidence (a tie is unsure); otherwise the website language
-        return best && bestScore >= 0.15 && bestScore > secondScore ? best : site;
+        const top = all[0], second = all[1];
+        if (!top || top.lang === site) return site;
+        const accuracy = Number(top.accuracy) || 0;
+        const margin = accuracy - (Number(second && second.accuracy) || 0);
+        // only a confident, clear detector win may override the site language on its own
+        if (accuracy >= 0.55 && margin >= 0.15) return top.lang;
+        const topWords = READ_WORDS[top.lang], siteWords = READ_WORDS[site];
+        if (accuracy >= 0.05 && topWords) {
+            const words = t.toLowerCase().match(/\p{L}+/gu) || [];
+            let topHits = 0, siteHits = 0, distinctiveHits = 0;
+            words.forEach((word) => {
+                const inTop = topWords.has(word), inSite = !!siteWords && siteWords.has(word);
+                if (inTop) { topHits++; if (!inSite) distinctiveHits++; }
+                if (inSite) siteHits++;
+            });
+            // weaker guesses need distinctive word support and more hits than the site language
+            if (distinctiveHits && topHits > siteHits) return top.lang;
+        }
+        return site;
     }
 
     /* ---- the bar at the bottom ---- */

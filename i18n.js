@@ -208,7 +208,7 @@
         '.voice-name, .pic-title, .ve-title, .cb-bar, .cb-caption, .cb-frame-title, .cb-text, .mtg-words, .dictate-title, .dictate-heard, .dictate-reply-text, .dictate-agenda, ' +
         '.so-title, .alarm-lib-name, .med-audio-name, .private-lock-title, .plan-note-title, #noteFolder';
     const RAW_WORDS = new Set(['Untitled', 'Untitled note', 'No folder', 'Folder', 'Voice note', 'Frame']);
-    const WINDOW_NAMES = new Set(['Text', 'Collage', 'Draw', 'Project', 'Transcribe', 'Workspace']); // a window that kept its standard name
+    const WINDOW_NAMES = new Set(['Text', 'Collage', 'Draw', 'Draw & Design', 'Project', 'Transcribe', 'Workspace']); // a window that kept its standard name
     const NOT_RAW = '.hidden-mark, .drive-dim, .dim, .picker-meta, .ct-time, button:not(.drive-crumb):not(.dictate-agenda)';
     const seen = new WeakMap();   // text node → { en, out }
     const seenAttr = new WeakMap(); // element → { attribute: { en, out } }

@@ -382,6 +382,8 @@ RemminStore.ready.then(async () => {
     const PALETTE = PALETTE_NAMED.map(([c]) => c);
     const DEFAULT_PEN_COLOR = '#f5f5f5';   // white (of the drawing colours)
     const DEFAULT_CANVAS_BG = '#050505';   // black (of the drawing colours)
+    const DRAW_WINDOW_NAME = 'Draw & Design';
+    const DRAW_MODES = ['draw', 'grid', 'grid3d'];
 
     const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June',
         'July', 'August', 'September', 'October', 'November', 'December'];
@@ -399,6 +401,7 @@ RemminStore.ready.then(async () => {
             expandedFolders: [],
             scheduleCollapsed: true,
             mode: 'text',
+            drawMode: 'draw',
             webPicType: '' // a picture dragged from a website: the file type to keep ('' = the smallest file)
         },
         alarms: {},
@@ -510,6 +513,9 @@ RemminStore.ready.then(async () => {
 
         if (!Array.isArray(state.folders)) state.folders = [];
         if (!Array.isArray(state.prefs.expandedFolders)) state.prefs.expandedFolders = [];
+        if (!DRAW_MODES.includes(state.prefs.drawMode)) {
+            state.prefs.drawMode = DRAW_MODES.includes(state.prefs.mode) ? state.prefs.mode : 'draw';
+        }
         if (!state.alarms || typeof state.alarms !== 'object') state.alarms = {};
         state.deleted = normalizeDeleted(readJSON(STORAGE.deleted, null));
         state.updatedAt = readJSON(STORAGE.updatedAt, null);
@@ -1111,6 +1117,9 @@ RemminStore.ready.then(async () => {
 
     function migrateNote(note) {
         migrateNoteMedia(note);
+        if (Array.isArray(note.wins)) note.wins.forEach((w) => {
+            if (w && w.type === 'draw' && w.name === 'Draw') w.name = DRAW_WINDOW_NAME;
+        });
         note.id = note.id || uid();
         note.title = note.title || '';
         note.content = note.content || '';
@@ -13912,7 +13921,7 @@ RemminStore.ready.then(async () => {
     });
 
 
-    /* ---- the windows of a note (Text, Collage, Draw, Project, Transcribe) ----
+    /* ---- the windows of a note (Text, Collage, Draw & Design, Project, Transcribe) ----
      * Every window is saved in the Workspace (the first tab, always there; it lists the windows above the files).
      * A note can have several windows of one kind, each with its own name. Opening one (in the Workspace, or adding
      * one with +) gives it a tab next to the Workspace; closing the tab keeps it in the Workspace.
@@ -13922,7 +13931,8 @@ RemminStore.ready.then(async () => {
      *   note.windows = the kinds (for older versions of Remmin)
      *   state.prefs.openTabs[note.id] = the ids of the open tabs, in order (this device) */
     const ALL_WINDOWS = ['text', 'collage', 'draw', 'project', 'meeting'];
-    const WINDOW_INFO = { text: ['Text', '📝'], collage: ['Collage', '🧩'], draw: ['Draw', '✏️'], project: ['Project', '📋'], files: ['Workspace', '🗂'], meeting: ['Transcribe', '🎙'] };
+    const WINDOW_INFO = { text: ['Text', '📝'], collage: ['Collage', '🧩'], draw: [DRAW_WINDOW_NAME, '✏️'], project: ['Project', '📋'], files: ['Workspace', '🗂'], meeting: ['Transcribe', '🎙'] };
+    const lastDrawMode = () => DRAW_MODES.includes(state.prefs.drawMode) ? state.prefs.drawMode : 'draw';
     // the colours of the windows (their tabs and their rows in the Workspace): the folder colours
     const folderHue = (name) => [...PAL_FOLDER[0].slice(2), ...PAL_FOLDER[1].slice(2)][HUES.indexOf(name)];
     const WINDOW_COLORS = { text: folderHue('Yellow'), collage: folderHue('Spring green'), draw: folderHue('Azure'), project: folderHue('Blue'), meeting: folderHue('Violet') };
@@ -14099,8 +14109,9 @@ RemminStore.ready.then(async () => {
         if (!tabs.includes(id)) setOpenTabs(note, [...tabs, id]);
         const r = activateWin(note, win);
         if (!r) { updateWindowTabs(note); renderDrive(); return; }
-        state.prefs.mode = win.type;
-        if (r === 'swapped') renderEditor(); else setMode(win.type);
+        const mode = win.type === 'draw' ? lastDrawMode() : win.type;
+        state.prefs.mode = mode;
+        if (r === 'swapped') renderEditor(); else setMode(mode);
         renderDrive();
     }
     // close a tab: the window stays in the Workspace; the tab left of it is shown (or the Workspace)
@@ -14344,6 +14355,7 @@ RemminStore.ready.then(async () => {
         if (mode !== 'grid3d' && grid3d && grid3d.active) grid3d.deactivate();
         if (typeof placeImgHandle === 'function') requestAnimationFrame(placeImgHandle);
         if (mode !== 'collage' && typeof cbEndEdit === 'function') cbEndEdit(true);
+        if (DRAW_MODES.includes(mode)) state.prefs.drawMode = mode;
         state.prefs.mode = mode;
         savePrefs();
         updateWindowTabs(winNote);
@@ -14393,7 +14405,7 @@ RemminStore.ready.then(async () => {
 
     $('modeText').addEventListener('click', () => setMode('text'));
     $('modeCollage').addEventListener('click', () => setMode('collage'));
-    $('modeDraw').addEventListener('click', () => setMode('draw'));
+    $('modeDraw').addEventListener('click', () => setMode(lastDrawMode()));
     $('modeGrid').addEventListener('click', () => setMode('grid'));
     $('drawGrid3dOpen').addEventListener('click', () => setMode('grid3d'));
     $('gridBack').addEventListener('click', () => setMode('draw'));

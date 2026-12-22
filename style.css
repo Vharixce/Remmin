@@ -3822,7 +3822,7 @@ button.dictate-agenda:hover { border-color: var(--primary); }
 .grid-3d-toolbar .draw-tools { gap: 6px; }
 #drawToolbar .text-download, #gridToolbar .text-download, #grid3dToolbar .text-download { margin-left: 0; }
 .draw-mode-switch {
-    margin-left: auto; display: grid; grid-template-columns: repeat(2, 96px); gap: 6px;
+    margin-left: auto; display: grid; grid-template-columns: repeat(2, minmax(96px, max-content)); gap: 6px;
     align-items: center; flex-shrink: 0;
 }
 .draw-toolbar .draw-mode-switch .tool-btn.mode-grid-btn {

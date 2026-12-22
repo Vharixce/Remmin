@@ -416,14 +416,15 @@
                                 <option value="shaded" selected>Shaded</option>
                             </select>
                             <label class="grid-3d-label" for="grid3dProjection">Projection</label>
-                            <select class="folder-select grid-3d-select" id="grid3dProjection" title="Perspective or axonometric projection">
+                            <select class="folder-select grid-3d-select" id="grid3dProjection" title="Perspective or orthographic projection">
                                 <option value="perspective" selected>Perspective</option>
-                                <option value="axonometric">Axonometric</option>
+                                <option value="orthographic">Orthographic</option>
                             </select>
                             <label class="grid-3d-label" for="grid3dShape">Tessellation</label>
-                            <select class="folder-select grid-3d-select" id="grid3dShape" title="Cubic cells or experimental hexagonal prisms; each shape keeps its own blocks">
+                            <select class="folder-select grid-3d-select" id="grid3dShape" title="Cubic cells, hexagonal prisms, or triangular prisms; each shape keeps its own blocks">
                                 <option value="cubic" selected>Cubic grid</option>
                                 <option value="hex">Hexagonal prisms (experimental)</option>
+                                <option value="triangles">Triangular prisms</option>
                             </select>
                             <label class="grid-3d-label" for="grid3dCharacterSize">Character</label>
                             <select class="folder-select grid-3d-select" id="grid3dCharacterSize" title="Character height in metres">
@@ -512,6 +513,7 @@
                         </div>
                         <div class="draw-container zoom-viewport" id="grid3dContainer" style="display:none;">
                             <canvas id="grid3dCanvas" width="800" height="600" tabindex="0" aria-label="3D grid world"></canvas>
+                            <div class="grid-3d-crosshair" id="grid3dCrosshair" aria-hidden="true" hidden></div>
                             <div class="grid-3d-status" id="grid3dStatus" aria-live="polite">3D view is loading…</div>
                         </div>
                         <div class="zoom-hint" id="zoomHint" style="display:none;">Pinch with two fingers to zoom and move · on a computer: Ctrl + scroll to zoom, Shift + scroll to move sideways, middle mouse button to move</div>

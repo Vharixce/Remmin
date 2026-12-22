@@ -2399,6 +2399,8 @@ RemminStore.ready.then(async () => {
     function renderEditor() {
         const note = noteById(state.currentNoteId);
         const empty = !note;
+        // Save pending 3D edits before a note switch resets unlock/loading state.
+        if (grid3d && grid3d.active) grid3d.flush();
         // remember the open note, so it opens again next time
         if (note && state.prefs.lastNoteId !== note.id) { state.prefs.lastNoteId = note.id; savePrefs(); }
         // opening another note locks a private note again
@@ -2408,9 +2410,16 @@ RemminStore.ready.then(async () => {
         // the pass screen never gets the "Show ONLY in Calendar" stripes
         if (isPrivateLocked(note)) { $('viewNote').classList.remove('calendar-only-note'); updateMainStripes(); }
         $('noteLoading').hidden = true;
-        if (showPrivateLock(note)) return;
+        if (showPrivateLock(note)) {
+            if (grid3d && grid3d.active) grid3d.deactivate();
+            return;
+        }
         // its pictures are not in memory: get them first
-        if (note && !picsInMemory(note)) { showNoteLoading(note); return; }
+        if (note && !picsInMemory(note)) {
+            if (grid3d && grid3d.active) grid3d.deactivate();
+            showNoteLoading(note);
+            return;
+        }
 
         $('noteTitle').disabled = empty;
         editorEl.contentEditable = empty ? 'false' : 'true';
@@ -14364,7 +14373,7 @@ RemminStore.ready.then(async () => {
         $('zoomHint').textContent = mode === 'collage'
             ? 'Ctrl + scroll to zoom · Shift + scroll to move sideways · drag with the middle mouse button (or hold Space) to move · double-click to add a sticky note · ✎ (P) draws on the board, ⌫ (E) erases lines · pinch with two fingers on a phone'
             : mode === 'grid3d'
-            ? 'MB1 place · MB2 remove · drag to orbit · wheel to zoom · Walk/Flight: WASD move, Space and Ctrl change height · E or Alt+MB1 toggles light on the targeted block · Esc releases the mouse'
+            ? 'Hold MB1 to place · hold MB2 to remove · dragging moves the camera too · Shift+drag or middle-drag moves only the camera · wheel to zoom · Walk/Flight: WASD move, Space and Ctrl change height · E or Alt+MB1 toggles light on the targeted block · Esc releases the mouse'
             : mode === 'draw' || mode === 'grid'
             ? 'Ctrl + scroll to zoom · Shift + scroll to move sideways · drag with the middle mouse button, ✋ or hold Space to move · two fingers on a phone to move and zoom · ⛶ shows everything'
             : 'Pinch with two fingers to zoom and move · on a computer: Ctrl + scroll to zoom, Shift + scroll to move sideways, middle mouse button to move';

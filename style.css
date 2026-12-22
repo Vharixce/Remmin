@@ -3789,6 +3789,17 @@ button.dictate-agenda:hover { border-color: var(--primary); }
 #grid3dContainer { position: relative; height: max(454px, calc((100dvh - 230px) * 1.08)); touch-action: none; background: #050505; }
 #grid3dCanvas { display: block; width: 100%; height: 100%; outline: none; cursor: crosshair; }
 #grid3dCanvas:focus { outline: 1px solid var(--primary); outline-offset: -1px; }
+.grid-3d-crosshair {
+    position: absolute; left: 50%; top: 50%; width: 18px; height: 18px;
+    transform: translate(-50%, -50%); pointer-events: none; user-select: none;
+}
+.grid-3d-crosshair[hidden] { display: none; }
+.grid-3d-crosshair::before, .grid-3d-crosshair::after {
+    content: ""; position: absolute; left: 8px; top: 0; width: 2px; height: 18px;
+    border-radius: 1px; background: rgba(255, 255, 255, .92);
+    box-shadow: 0 0 2px #000, 0 0 2px #000; transform: rotate(45deg);
+}
+.grid-3d-crosshair::after { transform: rotate(-45deg); }
 .grid-3d-status {
     position: absolute; left: 10px; bottom: 10px; max-width: calc(100% - 20px); padding: 5px 8px;
     border: 1px solid var(--border); border-radius: 6px; background: rgba(5, 5, 5, .78); color: #f5f5f5;

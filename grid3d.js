@@ -3,9 +3,11 @@
     'use strict';
 
     const LIMIT = { x: 100, y: 100, z: 50 };
+    const TRIANGLE_H = Math.sqrt(3) / 2;
     const CHUNK = 12;
     const MAX_LIGHTS = 16;
-    const MAX_CELLS = 600000;
+    // A full 100 x 100 x 50 triangular world contains 1,209,500 edge-inclusive cells.
+    const MAX_CELLS = 1250000;
     const COLOR_RE = /^#[0-9a-f]{6}$/i;
     const DEFAULT_SETTINGS = {
         graphics: 'shaded',
@@ -21,7 +23,7 @@
     const keyText = (shape, a, b, z) => `${shape}:${a},${b},${z}`;
 
     function parseKey(key) {
-        const m = /^([ch]):(-?\d+),(-?\d+),(-?\d+)$/.exec(String(key || ''));
+        const m = /^([cht]):(-?\d+),(-?\d+),(-?\d+)$/.exec(String(key || ''));
         if (!m) return null;
         return { shape: m[1], a: Number(m[2]), b: Number(m[3]), z: Number(m[4]) };
     }
@@ -30,19 +32,64 @@
         return [50 + 1.5 * q, 50 + Math.sqrt(3) * (r + q / 2), z + 0.5];
     }
 
+    function triangleBase(a, b) {
+        const i = Math.floor(a / 2), half = a - 2 * i;
+        const point = (x, y) => [50 + x + y / 2, 50 + TRIANGLE_H * y];
+        return half === 0
+            ? [point(i, b), point(i + 1, b), point(i, b + 1)]
+            : [point(i + 1, b), point(i + 1, b + 1), point(i, b + 1)];
+    }
+
+    function triangleCenter(a, b, z) {
+        const base = triangleBase(a, b);
+        return [
+            (base[0][0] + base[1][0] + base[2][0]) / 3,
+            (base[0][1] + base[1][1] + base[2][1]) / 3,
+            (z + 0.5) * TRIANGLE_H
+        ];
+    }
+
+    function pointInTriangle(base, x, y) {
+        for (let i = 0; i < 3; i++) {
+            const a = base[i], b = base[(i + 1) % 3];
+            const cross = (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]);
+            if (cross < -1e-9) return false;
+        }
+        return true;
+    }
+
+    function circleIntersectsTriangle(cell, x, y, radius) {
+        const b = cell.bounds;
+        if (x + radius < b.min[0] || x - radius > b.max[0] || y + radius < b.min[1] || y - radius > b.max[1]) return false;
+        const base = triangleBase(cell.a, cell.b);
+        if (pointInTriangle(base, x, y)) return true;
+        const radius2 = radius * radius;
+        for (let i = 0; i < 3; i++) {
+            const a = base[i], c = base[(i + 1) % 3];
+            const dx = c[0] - a[0], dy = c[1] - a[1];
+            const length2 = dx * dx + dy * dy;
+            const t = length2 ? clamp(((x - a[0]) * dx + (y - a[1]) * dy) / length2, 0, 1) : 0;
+            const px = a[0] + t * dx, py = a[1] + t * dy;
+            if ((x - px) * (x - px) + (y - py) * (y - py) <= radius2 + 1e-9) return true;
+        }
+        return false;
+    }
+
+    function worldHeight(shape) { return shape === 'triangles' ? LIMIT.z * TRIANGLE_H : LIMIT.z; }
+
     function validKey(key) {
         const p = parseKey(key);
         if (!p || !Number.isInteger(p.a) || !Number.isInteger(p.b) || !Number.isInteger(p.z) || p.z < 0 || p.z >= LIMIT.z) return false;
         if (p.shape === 'c') return p.a >= 0 && p.a < LIMIT.x && p.b >= 0 && p.b < LIMIT.y;
         if (Math.abs(p.a) > 256 || Math.abs(p.b) > 256) return false;
-        const c = hexCenter(p.a, p.b, p.z);
-        // Hexagons at the edge may overhang the rectangular world by one cell.
+        const c = p.shape === 't' ? triangleCenter(p.a, p.b, p.z) : hexCenter(p.a, p.b, p.z);
+        // Edge cells may overhang the rectangular world by one cell.
         return c[0] >= -1 && c[0] <= LIMIT.x + 1 && c[1] >= -1 && c[1] <= LIMIT.y + 1;
     }
 
     function normalizeKey(key) {
         let text = String(key || '');
-        if (!/^[ch]:/.test(text)) text = `c:${text}`;
+        if (!/^[cht]:/.test(text)) text = `c:${text}`;
         const p = parseKey(text);
         if (!p || !validKey(text)) return null;
         return keyText(p.shape, p.a, p.b, p.z);
@@ -75,8 +122,9 @@
         if (!raw || typeof raw !== 'object') return out;
         const settings = raw.settings && typeof raw.settings === 'object' ? raw.settings : {};
         if (['wireframe', 'lit', 'shaded'].includes(settings.graphics)) out.settings.graphics = settings.graphics;
-        if (['perspective', 'axonometric'].includes(settings.projection)) out.settings.projection = settings.projection;
-        if (['cubic', 'hex'].includes(settings.shape)) out.settings.shape = settings.shape;
+        if (settings.projection === 'axonometric') out.settings.projection = 'orthographic';
+        else if (['perspective', 'orthographic'].includes(settings.projection)) out.settings.projection = settings.projection;
+        if (['cubic', 'hex', 'triangles'].includes(settings.shape)) out.settings.shape = settings.shape;
         if ([1.8, 2.7, 3.8].includes(Number(settings.characterSize))) out.settings.characterSize = Number(settings.characterSize);
         if (['walk', 'flight'].includes(settings.moveMode)) out.settings.moveMode = settings.moveMode;
         out.settings.emit = !!settings.emit;
@@ -97,9 +145,10 @@
             out.player = {
                 x: clamp(finite(raw.player.x, 50), 0, LIMIT.x),
                 y: clamp(finite(raw.player.y, 50), 0, LIMIT.y),
-                z: clamp(finite(raw.player.z, 0), 0, LIMIT.z + 10),
+                z: clamp(finite(raw.player.z, 0), 0, worldHeight(out.settings.shape) + 10),
                 yaw: finite(raw.player.yaw, 0),
-                pitch: clamp(finite(raw.player.pitch, 0), -1.45, 1.45)
+                pitch: clamp(finite(raw.player.pitch, 0), -1.45, 1.45),
+                orthoHeight: clamp(finite(raw.player.orthoHeight, 24), 6, 180)
             };
         }
         return out;
@@ -119,6 +168,17 @@
     }
 
     function cellKeyAtWorldShape(x, y, z, shape) {
+        if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return null;
+        if (shape === 'triangles') {
+            const layer = Math.floor(z / TRIANGLE_H);
+            if (layer < 0 || layer >= LIMIT.z) return null;
+            const j = (y - 50) / TRIANGLE_H;
+            const i = (x - 50) - j / 2;
+            const i0 = Math.floor(i), j0 = Math.floor(j);
+            const half = ((i - i0) + (j - j0) < 1) ? 0 : 1;
+            const key = keyText('t', 2 * i0 + half, j0, layer);
+            return validKey(key) ? key : null;
+        }
         const layer = Math.floor(z);
         if (layer < 0 || layer >= LIMIT.z) return null;
         if (shape === 'cubic') {
@@ -148,6 +208,29 @@
                 neighbor: keyText('c', cell.a + f.d[0], cell.b + f.d[1], z + f.d[2])
             }));
         }
+        if (cell.shape === 't') {
+            const base = triangleBase(cell.a, cell.b);
+            const bottom = base.map((v) => [v[0], v[1], z * TRIANGLE_H]);
+            const top = base.map((v) => [v[0], v[1], (z + 1) * TRIANGLE_H]);
+            const faces = [
+                { normal: [0, 0, -1], vertices: bottom.slice().reverse(), neighbor: keyText('t', cell.a, cell.b, z - 1) },
+                { normal: [0, 0, 1], vertices: top, neighbor: keyText('t', cell.a, cell.b, z + 1) }
+            ];
+            for (let i = 0; i < 3; i++) {
+                const j = (i + 1) % 3;
+                const dx = base[j][0] - base[i][0], dy = base[j][1] - base[i][1];
+                const length = Math.hypot(dx, dy) || 1;
+                const normal = [dy / length, -dx / length, 0];
+                const adjacentX = base[i][0] + base[j][0] - center[0];
+                const adjacentY = base[i][1] + base[j][1] - center[1];
+                faces.push({
+                    normal,
+                    vertices: [bottom[i], bottom[j], top[j], top[i]],
+                    neighbor: cellKeyAtWorldShape(adjacentX, adjacentY, center[2], 'triangles')
+                });
+            }
+            return faces;
+        }
         const bottom = [], top = [];
         for (let i = 0; i < 6; i++) {
             const angle = i * Math.PI / 3;
@@ -176,14 +259,26 @@
     function makeCell(key) {
         const p = parseKey(key);
         if (!p || !validKey(key)) return null;
-        const center = p.shape === 'c' ? [p.a + 0.5, p.b + 0.5, p.z + 0.5] : hexCenter(p.a, p.b, p.z);
-        const radiusY = p.shape === 'c' ? 0.5 : Math.sqrt(3) / 2;
+        const center = p.shape === 'c' ? [p.a + 0.5, p.b + 0.5, p.z + 0.5]
+            : p.shape === 't' ? triangleCenter(p.a, p.b, p.z) : hexCenter(p.a, p.b, p.z);
+        let bounds;
+        if (p.shape === 'c') {
+            bounds = { min: [center[0] - 0.5, center[1] - 0.5, p.z], max: [center[0] + 0.5, center[1] + 0.5, p.z + 1] };
+        } else if (p.shape === 't') {
+            const base = triangleBase(p.a, p.b);
+            const xs = base.map((v) => v[0]), ys = base.map((v) => v[1]);
+            bounds = {
+                min: [Math.min(...xs), Math.min(...ys), p.z * TRIANGLE_H],
+                max: [Math.max(...xs), Math.max(...ys), (p.z + 1) * TRIANGLE_H]
+            };
+        } else {
+            bounds = {
+                min: [center[0] - 1, center[1] - Math.sqrt(3) / 2, p.z],
+                max: [center[0] + 1, center[1] + Math.sqrt(3) / 2, p.z + 1]
+            };
+        }
         const cell = {
-            key, shape: p.shape, a: p.a, b: p.b, z: p.z, center,
-            bounds: {
-                min: [center[0] - (p.shape === 'c' ? 0.5 : 1), center[1] - radiusY, p.z],
-                max: [center[0] + (p.shape === 'c' ? 0.5 : 1), center[1] + radiusY, p.z + 1]
-            },
+            key, shape: p.shape, a: p.a, b: p.b, z: p.z, center, bounds,
             color: '#f5f5f5', emit: false
         };
         // Faces are temporary mesh-building data, not retained for every voxel in a large world.
@@ -216,7 +311,7 @@
             console.warn('3D Grid: WebGL is unavailable', err);
             return inactive;
         }
-        renderer.outputEncoding = THREE.sRGBEncoding;
+        renderer.outputEncoding = THREE.LinearEncoding;
         renderer.setPixelRatio(Math.min(2, Math.max(1, root.devicePixelRatio || 1)));
         renderer.shadowMap.enabled = false;
 
@@ -251,18 +346,21 @@
         let raf = 0, lastFrame = 0, lastStatus = 0, lastLightPosition = new THREE.Vector3(Infinity, Infinity, Infinity);
         let normalMaterial, emitterMaterial, hoverBox, gridLines;
         let press = null, drag = null, lastPointer = null, lastHit = null;
+        let saveDeferred = false, renderBlocked = false;
         const keys = Object.create(null);
         const orbit = { target: new THREE.Vector3(50, 50, 15), yaw: Math.PI / 4, pitch: 0.65, distance: 145 };
         const player = { x: 50, y: 50, z: 0, yaw: 0, pitch: 0, velocityZ: 0, onGround: true, crouch: false };
-        let playerDirty = false;
+        let playerDirty = false, playerOrthoHeight = 24;
         const raycaster = new THREE.Raycaster();
         const pointerNdc = new THREE.Vector2();
         const tmpVector = new THREE.Vector3();
         const tmpVector2 = new THREE.Vector3();
         const groundPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
-        const worldBox = new THREE.Box3(new THREE.Vector3(0, 0, 0), new THREE.Vector3(LIMIT.x, LIMIT.y, LIMIT.z));
+        let worldBox = new THREE.Box3(new THREE.Vector3(0, 0, 0), new THREE.Vector3(LIMIT.x, LIMIT.y, worldHeight(world.settings.shape)));
 
-        function shapeCode() { return world.settings.shape === 'hex' ? 'h' : 'c'; }
+        function shapeCode() {
+            return world.settings.shape === 'hex' ? 'h' : world.settings.shape === 'triangles' ? 't' : 'c';
+        }
         function activeCell(key) { const cell = cellMap.get(key); return cell && cell.shape === shapeCode() ? cell : null; }
         function chunkKey(cell) {
             return [Math.floor(cell.center[0] / CHUNK), Math.floor(cell.center[1] / CHUNK), Math.floor(cell.center[2] / CHUNK)].join(',');
@@ -274,8 +372,11 @@
         function canRender() {
             return canUse() && !(api.canRender && !api.canRender());
         }
-        function changed() {
-            if (note && !(api.isLocked && api.isLocked(note)) && api.changed) api.changed(note);
+        function changed(defer) {
+            if (!note || (api.isLocked && api.isLocked(note))) return;
+            if (defer && press) { saveDeferred = true; return; }
+            saveDeferred = false;
+            if (api.changed) api.changed(note);
         }
         function markRender() { needsRender = true; }
 
@@ -396,6 +497,8 @@
             if (!list.length) chunkCells.delete(key);
         }
         function loadWorld() {
+            const height = worldHeight(world.settings.shape);
+            worldBox = new THREE.Box3(new THREE.Vector3(0, 0, 0), new THREE.Vector3(LIMIT.x, LIMIT.y, height));
             clearMeshes();
             cellMap = new Map();
             emitterCells = new Map();
@@ -456,17 +559,20 @@
                 for (let i = 0; i <= LIMIT.y; i++) add([0, i, 0.015], [LIMIT.x, i, 0.015]);
             } else {
                 const seen = new Set();
-                for (let q = -80; q <= 80; q++) for (let r = -80; r <= 80; r++) {
-                    const cell = makeCell(keyText('h', q, r, 0));
-                    if (!cell || cell.center[0] < 0 || cell.center[0] > LIMIT.x || cell.center[1] < 0 || cell.center[1] > LIMIT.y) continue;
-                    const top = cell.faces[1].vertices;
-                    for (let i = 0; i < top.length; i++) {
-                        const a = top[i], b = top[(i + 1) % top.length];
-                        const ka = a.map((v) => v.toFixed(3)).join(','), kb = b.map((v) => v.toFixed(3)).join(',');
-                        const edge = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
-                        if (seen.has(edge)) continue;
-                        seen.add(edge);
-                        add([a[0], a[1], 0.015], [b[0], b[1], 0.015]);
+                const triangles = world.settings.shape === 'triangles';
+                for (let q = -90; q <= 90; q++) for (let r = -80; r <= 80; r++) {
+                    for (let half = 0; half <= (triangles ? 1 : 0); half++) {
+                        const cell = makeCell(triangles ? keyText('t', 2 * q + half, r, 0) : keyText('h', q, r, 0));
+                        if (!cell || cell.center[0] < 0 || cell.center[0] > LIMIT.x || cell.center[1] < 0 || cell.center[1] > LIMIT.y) continue;
+                        const top = cell.faces[1].vertices;
+                        for (let i = 0; i < top.length; i++) {
+                            const a = top[i], b = top[(i + 1) % top.length];
+                            const ka = a.map((v) => v.toFixed(3)).join(','), kb = b.map((v) => v.toFixed(3)).join(',');
+                            const edge = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+                            if (seen.has(edge)) continue;
+                            seen.add(edge);
+                            add([a[0], a[1], 0.015], [b[0], b[1], 0.015]);
+                        }
                     }
                 }
             }
@@ -486,12 +592,13 @@
         function resetOrbit() {
             orbit.target.set(50, 50, 15);
             orbit.yaw = Math.PI / 4;
-            orbit.pitch = world.settings.projection === 'axonometric' ? Math.atan(1 / Math.sqrt(2)) : 0.65;
+            orbit.pitch = 0.65;
             orbit.distance = 145;
             markRender();
         }
         function resetPlayer() {
             const saved = world.player;
+            playerOrthoHeight = saved ? clamp(finite(saved.orthoHeight, 24), 6, 180) : 24;
             player.x = saved ? saved.x : 50;
             player.y = saved ? saved.y : 50;
             player.z = saved ? saved.z : 0;
@@ -501,16 +608,25 @@
             player.onGround = true;
             player.crouch = false;
             if (collides(player.x, player.y, player.z)) {
-                const safeGround = groundAt(player.x, player.y, LIMIT.z);
+                const safeGround = groundAt(player.x, player.y, worldHeight(world.settings.shape));
                 if (!collides(player.x, player.y, safeGround)) player.z = safeGround;
             }
             playerDirty = false;
         }
         function applyProjection() {
-            camera = world.settings.projection === 'axonometric' ? orthographic : perspective;
+            camera = world.settings.projection === 'orthographic' ? orthographic : perspective;
             camera.up.set(0, 0, 1);
             resize();
             markRender();
+        }
+        function frustumHeight() {
+            return cameraMode === 'orbit' ? Math.max(20, orbit.distance * 0.62) : playerOrthoHeight;
+        }
+        function updateOrthoFrustum() {
+            const h = frustumHeight(), w = h * (perspective.aspect || 1);
+            orthographic.left = -w / 2; orthographic.right = w / 2;
+            orthographic.top = h / 2; orthographic.bottom = -h / 2;
+            orthographic.updateProjectionMatrix();
         }
         function resize() {
             if (!container) return;
@@ -520,10 +636,7 @@
             perspective.aspect = aspect;
             perspective.updateProjectionMatrix();
             orthographic.aspect = aspect;
-            const h = Math.max(20, orbit.distance * 0.62), w = h * aspect;
-            orthographic.left = -w / 2; orthographic.right = w / 2;
-            orthographic.top = h / 2; orthographic.bottom = -h / 2;
-            orthographic.updateProjectionMatrix();
+            updateOrthoFrustum();
             markRender();
         }
         function eyePosition() {
@@ -550,11 +663,7 @@
                 camera.lookAt(eye.clone().add(direction));
             }
             camera.updateMatrixWorld();
-            if (world.settings.projection === 'axonometric') {
-                const h = Math.max(20, orbit.distance * 0.62), w = h * (perspective.aspect || 1);
-                orthographic.left = -w / 2; orthographic.right = w / 2; orthographic.top = h / 2; orthographic.bottom = -h / 2;
-                orthographic.updateProjectionMatrix();
-            }
+            if (camera === orthographic) updateOrthoFrustum();
         }
 
         function updateLights() {
@@ -619,11 +728,6 @@
                 const key = cellKeyAtWorldShape(point.x, point.y, 0.01, world.settings.shape);
                 if (key) return { cellKey: cellMap.has(key) ? key : null, neighborKey: cellMap.has(key) ? aboveKey(key) : key, point, normal: [0, 0, 1], ground: true };
             }
-            const boxPoint = ray.intersectBox(worldBox, new THREE.Vector3());
-            if (boxPoint) {
-                const key = cellKeyAtWorldShape(clamp(boxPoint.x, 0.001, LIMIT.x - 0.001), clamp(boxPoint.y, 0.001, LIMIT.y - 0.001), clamp(boxPoint.z, 0.001, LIMIT.z - 0.001), world.settings.shape);
-                if (key) return { cellKey: cellMap.has(key) ? key : null, neighborKey: key, point: boxPoint, normal: [0, 0, 1], ground: true };
-            }
             return null;
         }
         function updateHover(event) {
@@ -672,11 +776,15 @@
             history.push(entry);
             applyHistory(entry, false);
         }
-        function edit(event, remove) {
+        function edit(event, remove, altKey) {
             if (!canUse()) return;
+            const alt = altKey === undefined ? !!(event && event.altKey) : altKey;
             const hit = raycast(event);
             if (!hit) return;
-            if (!remove && event && event.altKey && hit.cellKey) { toggleLight(hit.cellKey); return; }
+            if (!remove && alt) {
+                if (hit.cellKey) toggleLight(hit.cellKey);
+                return;
+            }
             const key = remove ? hit.cellKey : hit.neighborKey;
             if (!key || !validKey(key) || parseKey(key).shape !== shapeCode()) return;
             const before = cellMap.has(key) ? copyValue(world.cells[key]) : undefined;
@@ -686,7 +794,7 @@
             record([[key, before, after]]);
             const old = remove ? removeCell(key) : setCell(key, after);
             rebuildAround(key, old);
-            changed();
+            changed(true);
             syncControls();
             updateHover(event);
         }
@@ -722,10 +830,12 @@
             const size = world.settings.characterSize;
             const height = size * (player.crouch ? 0.62 : 1);
             const radius = 0.26 * size / 1.8;
-            if (x - radius < 0 || y - radius < 0 || x + radius > LIMIT.x || y + radius > LIMIT.y || z < 0 || z + height > LIMIT.z + 4) return true;
+            if (x - radius < 0 || y - radius < 0 || x + radius > LIMIT.x || y + radius > LIMIT.y || z < 0 || z + height > worldHeight(world.settings.shape) + 4) return true;
             return nearbyCells(x, y, z + height / 2, radius + 1).some((cell) => {
                 const b = cell.bounds;
-                return x + radius > b.min[0] && x - radius < b.max[0] && y + radius > b.min[1] && y - radius < b.max[1] && z + height > b.min[2] + 0.001 && z < b.max[2] - 0.001;
+                if (z + height <= b.min[2] + 0.001 || z >= b.max[2] - 0.001) return false;
+                if (cell.shape === 't') return circleIntersectsTriangle(cell, x, y, radius);
+                return x + radius > b.min[0] && x - radius < b.max[0] && y + radius > b.min[1] && y - radius < b.max[1];
             });
         }
         function groundAt(x, y, z) {
@@ -733,6 +843,7 @@
             nearbyCells(x, y, z, 1.5).forEach((cell) => {
                 const b = cell.bounds;
                 if (x < b.min[0] || x > b.max[0] || y < b.min[1] || y > b.max[1]) return;
+                if (cell.shape === 't' && !pointInTriangle(triangleBase(cell.a, cell.b), x, y)) return;
                 if (b.max[2] <= z + 0.35 && b.max[2] > ground) ground = b.max[2];
             });
             return ground;
@@ -761,7 +872,7 @@
             }
             if (flight) {
                 const vertical = (keys.Space ? 1 : 0) - (keys.ControlLeft || keys.ControlRight ? 1 : 0);
-                if (vertical) { player.z = clamp(player.z + vertical * speed * dt, 0, LIMIT.z + 4); moved = true; }
+                if (vertical) { player.z = clamp(player.z + vertical * speed * dt, 0, worldHeight(world.settings.shape) + 4); moved = true; }
                 player.velocityZ = 0;
             } else {
                 player.crouch = !!(keys.ControlLeft || keys.ControlRight);
@@ -790,6 +901,8 @@
             if (move) { move.textContent = world.settings.moveMode === 'walk' ? 'Walk mode' : 'Flight mode'; move.classList.toggle('active', cameraMode !== 'orbit'); }
             const orbitButton = $('grid3dOrbit');
             if (orbitButton) orbitButton.classList.toggle('active', cameraMode === 'orbit');
+            const crosshair = $('grid3dCrosshair');
+            if (crosshair) crosshair.hidden = cameraMode === 'orbit';
             syncColor();
             updateStatus(true);
         }
@@ -807,6 +920,7 @@
             setStatus(`${cellMap.size.toLocaleString()} blocks · ${emitters} emitting · ${Math.min(emitters, MAX_LIGHTS)} coloured lights · ${mode}${position}`);
         }
         function setCameraMode(mode) {
+            stopInteraction();
             if (mode === 'orbit') {
                 cameraMode = 'orbit';
                 if (document.pointerLockElement === canvas && document.exitPointerLock) document.exitPointerLock();
@@ -850,13 +964,37 @@
             }, 'image/png');
         }
 
+        function repeatEdit(time) {
+            if (!press || press.altKey) return;
+            if (press.repeatAt < 0) { press.repeatAt = time + 120; return; }
+            if (time < press.repeatAt) return;
+            press.repeatAt = time + 120;
+            edit(lastPointer, press.button === 2, press.altKey);
+        }
+        function cancelPress() {
+            press = null;
+            drag = null;
+            lastPointer = null;
+            lastHit = null;
+            if (hoverBox) hoverBox.visible = false;
+        }
+        function stopInteraction() {
+            cancelPress();
+            clearKeys();
+            flush();
+        }
         function frame(time) {
             if (!active) return;
             raf = requestAnimationFrame(frame);
             const dt = Math.min(0.05, Math.max(0, (time - (lastFrame || time)) / 1000));
             lastFrame = time;
-            if (!canRender()) return;
+            if (!canRender()) {
+                if (!renderBlocked) { renderBlocked = true; stopInteraction(); }
+                return;
+            }
+            renderBlocked = false;
             const moved = movePlayer(dt);
+            repeatEdit(time);
             if (needsRender || moved || lightsDirty) {
                 updateCamera();
                 updateLights();
@@ -872,11 +1010,12 @@
                 return;
             }
             if (active && note === nextNote && note.grid3d === world) { resize(); syncControls(); markRender(); return; }
-            if (active) flush();
+            if (active) stopInteraction(); else cancelPress();
             note = nextNote;
             world = normalizeWorld(note.grid3d);
             note.grid3d = world;
             active = true;
+            renderBlocked = false;
             cameraMode = 'orbit';
             history = []; redoStack = [];
             const oldNormal = normalMaterial, oldEmitter = emitterMaterial;
@@ -894,20 +1033,21 @@
         }
         function deactivate() {
             if (!active) return;
-            flush();
+            stopInteraction();
             active = false;
             cancelAnimationFrame(raf);
             raf = 0;
-            Object.keys(keys).forEach((key) => { keys[key] = false; });
             if (document.pointerLockElement === canvas && document.exitPointerLock) document.exitPointerLock();
-            if (hoverBox) hoverBox.visible = false;
             note = null;
             world = null;
         }
         function flush() {
             if (!note || !world) return;
-            world.player = { x: player.x, y: player.y, z: player.z, yaw: player.yaw, pitch: player.pitch };
-            if (playerDirty) { playerDirty = false; changed(); }
+            world.player = { x: player.x, y: player.y, z: player.z, yaw: player.yaw, pitch: player.pitch, orthoHeight: playerOrthoHeight };
+            const dirty = saveDeferred || playerDirty;
+            saveDeferred = false;
+            playerDirty = false;
+            if (dirty) changed();
         }
 
         function typing(target) {
@@ -919,18 +1059,21 @@
             const mod = event.ctrlKey || event.metaKey;
             if (mod && (key === 'z' || key === 'y')) {
                 event.preventDefault(); event.stopPropagation();
+                stopInteraction();
                 if (key === 'y' || event.shiftKey) redo(); else undo();
                 return;
             }
-            if (event.code === 'KeyE' && !event.repeat) { event.preventDefault(); event.stopPropagation(); toggleTargetLight(); return; }
+            if (event.code === 'KeyE' && !event.repeat && !mod && !event.altKey) { event.preventDefault(); event.stopPropagation(); toggleTargetLight(); return; }
             if (event.code === 'Escape') {
+                stopInteraction();
                 if (document.pointerLockElement === canvas && document.exitPointerLock) document.exitPointerLock();
-                Object.keys(keys).forEach((k) => { keys[k] = false; });
                 return;
             }
             if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ControlLeft', 'ControlRight'].includes(event.code)) {
+                // Ctrl remains usable for crouch/flight descent, except for the app's save chord.
+                if (event.metaKey || event.altKey || (mod && key === 's')) return;
                 event.preventDefault(); event.stopPropagation();
-                keys[event.code] = true;
+                if (event.code !== 'Space' || !event.repeat) keys[event.code] = true;
                 markRender();
             }
         }
@@ -938,6 +1081,8 @@
             if (!active) return;
             if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ControlLeft', 'ControlRight'].includes(event.code)) {
                 keys[event.code] = false;
+                const key = event.key.toLowerCase();
+                if (event.metaKey || event.altKey || ((event.ctrlKey || event.metaKey) && key === 's')) return;
                 if (canUse() && !typing(event.target)) { event.preventDefault(); event.stopPropagation(); }
             }
         }
@@ -946,19 +1091,32 @@
             if (!canUse() || typing(event.target) || document.querySelector('.modal.active')) return;
             canvas.focus();
             lastPointer = event;
-            if (cameraMode !== 'orbit' && event.button === 0 && document.pointerLockElement !== canvas && canvas.requestPointerLock) {
-                try { canvas.requestPointerLock(); } catch (_) { /* drag-to-look remains available */ }
+            if (cameraMode !== 'orbit' && event.button === 0 && !event.shiftKey && document.pointerLockElement !== canvas && canvas.requestPointerLock) {
+                stopInteraction();
+                lastPointer = event;
+                try {
+                    const request = canvas.requestPointerLock();
+                    if (request && request.catch) request.catch(() => {});
+                } catch (_) { /* the next click can retry */ }
+                try { canvas.setPointerCapture(event.pointerId); } catch (_) { /* optional */ }
+                event.preventDefault();
+                event.stopPropagation();
+                return;
             }
             if (event.button === 1 || (event.button === 0 && event.shiftKey)) {
                 drag = { id: event.pointerId, x: event.clientX, y: event.clientY, lastX: event.clientX, lastY: event.clientY, pan: event.shiftKey };
                 press = null;
             } else if (event.button === 0 || event.button === 2) {
-                press = { id: event.pointerId, button: event.button, x: event.clientX, y: event.clientY, moved: false };
+                press = {
+                    id: event.pointerId, button: event.button, x: event.clientX, y: event.clientY,
+                    lastX: event.clientX, lastY: event.clientY, moved: false, altKey: event.altKey, repeatAt: -1
+                };
                 drag = null;
             } else return;
             try { canvas.setPointerCapture(event.pointerId); } catch (_) { /* optional */ }
             event.preventDefault();
             event.stopPropagation();
+            if (press) edit(event, press.button === 2);
         }
         function pointerMove(event) {
             if (!canUse()) return;
@@ -995,9 +1153,9 @@
         function pointerUp(event) {
             const current = drag || press;
             if (current && current.id === event.pointerId) {
-                if (press && current === press && !press.moved && (press.button === 0 || press.button === 2)) edit(event, press.button === 2);
                 press = null; drag = null;
                 try { canvas.releasePointerCapture(event.pointerId); } catch (_) { /* optional */ }
+                flush();
                 event.preventDefault(); event.stopPropagation();
             }
         }
@@ -1006,10 +1164,14 @@
             event.preventDefault(); event.stopPropagation();
             if (cameraMode === 'orbit') orbit.distance = clamp(orbit.distance * Math.exp(event.deltaY * 0.001), 8, 360);
             else if (camera === perspective) { perspective.fov = clamp(perspective.fov + event.deltaY * 0.02, 35, 85); perspective.updateProjectionMatrix(); }
+            else {
+                playerOrthoHeight = clamp(playerOrthoHeight * Math.exp(event.deltaY * 0.001), 6, 180);
+                playerDirty = true;
+            }
             markRender();
         }
         function mouseLook(event) {
-            if (document.pointerLockElement !== canvas || !canUse() || cameraMode === 'orbit') return;
+            if (document.pointerLockElement !== canvas || !canUse() || !canRender() || cameraMode === 'orbit') return;
             player.yaw -= (event.movementX || 0) * 0.0035;
             player.pitch = clamp(player.pitch - (event.movementY || 0) * 0.0035, -1.45, 1.45);
             playerDirty = true;
@@ -1025,8 +1187,16 @@
         document.addEventListener('keydown', keyDown, true);
         document.addEventListener('keyup', keyUp, true);
         document.addEventListener('mousemove', mouseLook);
-        document.addEventListener('pointerlockchange', () => { clearKeys(); updateStatus(true); });
-        root.addEventListener('blur', clearKeys);
+        document.addEventListener('pointerlockchange', () => {
+            stopInteraction();
+            updateStatus(true);
+        });
+        document.addEventListener('pointerlockerror', () => {
+            stopInteraction();
+            if (api.toast) api.toast('Pointer lock is unavailable. Use Shift+drag to look or Orbit mode to edit.');
+            updateStatus(true);
+        });
+        root.addEventListener('blur', stopInteraction);
         root.addEventListener('resize', () => { if (active) resize(); });
         if (root.ResizeObserver) new root.ResizeObserver(() => { if (active) resize(); }).observe(container);
 
@@ -1046,13 +1216,17 @@
             changed(); syncControls();
         });
         bind('grid3dProjection', 'change', (event) => {
-            if (!canUse()) return;
+            if (!canUse() || !['perspective', 'orthographic'].includes(event.target.value)) return;
+            stopInteraction();
             world.settings.projection = event.target.value;
             applyProjection(); resetOrbit(); changed(); syncControls();
         });
         bind('grid3dShape', 'change', (event) => {
-            if (!canUse()) return;
-            world.settings.shape = event.target.value === 'hex' ? 'hex' : 'cubic';
+            if (!canUse() || !['cubic', 'hex', 'triangles'].includes(event.target.value)) return;
+            if (world.settings.shape === event.target.value) return;
+            stopInteraction();
+            world.settings.shape = event.target.value;
+            history = []; redoStack = [];
             loadWorld(); changed(); syncControls();
         });
         bind('grid3dCharacterSize', 'change', (event) => {
@@ -1071,12 +1245,12 @@
         makeMaterials();
         return {
             activate, deactivate, flush, resize, undo, redo, syncColor, downloadPNG,
-            resetHistory() { history = []; redoStack = []; },
+            resetHistory() { stopInteraction(); history = []; redoStack = []; },
             get active() { return active; }
         };
     }
 
-    const exported = { create, normalizeWorld, normalizeKey, makeCell, cellKeyAtWorldShape, hexCoordsAt, LIMIT };
+    const exported = { create, normalizeWorld, normalizeKey, makeCell, cellKeyAtWorldShape, hexCoordsAt, worldHeight, TRIANGLE_H, LIMIT };
     root.RemminGrid3D = exported;
     if (typeof module !== 'undefined' && module.exports) module.exports = exported;
 })(typeof window !== 'undefined' ? window : globalThis);

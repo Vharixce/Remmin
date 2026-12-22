@@ -1404,6 +1404,7 @@
             if (cameraMode !== 'orbit' && event.button === 0 && !event.shiftKey && document.pointerLockElement !== canvas && canvas.requestPointerLock) {
                 stopInteraction();
                 lastPointer = event;
+                drag = { id: event.pointerId, x: event.clientX, y: event.clientY, lastX: event.clientX, lastY: event.clientY, pan: false, lockRequest: true };
                 try {
                     const request = canvas.requestPointerLock();
                     if (request && request.catch) request.catch(() => {});
@@ -1430,6 +1431,7 @@
         }
         function applyCameraDrag(current, dx, dy) {
             if (cameraMode === 'orbit') {
+                if (current === press) return;
                 if (current.pan) {
                     const direction = camera.getWorldDirection(new THREE.Vector3());
                     const right = new THREE.Vector3().crossVectors(direction, camera.up).normalize();
@@ -1546,8 +1548,8 @@
         });
         document.addEventListener('fullscreenchange', fullscreenChanged);
         document.addEventListener('pointerlockerror', () => {
-            stopInteraction();
-            if (api.toast) api.toast('Pointer lock is unavailable. Use Shift+drag to look or Orbit mode to edit.');
+            if (!drag || !drag.lockRequest) stopInteraction();
+            if (api.toast) api.toast('Pointer lock is unavailable. Hold MB1 or MB2 and drag to look, or use Shift+drag.');
             updateStatus(true);
         });
         root.addEventListener('blur', stopInteraction);

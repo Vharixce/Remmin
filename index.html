@@ -235,7 +235,6 @@
                             <button class="tool-btn add-src" id="toolImage" title="Add a picture or GIF (or paste one with Ctrl+V)" hidden>🖼</button>
                             <button class="tool-btn add-src" id="toolGif" type="button" title="Search GIFs on KLIPY" hidden>GIF</button>
                             <input type="file" id="drawImageFile" accept="image/*" multiple hidden>
-                            <button class="tool-btn mode-grid-btn" id="modeGrid" type="button" title="Grid: colour in cells on a grid (triangles, squares, hexagons, octagons)">▦ Grid</button>
                             <span class="pick-actions" id="pickActions" hidden>
                                 <span class="pick-count" id="pickCount"></span>
                                 <button class="tool-btn pick-btn" id="pickCopy" type="button" title="Make a copy right here, then drag it (Ctrl+D)" hidden>⧉ Duplicate</button>
@@ -243,6 +242,10 @@
                                 <button class="tool-btn pick-btn danger" id="pickDelete" type="button" title="Delete (Delete key)">🗑 Delete</button>
                             </span>
                             <button class="tool-btn text-download" id="drawDownload" type="button" title="Download this drawing as SVG or PNG">⬇ Download</button>
+                            <span class="draw-mode-switch">
+                                <button class="tool-btn mode-grid-btn" id="modeGrid" type="button" title="Open the 2D Grid">2D Grid</button>
+                                <button class="tool-btn mode-grid-btn" id="drawGrid3dOpen" type="button" title="Open the 3D Grid world">3D Grid</button>
+                            </span>
                         </div>
                     </div>
 
@@ -392,14 +395,16 @@
                             <button class="tool-btn" type="button" id="gridFit" title="Show everything">⛶</button>
                             <button class="tool-btn add-btn copy-btn" type="button" id="gridCopyBtn" title="Copy the selected cells (Ctrl+C): select them with ⬚ first">⧉ Copy</button>
                             <button class="tool-btn add-btn paste-btn" type="button" id="gridPasteBtn" title="Paste the copied cells (Ctrl+V), then drag them">📋 Paste</button>
-                            <button class="tool-btn mode-grid-btn" id="gridBack" type="button" title="Back to Draw">✎ Draw</button>
                             <span class="pick-actions" id="gridPickActions" hidden>
                                 <span class="pick-count" id="gridPickCount"></span>
                                 <button class="tool-btn pick-btn" id="gridPickCopy" type="button" title="Make a copy right here, then drag it (Ctrl+D)" hidden>⧉ Duplicate</button>
                                 <button class="tool-btn pick-btn danger" id="gridPickDelete" type="button" title="Delete (Delete key)">🗑 Delete</button>
                             </span>
                             <button class="tool-btn text-download" id="gridDownload" type="button" title="Download this drawing as SVG or PNG">⬇ Download</button>
-                            <span class="grid-3d-toggle-slot"><button class="tool-btn mode-grid-btn" id="grid3dOpen" type="button" title="Open the 3D Grid world">3D Grid</button></span>
+                            <span class="draw-mode-switch">
+                                <button class="tool-btn mode-grid-btn" id="gridBack" type="button" title="Back to Draw">Draw</button>
+                                <button class="tool-btn mode-grid-btn" id="grid3dOpen" type="button" title="Open the 3D Grid world">3D Grid</button>
+                            </span>
                         </div>
                     </div>
 
@@ -436,8 +441,10 @@
                             <button class="tool-btn" id="grid3dMoveMode" type="button" title="Enter Walk or Flight mode; click again to switch between them">Walk mode</button>
                             <button class="tool-btn" id="grid3dClear" type="button" title="Clear blocks of the current tessellation">Clear</button>
                             <button class="tool-btn text-download" id="grid3dDownload" type="button" title="Download the current 3D view as a PNG">Download PNG</button>
-                            <button class="tool-btn mode-grid-btn" id="grid3dBack" type="button" title="Back to Draw">Draw</button>
-                            <span class="grid-3d-toggle-slot"><button class="tool-btn mode-grid-btn" id="grid3dClose" type="button" title="Return to the 2D Grid">2D Grid</button></span>
+                            <span class="draw-mode-switch">
+                                <button class="tool-btn mode-grid-btn" id="grid3dBack" type="button" title="Back to Draw">Draw</button>
+                                <button class="tool-btn mode-grid-btn" id="grid3dClose" type="button" title="Return to the 2D Grid">2D Grid</button>
+                            </span>
                         </div>
                     </div>
 

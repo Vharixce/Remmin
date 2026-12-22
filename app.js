@@ -14395,6 +14395,7 @@ RemminStore.ready.then(async () => {
     $('modeCollage').addEventListener('click', () => setMode('collage'));
     $('modeDraw').addEventListener('click', () => setMode('draw'));
     $('modeGrid').addEventListener('click', () => setMode('grid'));
+    $('drawGrid3dOpen').addEventListener('click', () => setMode('grid3d'));
     $('gridBack').addEventListener('click', () => setMode('draw'));
     $('grid3dOpen').addEventListener('click', () => setMode('grid3d'));
     $('grid3dClose').addEventListener('click', () => setMode('grid'));

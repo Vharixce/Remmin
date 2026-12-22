@@ -3806,13 +3806,18 @@ button.dictate-agenda:hover { border-color: var(--primary); }
     font-size: 11px; line-height: 1.35; pointer-events: none; user-select: none;
 }
 .grid-3d-toolbar .draw-tools { gap: 6px; }
-.grid-3d-toolbar .text-download { margin-left: 0; }
-.grid-3d-toggle-slot { margin-left: auto; display: inline-flex; align-items: center; }
+#drawToolbar .text-download, #gridToolbar .text-download, #grid3dToolbar .text-download { margin-left: 0; }
+.draw-mode-switch {
+    margin-left: auto; display: grid; grid-template-columns: repeat(2, 96px); gap: 6px;
+    align-items: center; flex-shrink: 0;
+}
+.draw-toolbar .draw-mode-switch .tool-btn.mode-grid-btn {
+    width: 100%; padding: 0 8px; text-align: center;
+}
 .grid-3d-label { color: var(--text-dim); font-size: 12px; white-space: nowrap; }
 .grid-3d-select { width: auto; max-width: 190px; min-height: 32px; }
 #grid3dMoveMode, #grid3dOrbit, #grid3dEmit { white-space: nowrap; }
 @media (max-width: 760px) {
-    .grid-3d-toggle-slot { margin-left: 0; }
     .grid-3d-select { max-width: 155px; }
     .grid-3d-status { font-size: 10px; }
 }

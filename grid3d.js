@@ -351,7 +351,7 @@
         let raf = 0, lastFrame = 0, lastStatus = 0, lastLightPosition = new THREE.Vector3(Infinity, Infinity, Infinity);
         let normalMaterial, emitterMaterial, hoverBox, hoverKey = null, gridLines;
         let press = null, drag = null, lastPointer = null, lastHit = null;
-        let saveDeferred = false, renderBlocked = false;
+        let saveDeferred = false, renderBlocked = false, paused = false, pausedDrag = null, pausedChordUsed = false;
         const keys = Object.create(null);
         const orbit = { target: new THREE.Vector3(50, 50, 15), yaw: Math.PI / 4, pitch: 0.65, distance: 145 };
         const player = { x: 50, y: 50, z: 0, yaw: 0, pitch: 0, velocityZ: 0, onGround: true, crouch: false };
@@ -793,19 +793,19 @@
             syncControls();
         }
         function undo() {
-            if (!canUse() || !history.length) return;
+            if (!canUse() || paused || !history.length) return;
             const entry = history.pop();
             redoStack.push(entry);
             applyHistory(entry, true);
         }
         function redo() {
-            if (!canUse() || !redoStack.length) return;
+            if (!canUse() || paused || !redoStack.length) return;
             const entry = redoStack.pop();
             history.push(entry);
             applyHistory(entry, false);
         }
         function edit(event, remove, altKey) {
-            if (!canUse()) return;
+            if (!canUse() || paused) return;
             const alt = altKey === undefined ? !!(event && event.altKey) : altKey;
             const hit = raycast(event);
             if (!hit) return;
@@ -828,7 +828,7 @@
         }
         function toggleLight(key) {
             const cell = activeCell(key);
-            if (!cell || !canUse()) return;
+            if (!cell || !canUse() || paused) return;
             const before = copyValue(world.cells[key]);
             const after = normalizeValue([cell.color, cell.emit ? 0 : 1]);
             record([[key, before, after]]);
@@ -906,7 +906,7 @@
             return true;
         }
         function movePlayer(dt) {
-            if (cameraMode === 'orbit') return false;
+            if (cameraMode === 'orbit' || paused) return false;
             const size = world.settings.characterSize;
             const flight = cameraMode === 'flight';
             if (!flight) player.crouch = !!(keys.ControlLeft || keys.ControlRight);
@@ -952,6 +952,13 @@
             return moved;
         }
 
+        function syncPauseUi() {
+            const overlay = $('grid3dPause');
+            if (overlay) overlay.hidden = !paused;
+            container.classList.toggle('paused', paused);
+            const crosshair = $('grid3dCrosshair');
+            if (crosshair) crosshair.hidden = paused || cameraMode === 'orbit';
+        }
         function syncControls() {
             const setValue = (id, value) => { const el = $(id); if (el) el.value = value; };
             setValue('grid3dGraphics', world.settings.graphics);
@@ -964,8 +971,7 @@
             if (move) { move.textContent = world.settings.moveMode === 'walk' ? 'Walk mode' : 'Flight mode'; move.classList.toggle('active', cameraMode !== 'orbit'); }
             const orbitButton = $('grid3dOrbit');
             if (orbitButton) orbitButton.classList.toggle('active', cameraMode === 'orbit');
-            const crosshair = $('grid3dCrosshair');
-            if (crosshair) crosshair.hidden = cameraMode === 'orbit';
+            syncPauseUi();
             syncColor();
             updateStatus(true);
         }
@@ -978,7 +984,7 @@
             if (!force && now - lastStatus < 250) return;
             lastStatus = now;
             const emitters = emitterCells.size;
-            const mode = cameraMode === 'orbit' ? 'Orbit' : cameraMode === 'walk' ? 'Walk' : 'Flight';
+            const mode = paused ? 'Paused' : cameraMode === 'orbit' ? 'Orbit' : cameraMode === 'walk' ? 'Walk' : 'Flight';
             const position = cameraMode === 'orbit' ? '' : ` · ${player.x.toFixed(1)}, ${player.y.toFixed(1)}, ${player.z.toFixed(1)} m`;
             setStatus(`${cellMap.size.toLocaleString()} blocks · ${emitters} emitting · ${Math.min(emitters, MAX_LIGHTS)} coloured lights · ${mode}${position}`);
         }
@@ -1000,9 +1006,9 @@
             markRender();
         }
         function clearWorld() {
-            if (!canUse()) return;
+            if (!canUse() || paused) return;
             Promise.resolve(api.confirmClear ? api.confirmClear() : true).then((ok) => {
-                if (!ok || !canUse()) return;
+                if (!ok || !canUse() || paused) return;
                 const changes = [];
                 [...cellMap.keys()].forEach((key) => { changes.push([key, copyValue(world.cells[key]), undefined]); removeCell(key); });
                 record(changes);
@@ -1029,15 +1035,21 @@
         }
 
         function repeatEdit(time) {
-            if (!press || press.altKey) return;
+            if (paused || !press || press.altKey) return;
             if (press.repeatAt < 0) { press.repeatAt = time + 120; return; }
             if (time < press.repeatAt) return;
             press.repeatAt = time + 120;
             edit(lastPointer, press.button === 2, press.altKey);
         }
         function cancelPress() {
+            const captures = new Set([press, drag, pausedDrag].filter(Boolean).map((current) => current.id));
             press = null;
             drag = null;
+            pausedDrag = null;
+            captures.forEach((id) => {
+                try { canvas.releasePointerCapture(id); } catch (_) { /* optional */ }
+            });
+            pausedChordUsed = false;
             lastPointer = null;
             lastHit = null;
             if (hoverBox && hoverBox.visible) { hoverBox.visible = false; markRender(); }
@@ -1046,6 +1058,16 @@
             cancelPress();
             clearKeys();
             flush();
+        }
+        function setPaused(value) {
+            if (paused === value) return;
+            paused = value;
+            stopInteraction();
+            if (paused && document.pointerLockElement === canvas && document.exitPointerLock) document.exitPointerLock();
+            lastFrame = 0;
+            syncPauseUi();
+            updateStatus(true);
+            markRender();
         }
         function frame(time) {
             if (!active) return;
@@ -1075,6 +1097,8 @@
             }
             if (active && note === nextNote && note.grid3d === world) { resize(); syncControls(); markRender(); return; }
             if (active) stopInteraction(); else cancelPress();
+            paused = false;
+            pausedDrag = null;
             note = nextNote;
             world = normalizeWorld(note.grid3d);
             note.grid3d = world;
@@ -1097,7 +1121,9 @@
         }
         function deactivate() {
             if (!active) return;
+            paused = false;
             stopInteraction();
+            syncPauseUi();
             active = false;
             cancelAnimationFrame(raf);
             raf = 0;
@@ -1121,6 +1147,12 @@
             if (!canUse() || typing(event.target) || document.querySelector('.modal.active')) return;
             const key = event.key.toLowerCase();
             const mod = event.ctrlKey || event.metaKey;
+            if (event.code === 'KeyQ' && !event.repeat && !mod && !event.altKey && !event.shiftKey) {
+                event.preventDefault(); event.stopPropagation();
+                setPaused(!paused);
+                return;
+            }
+            if (paused) return;
             if (mod && (key === 'z' || key === 'y')) {
                 event.preventDefault(); event.stopPropagation();
                 stopInteraction();
@@ -1142,7 +1174,7 @@
             }
         }
         function keyUp(event) {
-            if (!active) return;
+            if (!active || paused) return;
             if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ControlLeft', 'ControlRight'].includes(event.code)) {
                 keys[event.code] = false;
                 const key = event.key.toLowerCase();
@@ -1151,8 +1183,21 @@
             }
         }
         function clearKeys() { Object.keys(keys).forEach((key) => { keys[key] = false; }); }
+        function pausedCameraChord(event) {
+            return !!(event && (event.buttons & 1) && (event.buttons & 2));
+        }
         function pointerDown(event) {
             if (!canUse() || typing(event.target) || document.querySelector('.modal.active')) return;
+            if (paused) {
+                if (!pausedCameraChord(event)) { pausedChordUsed = false; return; }
+                pausedChordUsed = true;
+                pausedDrag = { id: event.pointerId, x: event.clientX, y: event.clientY, lastX: event.clientX, lastY: event.clientY, moved: false, pan: false };
+                lastPointer = event;
+                try { canvas.setPointerCapture(event.pointerId); } catch (_) { /* optional */ }
+                event.preventDefault();
+                event.stopPropagation();
+                return;
+            }
             canvas.focus();
             lastPointer = event;
             if (cameraMode !== 'orbit' && event.button === 0 && !event.shiftKey && document.pointerLockElement !== canvas && canvas.requestPointerLock) {
@@ -1182,32 +1227,57 @@
             event.stopPropagation();
             if (press) edit(event, press.button === 2);
         }
+        function applyCameraDrag(current, dx, dy) {
+            if (cameraMode === 'orbit') {
+                if (current.pan) {
+                    const direction = camera.getWorldDirection(new THREE.Vector3());
+                    const right = new THREE.Vector3().crossVectors(direction, camera.up).normalize();
+                    const up = new THREE.Vector3().crossVectors(right, direction).normalize();
+                    const scale = orbit.distance * 0.0015;
+                    orbit.target.addScaledVector(right, -dx * scale).addScaledVector(up, dy * scale);
+                } else {
+                    orbit.yaw -= dx * 0.005;
+                    orbit.pitch = clamp(orbit.pitch + dy * 0.005, 0.08, 1.45);
+                }
+            } else if (document.pointerLockElement !== canvas || paused) {
+                player.yaw -= dx * 0.004;
+                player.pitch = clamp(player.pitch - dy * 0.004, -1.45, 1.45);
+                playerDirty = true;
+            }
+            markRender();
+        }
+        function endPausedDrag(event) {
+            if (!pausedDrag || pausedDrag.id !== event.pointerId) return;
+            pausedChordUsed = true;
+            pausedDrag = null;
+            try { canvas.releasePointerCapture(event.pointerId); } catch (_) { /* optional */ }
+            flush();
+        }
         function pointerMove(event) {
             if (!canUse()) return;
+            if (paused) {
+                if (!pausedCameraChord(event)) { endPausedDrag(event); return; }
+                pausedChordUsed = true;
+                if (!pausedDrag) {
+                    pausedDrag = { id: event.pointerId, x: event.clientX, y: event.clientY, lastX: event.clientX, lastY: event.clientY, moved: false, pan: false };
+                    try { canvas.setPointerCapture(event.pointerId); } catch (_) { /* optional */ }
+                }
+                const current = pausedDrag;
+                if (current.id !== event.pointerId) return;
+                lastPointer = event;
+                const dx = event.clientX - current.lastX, dy = event.clientY - current.lastY;
+                if (Math.hypot(event.clientX - current.x, event.clientY - current.y) > 4) current.moved = true;
+                if (current.moved) applyCameraDrag(current, dx, dy);
+                current.lastX = event.clientX; current.lastY = event.clientY;
+                event.preventDefault(); event.stopPropagation();
+                return;
+            }
             lastPointer = event;
             const current = drag || press;
             if (current && current.id === event.pointerId) {
                 const dx = event.clientX - current.lastX, dy = event.clientY - current.lastY;
                 if (Math.hypot(event.clientX - current.x, event.clientY - current.y) > 4) current.moved = true;
-                if (current.moved) {
-                    if (cameraMode === 'orbit') {
-                        if (current.pan) {
-                            const direction = camera.getWorldDirection(new THREE.Vector3());
-                            const right = new THREE.Vector3().crossVectors(direction, camera.up).normalize();
-                            const up = new THREE.Vector3().crossVectors(right, direction).normalize();
-                            const scale = orbit.distance * 0.0015;
-                            orbit.target.addScaledVector(right, -dx * scale).addScaledVector(up, dy * scale);
-                        } else {
-                            orbit.yaw -= dx * 0.005;
-                            orbit.pitch = clamp(orbit.pitch + dy * 0.005, 0.08, 1.45);
-                        }
-                    } else if (document.pointerLockElement !== canvas) {
-                        player.yaw -= dx * 0.004;
-                        player.pitch = clamp(player.pitch - dy * 0.004, -1.45, 1.45);
-                        playerDirty = true;
-                    }
-                    markRender();
-                }
+                if (current.moved) applyCameraDrag(current, dx, dy);
                 current.lastX = event.clientX; current.lastY = event.clientY;
                 event.preventDefault(); event.stopPropagation();
                 return;
@@ -1215,6 +1285,7 @@
             updateHover(event);
         }
         function pointerUp(event) {
+            if (paused) { endPausedDrag(event); return; }
             const current = drag || press;
             if (current && current.id === event.pointerId) {
                 press = null; drag = null;
@@ -1224,7 +1295,7 @@
             }
         }
         function wheel(event) {
-            if (!canUse()) return;
+            if (!canUse() || paused) return;
             event.preventDefault(); event.stopPropagation();
             if (cameraMode === 'orbit') orbit.distance = clamp(orbit.distance * Math.exp(event.deltaY * 0.001), 8, 360);
             else if (camera === perspective) { perspective.fov = clamp(perspective.fov + event.deltaY * 0.02, 35, 85); perspective.updateProjectionMatrix(); }
@@ -1235,24 +1306,41 @@
             markRender();
         }
         function mouseLook(event) {
-            if (document.pointerLockElement !== canvas || !canUse() || !canRender() || cameraMode === 'orbit') return;
+            if (paused || document.pointerLockElement !== canvas || !canUse() || !canRender() || cameraMode === 'orbit') return;
             player.yaw -= (event.movementX || 0) * 0.0035;
             player.pitch = clamp(player.pitch - (event.movementY || 0) * 0.0035, -1.45, 1.45);
             playerDirty = true;
             markRender();
+        }
+        function suppressPausedContextMenu(event) {
+            if (!active || !paused) return;
+            // Windows sends contextmenu after the chord-breaking pointer event.
+            if (pausedDrag || pausedCameraChord(event) || pausedChordUsed) {
+                event.preventDefault();
+                if (!pausedDrag && !pausedCameraChord(event)) pausedChordUsed = false;
+            }
         }
 
         canvas.addEventListener('pointerdown', pointerDown);
         canvas.addEventListener('pointermove', pointerMove);
         canvas.addEventListener('pointerup', pointerUp);
         canvas.addEventListener('pointercancel', pointerUp);
+        document.addEventListener('pointerdown', (event) => {
+            if (paused && !pausedCameraChord(event)) pausedChordUsed = false;
+        }, true);
+        document.addEventListener('pointerup', (event) => { if (paused) endPausedDrag(event); }, true);
+        document.addEventListener('pointercancel', (event) => { if (paused) endPausedDrag(event); }, true);
         canvas.addEventListener('wheel', wheel, { passive: false });
-        canvas.addEventListener('contextmenu', (event) => { if (active) event.preventDefault(); });
+        document.addEventListener('contextmenu', suppressPausedContextMenu, true);
+        canvas.addEventListener('contextmenu', (event) => {
+            if (active && !paused) event.preventDefault();
+            else suppressPausedContextMenu(event);
+        });
         document.addEventListener('keydown', keyDown, true);
         document.addEventListener('keyup', keyUp, true);
         document.addEventListener('mousemove', mouseLook);
         document.addEventListener('pointerlockchange', () => {
-            stopInteraction();
+            if (!paused) stopInteraction();
             updateStatus(true);
         });
         document.addEventListener('pointerlockerror', () => {

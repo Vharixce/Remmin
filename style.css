@@ -3805,6 +3805,20 @@ button.dictate-agenda:hover { border-color: var(--primary); }
     border: 1px solid var(--border); border-radius: 6px; background: rgba(5, 5, 5, .78); color: #f5f5f5;
     font-size: 11px; line-height: 1.35; pointer-events: none; user-select: none;
 }
+#grid3dContainer.paused, #grid3dContainer.paused #grid3dCanvas { touch-action: auto; }
+#grid3dContainer.paused #grid3dCanvas { cursor: default; }
+.grid-3d-pause {
+    position: absolute; inset: 0; z-index: 4; display: flex; align-items: center; justify-content: center;
+    padding: 20px; background: rgba(5, 5, 5, .32); pointer-events: none; user-select: none;
+}
+.grid-3d-pause[hidden] { display: none; }
+.grid-3d-pause-message {
+    padding: 18px 24px; border: 1px solid rgba(255, 255, 255, .22); border-radius: 12px;
+    background: rgba(5, 5, 5, .88); color: #f5f5f5; text-align: center;
+    box-shadow: 0 12px 36px rgba(0, 0, 0, .45); line-height: 1.45;
+}
+.grid-3d-pause-message strong { display: block; font-size: 22px; }
+.grid-3d-pause-message span { display: block; margin-top: 5px; color: rgba(255, 255, 255, .72); font-size: 13px; }
 .grid-3d-toolbar .draw-tools { gap: 6px; }
 #drawToolbar .text-download, #gridToolbar .text-download, #grid3dToolbar .text-download { margin-left: 0; }
 .draw-mode-switch {

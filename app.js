@@ -443,6 +443,7 @@ RemminStore.ready.then(async () => {
         }
     };
     let grid3d = null;
+    let grid3dLoading = null; // the pending first load of the 3D Grid scripts (see ensureGrid3d)
 //test2
     const $ = (id) => document.getElementById(id);
     /* ---- colour theme (Settings → Preferences): the colours are in style.css, :root[data-theme="…"] ----
@@ -14409,8 +14410,14 @@ RemminStore.ready.then(async () => {
         }
         if (mode === 'grid') requestAnimationFrame(fitGrid);
         if (mode === 'grid3d') requestAnimationFrame(() => {
-            if (grid3d) grid3d.activate(noteById(state.currentNoteId));
-            else $('grid3dStatus').textContent = 'The 3D renderer could not be loaded. The 2D Grid is still available.';
+            const show3d = () => { if (state.prefs.mode === 'grid3d') grid3d.activate(noteById(state.currentNoteId)); };
+            if (grid3d) { show3d(); return; }
+            // first open: load three.js + grid3d.js and build the renderer, then show the world
+            $('grid3dStatus').textContent = 'Loading the 3D renderer…';
+            ensureGrid3d().then((g) => {
+                if (!g) { $('grid3dStatus').textContent = 'The 3D renderer could not be loaded. The 2D Grid is still available.'; return; }
+                show3d();
+            });
         });
     }
 
@@ -23552,25 +23559,50 @@ RemminStore.ready.then(async () => {
 
     window.addEventListener('resize', fitGrid);
 
-    grid3d = window.RemminGrid3D ? window.RemminGrid3D.create({
-        canvas: $('grid3dCanvas'),
-        container: $('grid3dContainer'),
-        getNote: () => noteById(state.currentNoteId),
-        isLocked: (note) => isPrivateLocked(note),
-        canUse: () => state.prefs.mode === 'grid3d' && state.prefs.activeTab !== 'calendar' && !!state.currentNoteId,
-        canRender: () => state.prefs.mode === 'grid3d' && state.prefs.activeTab !== 'calendar' && !document.hidden && !document.querySelector('.modal.active'),
-        getColor: () => state.draw.color,
-        changed: (note) => { touch(note); renderTree(); },
-        confirmClear: () => askConfirm('Clear 3D grid', 'Clear all blocks of the current tessellation?', 'Clear'),
-        confirmFill: ({ layers, cells, color, emit }) => askConfirm(
-            'Fill bottom layers',
-            `Fill ${cells.toLocaleString()} block${cells === 1 ? '' : 's'} in the bottom ${layers} ${layers === 1 ? 'layer' : 'layers'} with ${color}${emit ? ' (Emits Light on)' : ''}? Existing blocks in these layers will be replaced.`,
-            'Fill layers'
-        ),
-        openColor: () => openModal('grid3dColorModal'),
-        exportName: () => exportName('draw'),
-        toast: (message) => toast(message)
-    }) : null;
+    // The 3D Grid (three.min.js + grid3d.js: ~690 KB and a WebGL renderer with its scene, lights and
+    // materials) is loaded only when its window is opened for the first time, not at every page load.
+    // Once loaded it stays ready; leaving the window stops its render loop (deactivate), not unloaded.
+    function loadScript(src) {
+        return new Promise((resolve, reject) => {
+            const s = document.createElement('script');
+            s.src = src;
+            s.onload = () => resolve();
+            s.onerror = () => reject(new Error(`Could not load ${src}`));
+            document.body.appendChild(s);
+        });
+    }
+    function createGrid3d() {
+        return window.RemminGrid3D ? window.RemminGrid3D.create({
+            canvas: $('grid3dCanvas'),
+            container: $('grid3dContainer'),
+            getNote: () => noteById(state.currentNoteId),
+            isLocked: (note) => isPrivateLocked(note),
+            canUse: () => state.prefs.mode === 'grid3d' && state.prefs.activeTab !== 'calendar' && !!state.currentNoteId,
+            canRender: () => state.prefs.mode === 'grid3d' && state.prefs.activeTab !== 'calendar' && !document.hidden && !document.querySelector('.modal.active'),
+            getColor: () => state.draw.color,
+            changed: (note) => { touch(note); renderTree(); },
+            confirmClear: () => askConfirm('Clear 3D grid', 'Clear all blocks of the current tessellation?', 'Clear'),
+            confirmFill: ({ layers, cells, color, emit }) => askConfirm(
+                'Fill bottom layers',
+                `Fill ${cells.toLocaleString()} block${cells === 1 ? '' : 's'} in the bottom ${layers} ${layers === 1 ? 'layer' : 'layers'} with ${color}${emit ? ' (Emits Light on)' : ''}? Existing blocks in these layers will be replaced.`,
+                'Fill layers'
+            ),
+            openColor: () => openModal('grid3dColorModal'),
+            exportName: () => exportName('draw'),
+            toast: (message) => toast(message)
+        }) : null;
+    }
+    // resolves with the grid3d instance, or null when the scripts or WebGL are unavailable
+    function ensureGrid3d() {
+        if (grid3d) return Promise.resolve(grid3d);
+        if (!grid3dLoading) {
+            grid3dLoading = loadScript('vendor/three/three.min.js')
+                .then(() => loadScript('grid3d.js'))
+                .then(() => (grid3d = createGrid3d()))
+                .catch((err) => { grid3dLoading = null; console.warn('3D Grid:', err); return null; });
+        }
+        return grid3dLoading;
+    }
 
 
     /* ---------------- kleuren ---------------- */

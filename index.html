@@ -1302,8 +1302,8 @@
 
     <div id="toastHost"></div>
 
-    <script src="vendor/three/three.min.js"></script>
-    <script src="grid3d.js"></script>
+    <!-- the 3D Grid (vendor/three/three.min.js + grid3d.js) is not loaded here: app.js loads it on
+         demand, the first time the 3D Grid window is opened (ensureGrid3d) -->
     <script src="app.js"></script>
 </body>
 </html>

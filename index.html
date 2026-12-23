@@ -105,7 +105,12 @@
                         <div class="broadcast-track" id="broadcastTrack" translate="no"></div>
                     </div>
                 </div>
-                <button class="icon-btn" id="toggleSidebarMain" title="Settings">&#9776;</button>
+                <div class="topbar-actions">
+                    <button class="icon-btn login-btn" id="loginBtn" type="button" title="Log in" aria-label="Log in">
+                        <span class="login-btn-icon" aria-hidden="true">🔑</span><span class="login-btn-label" id="loginBtnLabel">Log in</span>
+                    </button>
+                    <button class="icon-btn" id="toggleSidebarMain" title="Settings">&#9776;</button>
+                </div>
             </div>
 
             <div class="content">
@@ -1033,6 +1038,76 @@
         </div>
     </div>
 
+    <!-- Account login and end-to-end encryption -->
+    <div class="modal" id="accountModal">
+        <div class="modal-backdrop" id="accountBackdrop"></div>
+        <div class="modal-content account-modal">
+            <div class="modal-header">
+                <div id="accountTitle">Log in to Remmin</div>
+                <button class="icon-btn" id="accountClose" type="button" title="Close">&times;</button>
+            </div>
+            <div class="settings-sub" id="accountStatus"></div>
+            <div class="private-lock-error" id="accountError" role="alert"></div>
+            <div id="accountLoggedOut">
+                <form id="accountForm">
+                    <div class="plan-row">
+                        <label for="accountServerUrl">Account server</label>
+                        <input type="url" id="accountServerUrl" value="http://localhost:8788" autocomplete="url" required>
+                    </div>
+                    <div class="plan-row">
+                        <label for="accountEmail">Email</label>
+                        <input type="email" id="accountEmail" autocomplete="username" required>
+                    </div>
+                    <div class="plan-row">
+                        <label for="accountPassword">Login password</label>
+                        <input type="password" id="accountPassword" autocomplete="current-password" minlength="12" required>
+                    </div>
+                    <div class="plan-row">
+                        <label for="accountSecret" id="accountSecretLabel">Encryption passphrase or recovery key</label>
+                        <input type="password" id="accountSecret" autocomplete="off" minlength="12" required>
+                    </div>
+                    <div class="plan-row" id="accountSecretRepeatRow" hidden>
+                        <label for="accountSecretRepeat">Repeat encryption passphrase</label>
+                        <input type="password" id="accountSecretRepeat" autocomplete="new-password" minlength="12">
+                    </div>
+                    <div class="settings-sub">The login password authenticates your account. The separate encryption passphrase never leaves this device; use at least 12 characters and do not reuse the login password.</div>
+                    <div class="modal-actions">
+                        <button class="btn" id="accountModeToggle" type="button">Create an account</button>
+                        <button class="btn btn-primary" id="accountSubmit" type="submit">Log in</button>
+                    </div>
+                </form>
+            </div>
+            <div id="accountLoggedIn" hidden>
+                <form id="accountUnlockForm" hidden>
+                    <div class="plan-row">
+                        <label for="accountUnlockSecret">Encryption passphrase or recovery key</label>
+                        <input type="password" id="accountUnlockSecret" autocomplete="off" required>
+                    </div>
+                    <div class="modal-actions"><button class="btn btn-primary" id="accountUnlockBtn" type="submit">Unlock account</button></div>
+                </form>
+                <div id="accountActions">
+                    <label class="check-row"><input type="checkbox" id="accountAutoSync"> Sync automatically after changes</label>
+                    <div class="modal-actions">
+                        <button class="btn" id="accountSyncNow" type="button">Sync now</button>
+                        <button class="btn" id="accountLogoutBtn" type="button">Log out</button>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-actions account-disable-row" id="accountDisableRow" hidden>
+                <button class="btn btn-danger" id="accountDisableBtn" type="button">Disable E2EE</button>
+            </div>
+            <div id="accountRecovery" hidden>
+                <div class="settings-sub">This recovery key can unlock the same account data if you forget the encryption passphrase. Store it offline, separately from this device and the server.</div>
+                <textarea id="accountRecoveryKey" readonly translate="no" aria-label="Recovery key"></textarea>
+                <div class="modal-actions">
+                    <button class="btn" id="accountRecoveryDownload" type="button">Download recovery key</button>
+                    <button class="btn btn-primary" id="accountRecoveryDone" type="button">I saved my recovery key</button>
+                </div>
+            </div>
+            <div class="settings-sub account-warning">Account E2EE pauses legacy GitHub/server sync. Plaintext email reminders are incompatible. Existing local notes are synced after unlock; local data and old remote copies are not erased.</div>
+        </div>
+    </div>
+
     <!-- Settings Modal -->
     <div class="modal" id="settingsModal">
         <div class="modal-backdrop" id="settingsBackdrop"></div>
@@ -1243,7 +1318,12 @@
                 <div>Sync Settings</div>
                 <button class="icon-btn" id="syncChooserClose" title="Close">&times;</button>
             </div>
-            <div class="github-help">Choose where your remmin.json is kept in sync. You can use one or both; “Sync now” syncs everything that is set up.</div>
+            <div class="github-help">Choose where your Remmin data is kept in sync. Account E2EE is mutually exclusive with the legacy GitHub/server routes so plaintext cannot fan out.</div>
+            <button class="sync-choice" id="syncChooseAccount" type="button">
+                <span class="sync-choice-icon">🔑</span>
+                <span class="sync-choice-text"><b>Account E2EE</b><small>Your own account server. Notes and media are encrypted on this device before sync.</small></span>
+                <span class="sync-choice-state" id="syncChooseAccountState">Not set up</span>
+            </button>
             <button class="sync-choice" id="syncChooseGithub" type="button">
                 <span class="sync-choice-icon">🐙</span>
                 <span class="sync-choice-text"><b>GitHub Sync</b><small>Free. Stores remmin.json in a private GitHub repo. Needed for the email reminders.</small></span>
@@ -1304,6 +1384,8 @@
 
     <!-- the 3D Grid (vendor/three/three.min.js + grid3d.js) is not loaded here: app.js loads it on
          demand, the first time the 3D Grid window is opened (ensureGrid3d) -->
+    <script src="e2ee.js"></script>
+    <script src="account.js"></script>
     <script src="app.js"></script>
 </body>
 </html>

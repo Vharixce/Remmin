@@ -3,6 +3,9 @@
 Remmin can keep `remmin.json` on your own server instead of (or next to) GitHub.
 The server is one small file, `scripts/remmin-sync-server.js`, that only needs Node.js 18+ (no packages).
 
+## Account E2EE alternative
+See `ACCOUNT-SYNC.md` for the own-account login and end-to-end encrypted sync server. That provider is mutually exclusive with this legacy plaintext route while enabled. The existing email reminders still require plaintext GitHub data and must be redesigned or disabled for E2EE.
+
 ## 1. Pick a host
 Anything that runs Node.js and has **https** and a **persistent disk** works, for example:
 

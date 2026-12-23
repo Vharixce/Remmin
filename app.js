@@ -42,12 +42,15 @@ const RemminStore = (() => {
     let onError = () => {};
     let onChange = () => {};
 
+    // account.js reads these before RemminStore is ready; migrating them would log the account out
+    // and could re-enable legacy sync. Keep this small session/configuration set in local storage.
+    const LOCAL_ONLY_KEYS = new Set(['remmin.account.enabled', 'remmin.account.url', 'remmin.account.autoSync']);
     const localKeys = () => {
         const keys = [];
         try {
             for (let i = 0; i < localStorage.length; i++) {
                 const k = localStorage.key(i);
-                if (k && (k.startsWith('remmin.') || k.startsWith(OLD_PREFIX))) keys.push(k);
+                if (k && !LOCAL_ONLY_KEYS.has(k) && (k.startsWith('remmin.') || k.startsWith(OLD_PREFIX))) keys.push(k);
             }
         } catch (_) { /* no local storage */ }
         return keys;
@@ -335,9 +338,15 @@ RemminStore.ready.then(async () => {
         mediaOrig: 'remmin.mediaOrig.v1',
         updatedAt: 'remmin.updatedAt.v1',
         github: 'remmin.github.v1',
-        server: 'remmin.server.v1'
+        server: 'remmin.server.v1',
+        account: 'remmin.account.v1'
     };
 
+
+    const accountFeatureEnabled = () => {
+        try { if (localStorage.getItem('remmin.account.enabled') === '1') return true; } catch (_) {}
+        return !!(window.RemminAccount && window.RemminAccount.isEnabled());
+    };
 
     /* ---- the colours of the app (colours.svg): the same sets everywhere, the colours in the same places ----
      * a set = rows of colours; '' = no colour / the default colour (∅), null = an empty place */
@@ -25838,21 +25847,28 @@ RemminStore.ready.then(async () => {
         const el = $('githubStatus');
         if (!el) return;
         if (message) { el.textContent = message; return; }
-        const parts = [], tips = [];
-        if (githubConfigured()) {
+        const parts = [], tips = [], newline = String.fromCharCode(10);
+        const account = window.RemminAccount;
+        const accountEnabled = accountFeatureEnabled();
+        if (accountEnabled) {
+            const status = account ? account.getStatus() : { unlocked: false, email: '', serverUrl: '' };
+            parts.push(status.unlocked ? `Account E2EE: ${status.email} • unlocked` : account ? 'Account E2EE: locked' : 'Account E2EE: unavailable');
+            tips.push(`Account server: ${status.serverUrl || 'unavailable'}${newline}Legacy GitHub/server sync is paused while account E2EE is enabled.`);
+        }
+        if (!accountEnabled && githubConfigured()) {
             const where = `${githubConfig.owner}/${githubConfig.repo}/${githubConfig.path}`;
             parts.push(githubConfig.lastSyncAt
                 ? `GitHub: synced ${shortTime(githubConfig.lastSyncAt)} • last change ${shortTime(laterIso(state.updatedAt, githubConfig.remoteUpdatedAt))}`
                 : `GitHub: ${where} • not synced yet`);
-            tips.push(`GitHub: ${where}\nLast sync: ${shortTime(githubConfig.lastSyncAt)}\nLatest version on GitHub: ${shortTime(githubConfig.remoteUpdatedAt)}`);
+            tips.push(`GitHub: ${where}${newline}Last sync: ${shortTime(githubConfig.lastSyncAt)}${newline}Latest version on GitHub: ${shortTime(githubConfig.remoteUpdatedAt)}`);
         }
-        if (serverConfigured()) {
+        if (!accountEnabled && serverConfigured()) {
             parts.push(serverConfig.lastSyncAt ? `Server: synced ${shortTime(serverConfig.lastSyncAt)}` : 'Server: not synced yet');
-            tips.push(`Server: ${serverConfig.url}\nLast sync: ${shortTime(serverConfig.lastSyncAt)}\nLatest version on the server: ${shortTime(serverConfig.remoteUpdatedAt)}`);
+            tips.push(`Server: ${serverConfig.url}${newline}Last sync: ${shortTime(serverConfig.lastSyncAt)}${newline}Latest version on the server: ${shortTime(serverConfig.remoteUpdatedAt)}`);
         }
         if (!parts.length) { el.textContent = 'Sync: not configured'; el.title = ''; return; }
         el.textContent = parts.join(' • ');
-        el.title = `${tips.join('\n\n')}\nLast change on this device: ${shortTime(state.updatedAt)}`;
+        el.title = tips.join(newline + newline) + newline + 'Last change on this device: ' + shortTime(state.updatedAt);
     }
 
     function showGithubSettings() {
@@ -26450,6 +26466,8 @@ RemminStore.ready.then(async () => {
      * Auth: "Authorization: Bearer <token>". scripts/remmin-sync-server.js does exactly this. */
     let serverConfig = readJSON(STORAGE.server, {});
     const serverConfigured = () => !!serverConfig.url;
+    const accountConfig = Object.assign({ autoSync: true, lastSyncAt: null, remoteUpdatedAt: null, etag: null }, readJSON(STORAGE.account, {}));
+    if (window.RemminAccount) accountConfig.autoSync = window.RemminAccount.getAutoSync();
 
     // body: a Blob; known: the version (ETag) this device already has: the file is then not downloaded again
     async function serverRequest(method, body, ifMatch, known) {
@@ -26493,6 +26511,47 @@ RemminStore.ready.then(async () => {
     }
 
     const syncProviders = {
+        account: {
+            id: 'account',
+            label: 'Account E2EE',
+            quickCheck: true,
+            synced: null,
+            configured: () => !!(window.RemminAccount && window.RemminAccount.isUnlocked()),
+            cfg: () => accountConfig,
+            save: () => writeJSON(STORAGE.account, accountConfig),
+            async fetch() {
+                const account = window.RemminAccount;
+                const s = this.synced;
+                const known = s && s.cfg === accountConfig ? s.rev : null;
+                const r = await account.downloadSnapshot(known);
+                if (!r) return null;
+                if (r.unchanged) return { rev: r.etag, unchanged: true };
+                const text = await r.blob.text();
+                let data;
+                try { data = JSON.parse(text); }
+                catch (_) { throw new Error('Decrypted account data is not valid JSON'); }
+                return { rev: r.etag, data };
+            },
+            async push(snap, rev) {
+                const payload = {
+                    app: 'Remmin', version: 1,
+                    updatedAt: snap.updatedAt || new Date().toISOString(),
+                    folders: snap.folders, notes: snap.notes, deleted: snap.deleted,
+                    ...(snap.privatePass ? { privatePass: snap.privatePass } : {}),
+                    ...(snap.settings ? { settings: snap.settings } : {}),
+                    trash: snap.trash || [], trashGone: snap.trashGone || {}, appBuild: APP_BUILD
+                };
+                const blob = await fullJsonBlob(payload, snap.media);
+                const etag = await window.RemminAccount.uploadSnapshot(blob, rev, (done, total) => {
+                    updateGithubStatus(`Account E2EE: encrypting ${done}/${total} chunks…`);
+                });
+                accountConfig.remoteUpdatedAt = payload.updatedAt;
+                accountConfig.fileSize = blob.size;
+                return etag;
+            },
+            setRev(rev) { accountConfig.etag = rev; },
+            isConflict: (err) => err.status === 412 || err.status === 409 || err.status === 428
+        },
         github: {
             id: 'github',
             label: 'GitHub',
@@ -26555,14 +26614,19 @@ RemminStore.ready.then(async () => {
             isConflict: (err) => err.status === 412 || err.status === 409
         }
     };
-    const configuredProviders = () => Object.values(syncProviders).filter((p) => p.configured());
+    const providerAllowed = (p) => {
+        const account = window.RemminAccount;
+        if (p.id === 'account') return !!(account && account.isUnlocked());
+        return !accountFeatureEnabled() && p.configured();
+    };
+    const configuredProviders = () => Object.values(syncProviders).filter(providerAllowed);
 
     // Sync = 1) fetch the newest version, 2) merge it with this device,
     // 3) push the result back (only if the other side doesn't have it yet).
     let syncPending = new Set();
     let pushTimes = [], syncPausedUntil = 0, warnedOldVersion = false;
     async function runSync(p, options = {}) {
-        if (!p.configured() || !syncReady) return; // (not before the notes are loaded)
+        if (!providerAllowed(p) || !syncReady) return; // (not before the notes are loaded, and never a plaintext fallback)
         if (options.silent && Date.now() < syncPausedUntil) return; // auto-sync paused (see below)
         if (githubBusy) { syncPending.add(p.id); return; }
         githubBusy = true;
@@ -26687,12 +26751,16 @@ RemminStore.ready.then(async () => {
 
     /* Sync Settings: choose GitHub Sync or Server Sync */
     function showSyncChooser() {
+        const account = window.RemminAccount;
+        const accountStatus = account ? account.getStatus() : { enabled: accountFeatureEnabled(), unlocked: false };
+        $('syncChooseAccountState').textContent = accountStatus && accountStatus.unlocked ? 'On • encrypted' : accountStatus && accountStatus.enabled ? 'Locked' : 'Not set up';
         $('syncChooseGithubState').textContent = githubConfigured() ? (githubConfig.autoSync ? 'On • automatic' : 'On') : 'Not set up';
         $('syncChooseServerState').textContent = serverConfigured() ? (serverConfig.autoSync ? 'On • automatic' : 'On') : 'Not set up';
         openModal('syncChooserModal');
     }
     $('syncChooserClose').addEventListener('click', closeModals);
     $('syncChooserBackdrop').addEventListener('click', closeModals);
+    $('syncChooseAccount').addEventListener('click', () => { $('syncChooserModal').classList.remove('active'); if (window.RemminAccount) window.RemminAccount.open(); });
     $('syncChooseGithub').addEventListener('click', () => { $('syncChooserModal').classList.remove('active'); showGithubSettings(); });
     $('syncChooseServer').addEventListener('click', () => { $('syncChooserModal').classList.remove('active'); showServerSettings(); });
 
@@ -26813,6 +26881,10 @@ RemminStore.ready.then(async () => {
         }
     });
     $('githubSyncBtn').addEventListener('click', () => {
+        if (accountFeatureEnabled() && (!window.RemminAccount || !window.RemminAccount.isUnlocked())) {
+            if (window.RemminAccount) return window.RemminAccount.open();
+            return toast('Account E2EE is enabled but its script could not be loaded.');
+        }
         const list = configuredProviders();
         if (!list.length) return showSyncChooser();
         flushEditor();
@@ -26823,6 +26895,12 @@ RemminStore.ready.then(async () => {
 
     async function exportData() {
         flushEditor();
+        const account = window.RemminAccount;
+        const accountEnabled = accountFeatureEnabled();
+        if (accountEnabled && (!account || !account.isUnlocked())) {
+            toast('Unlock your account before exporting encrypted data.', { label: 'Open account', onClick: () => account && account.open() });
+            return;
+        }
         // The file contains everything, also private notes: ask for the Private Note Pass first
         if (!privatePass && state.notes.some((n) => n.private)) {
             toast("Set your 'Private Note Pass' in Settings (Top right)", { label: 'Open Settings', onClick: () => openSettings('pass') });
@@ -26851,18 +26929,21 @@ RemminStore.ready.then(async () => {
             trash: state.trash,
             trashGone: state.trashGone
         };
-        const blob = await fullJsonBlob(payload, pickMedia({ ...state.mediaGone, ...state.media }, state.notes, state.trash), 2);
+        const plainBlob = await fullJsonBlob(payload, pickMedia({ ...state.mediaGone, ...state.media }, state.notes, state.trash), 2);
+        let blob;
+        try { blob = accountEnabled ? await account.encryptExport(plainBlob) : plainBlob; }
+        catch (err) { toast(`Export failed: ${err.message}`); return; }
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `remmin-${dayKey(new Date())}.json`;
+        a.download = `remmin-${dayKey(new Date())}${accountEnabled ? '-e2ee' : ''}.json`;
         a.rel = 'noopener';
         // Firefox needs the link in the page; Safari/Firefox need the URL to live a moment longer
         document.body.appendChild(a);
         a.click();
         a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 4000);
-        toast('Saved your notes as a .json file');
+        toast(accountEnabled ? 'Saved your encrypted notes as a .json file' : 'Saved your notes as a .json file');
     }
 
     // Upload a .json file: replace everything, or add it to the notes you already have
@@ -26872,9 +26953,20 @@ RemminStore.ready.then(async () => {
         reader.onload = async () => {
             let snap;
             try {
-                snap = normalizeSnapshot(JSON.parse(reader.result));
+                let data = JSON.parse(reader.result);
+                if (data && data.format === 'remmin-e2ee-export') {
+                    const account = window.RemminAccount;
+                    if (!account || !account.isEnabled() || !account.isUnlocked()) {
+                        toast('Log in and unlock the account that created this encrypted export.', { label: 'Open account', onClick: () => account && account.open() });
+                        return;
+                    }
+                    const decrypted = await account.decryptExport(reader.result);
+                    data = JSON.parse(await decrypted.text());
+                }
+                snap = normalizeSnapshot(data);
             } catch (err) {
-                toast('This is not a Remmin .json file');
+                console.warn('Import failed:', err);
+                toast(err && err.code === 'E2EE_DECRYPT' ? 'Could not decrypt this export: wrong account key or changed file' : 'This is not a Remmin .json file');
                 return;
             }
             flushEditor();
@@ -28011,6 +28103,14 @@ RemminStore.ready.then(async () => {
     $('storageClose').addEventListener('click', closeModals);
     $('storageBackdrop').addEventListener('click', closeModals);
 
+    function accountChanged() {
+        if (window.RemminAccount) accountConfig.autoSync = window.RemminAccount.getAutoSync();
+        updateGithubStatus();
+        if (syncReady && window.RemminAccount && window.RemminAccount.isUnlocked()) {
+            syncAll([syncProviders.account], { silent: false });
+        }
+    }
+
     /* ---------------- start ---------------- */
 
     await load();
@@ -28052,6 +28152,14 @@ RemminStore.ready.then(async () => {
     renderBroadcast();
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(renderBroadcast);
     restoreOpenMinis(); // the mini-views that were open before the reload
+    if (window.RemminAccount) {
+        window.RemminAccount.init({
+            onChange: accountChanged,
+            onSync: () => { flushEditor(); syncAll([syncProviders.account]); }
+        });
+        await window.RemminAccount.restore();
+        accountConfig.autoSync = window.RemminAccount.getAutoSync();
+    }
     syncReady = true;
     updateGithubStatus();
     refreshQuota();

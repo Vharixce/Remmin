@@ -1,0 +1,7 @@
+# Local sync/account runtime data and secrets
+/data/
+/data-accounts/
+.env
+.env.*
+!.env.example
+*.log

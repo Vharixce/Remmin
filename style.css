@@ -108,7 +108,7 @@
         U+1F311, U+1F312, U+1F315, U+1F318, U+1F319, U+1F389, U+1F399, U+1F39E, U+1F3A4, U+1F3A8,
         U+1F3AC, U+1F3B5, U+1F3C1, U+1F3F7, U+1F419, U+1F441, U+1F464, U+1F4BE, U+1F4C1, U+1F4C2,
         U+1F4C4, U+1F4C5, U+1F4C6, U+1F4CA, U+1F4CB, U+1F4CC, U+1F4D5, U+1F4DD, U+1F4E3, U+1F4E6,
-        U+1F4F7, U+1F4F9, U+1F4FD, U+1F501, U+1F507, U+1F50A, U+1F50D, U+1F512, U+1F513, U+1F514,
+        U+1F4F7, U+1F4F9, U+1F4FD, U+1F501, U+1F507, U+1F50A, U+1F50D, U+1F511, U+1F512, U+1F513, U+1F514,
         U+1F515, U+1F517, U+1F550, U+1F58A, U+1F58D, U+1F5A5, U+1F5B1, U+1F5BC, U+1F5C2, U+1F5D1,
         U+1F5D2, U+1F5DC, U+1F5E3, U+1F9E9, U+1F9F2, U+1FA9F, U+1FAA3, U+FE0F;
 }
@@ -4082,4 +4082,30 @@ html.grid3d-fullscreen #grid3dContainer {
     background-color: rgba(var(--panel-rgb), .76);
     -webkit-backdrop-filter: blur(14px) saturate(1.2);
     backdrop-filter: blur(14px) saturate(1.2);
+}
+
+/* Account login and E2EE */
+.topbar-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+.login-btn { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.login-btn-icon { font-size: 16px; line-height: 1; }
+.login-btn-label { font-size: 12px; font-weight: 600; }
+.login-btn.account-active { color: var(--primary-light); }
+.account-modal { width: 520px; }
+.account-modal form { display: flex; flex-direction: column; gap: 12px; }
+.account-modal .modal-actions { flex-wrap: wrap; }
+.account-disable-row { margin-top: 12px; }
+.account-modal textarea {
+    width: 100%; min-height: 86px; resize: vertical; box-sizing: border-box;
+    background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 8px;
+    padding: 10px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px;
+    overflow-wrap: anywhere;
+}
+.account-warning { border-top: 1px solid var(--border); padding-top: 10px; line-height: 1.5; }
+#accountLoggedOut[hidden], #accountLoggedIn[hidden], #accountRecovery[hidden], #accountDisableRow[hidden],
+#accountUnlockForm[hidden], #accountActions[hidden], #accountSecretRepeatRow[hidden] { display: none; }
+@media (max-width: 760px) {
+    .login-btn-label { display: none; }
+    .login-btn { padding: 6px; }
+    .topbar-actions #toggleSidebarMain { margin-left: 0; }
+    .account-modal { width: 100%; }
 }

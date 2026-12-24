@@ -826,12 +826,13 @@ RemminStore.ready.then(async () => {
         }, 2500);
     }
     // only the valid ones of { id: data:…;base64 text } (from a server, a .json file or an older version)
+    const validMediaEntry = (k, v) => /^[a-z0-9]{4,40}$/.test(k) && typeof v === 'string' && /^data:[\w.+-]+\/[\w.+-]+(?:;[\w=.+-]+)*;base64,/i.test(v.slice(0, 200));
     function validMedia(m) {
         const out = {};
         if (!m || typeof m !== 'object' || Array.isArray(m)) return out;
         Object.entries(m).forEach(([k, v]) => {
             // videos, audio, and files of any kind (Workspace)
-            if (/^[a-z0-9]{4,40}$/.test(k) && typeof v === 'string' && /^data:[\w.+-]+\/[\w.+-]+(?:;[\w=.+-]+)*;base64,/i.test(v.slice(0, 200))) out[k] = v;
+            if (validMediaEntry(k, v)) out[k] = v;
         });
         return out;
     }
@@ -886,9 +887,9 @@ RemminStore.ready.then(async () => {
     const isPicToken = (v) => typeof v === 'string' && /^remmin-pic:p[0-9a-z]{4,40}$/.test(v);
     const picIdOf = new Map(); // data:image text → { id, turn }: so a picture is only counted through once
     let picTurn = 0; // +1 when another note is opened
-    function picToken(data) {
-        let known = picIdOf.get(data);
-        if (!known) { known = { id: `p${mediaHash(data)}`, turn: 0 }; picIdOf.set(data, known); }
+    function picToken(data, remember = true) {
+        let known = remember ? picIdOf.get(data) : null;
+        if (!known) { known = { id: `p${mediaHash(data)}`, turn: 0 }; if (remember) picIdOf.set(data, known); }
         known.turn = picTurn;
         if (!state.pics[known.id]) {
             const meta = dataMeta(data);
@@ -911,7 +912,7 @@ RemminStore.ready.then(async () => {
         }
         return out || v;
     }
-    const picsOut = (v) => mapTexts(v, (t) => (t.length > 2000 && t.includes('data:image/') ? t.replace(PIC_RE, (m) => picToken(m)) : t));
+    const picsOut = (v, remember = true) => mapTexts(v, (t) => (t.length > 2000 && t.includes('data:image/') ? t.replace(PIC_RE, (m) => picToken(m, remember)) : t));
     function picIdsIn(v) {
         const ids = new Set();
         eachText(v, (t) => { if (t.includes('remmin-pic:')) for (const m of t.matchAll(PIC_TOKEN_RE)) ids.add(m[1]); });
@@ -26947,7 +26948,150 @@ RemminStore.ready.then(async () => {
     }
 
     // Upload a .json file: replace everything, or add it to the notes you already have
+    const IMPORT_STREAM_BYTES = 64 * 1048576;
+
+    function importError(err) {
+        console.warn('Import failed:', err);
+        if (err && err.code === 'E2EE_DECRYPT') toast('Could not decrypt this export: wrong account key or changed file');
+        else if (err && ['E2EE_LARGE', 'IMPORT_VALUE_TOO_LARGE', 'IMPORT_NO_NOTES', 'IMPORT_DUPLICATE', 'IMPORT_WRITE', 'IMPORT_CHANGED'].includes(err.code)) toast(err.message);
+        else if (err && err.code === 'IMPORT_READ') toast('Could not read this file');
+        else toast('This is not a Remmin .json file');
+    }
+
+    async function finishImport(snap) {
+        flushEditor();
+        const count = `${snap.notes.length} note${snap.notes.length === 1 ? '' : 's'}` +
+            (snap.folders.length ? ` and ${snap.folders.length} folder${snap.folders.length === 1 ? '' : 's'}` : '');
+        const choice = await askDialog({
+            title: 'Import data',
+            message: `This file has ${count}. Add them to your notes, or replace everything you have now?`,
+            okLabel: 'Add to my notes',
+            altLabel: 'Replace all'
+        });
+        if (!choice) return;
+        const now = new Date().toISOString();
+        if (choice === 'alt') {
+            // replace: the notes/folders that are not in the file count as deleted (also for GitHub sync)
+            const keepNotes = new Set(snap.notes.map((n) => n.id));
+            const keepFolders = new Set(snap.folders.map((f) => f.id));
+            state.notes.forEach((n) => { if (!keepNotes.has(n.id)) { state.deleted.notes[n.id] = now; addToTrash(n); } });
+            state.folders.forEach((f) => { if (!keepFolders.has(f.id)) state.deleted.folders[f.id] = now; });
+            snap.notes.forEach((n) => { n.modifiedAt = now; delete state.deleted.notes[n.id]; });
+            snap.folders.forEach((f) => { f.modifiedAt = now; delete state.deleted.folders[f.id]; });
+            state.notes = snap.notes;
+            state.folders = snap.folders;
+        } else {
+            const merged = mergeSnapshots(localSnapshot(), { ...snap, deleted: { notes: {}, folders: {} } });
+            state.notes = merged.notes.map((n) => { n = fullNote.get(n) || n; migrateNote(n); return n; });
+            state.folders = merged.folders;
+        }
+        // no pass on this device yet: take the one from the file
+        state.trashGone = mergeGone(state.trashGone, snap.trashGone);
+        state.trash = mergeTrash(state.trash, snap.trash, state.trashGone, new Set(state.notes.map((n) => n.id)));
+        saveTrash(true);
+        if (snap.settings) {
+            const mine = syncedSettings();
+            if (!mine || timeOf(snap.settings.at) > timeOf(mine.at)) applySettings(snap.settings);
+        }
+        if (!privatePass && snap.privatePass) { privatePass = snap.privatePass; writeJSON(STORAGE.privatePass, privatePass); updatePassPanel(); }
+        if (!noteById(state.currentNoteId)) state.currentNoteId = sortedNotes(state.notes)[0]?.id || null;
+        state.currentFolderId = noteById(state.currentNoteId)?.folderId || null;
+        state.prefs.expandedFolders = ['__none', ...state.folders.map((f) => f.id)];
+        saveFolders();
+        saveNotes();
+        savePrefs();
+        renderTree();
+        renderEditor();
+        if (state.prefs.activeTab === 'calendar') renderCalendar();
+        toast(choice === 'alt' ? `Replaced with ${count}` : `Added ${count}`);
+    }
+
+    function largeImportProgress() {
+        const box = document.createElement('div');
+        box.className = 'start-busy';
+        box.innerHTML = '<div class="start-busy-box"><div><b>Importing large backup…</b></div><div>Keep this page open. The file is validated first, then imported in pieces.</div><div class="start-busy-step">Validate 0%</div></div>';
+        document.body.appendChild(box);
+        const step = box.querySelector('.start-busy-step');
+        let last = -1;
+        return {
+            update(read, total, label) {
+                const percent = total ? Math.min(100, Math.floor(read * 100 / total)) : 0;
+                const text = `${label} ${percent}%`;
+                if (text === last) return;
+                last = text;
+                step.textContent = text;
+            },
+            close() { box.remove(); }
+        };
+    }
+
+    async function flushImport() {
+        if (await RemminStore.flush()) return;
+        const err = new Error('The imported data could not be stored. Free some space and try again.');
+        err.code = 'IMPORT_WRITE';
+        throw err;
+    }
+
+    async function importLargeData(file) {
+        const progress = largeImportProgress();
+        const size = file.size, modified = file.lastModified;
+        const checkFile = () => {
+            if (file.size === size && file.lastModified === modified) return;
+            const err = new Error('The file changed while it was being imported. Close the sync client or use a local copy and try again.');
+            err.code = 'IMPORT_CHANGED';
+            throw err;
+        };
+        let snap;
+        try {
+            const stream = window.RemminImportStream;
+            // Validate the complete file before any note, picture or media write.
+            await stream.readRemminSnapshot(file, {
+                validateOnly: true,
+                onProgress: (read, total) => progress.update(read, total, 'Validate')
+            });
+            checkFile();
+            const data = await stream.readRemminSnapshot(file, {
+                // Do not retain every inline picture in picIdOf while streaming.
+                onNote: async (note) => {
+                    const out = picsOut(note, false);
+                    await flushImport();
+                    return out;
+                },
+                onTrash: async (item) => {
+                    if (item && item.note) item.note = picsOut(item.note, false);
+                    await flushImport();
+                    return item;
+                },
+                onMedia: async (id, text) => {
+                    if (!validMediaEntry(id, text)) return null;
+                    const meta = dataMeta(text);
+                    const have = state.media[id] || state.mediaGone[id];
+                    if (!have || have.length > text.length) takeMedia(id, storable(text), meta);
+                    await flushImport();
+                    return meta;
+                },
+                onProgress: (read, total) => progress.update(read, total, 'Import')
+            });
+            checkFile();
+            snap = normalizeSnapshot(data);
+        } catch (err) {
+            importError(err);
+            return;
+        } finally {
+            progress.close();
+        }
+        await finishImport(snap);
+    }
+
     function importData(file) {
+        if (file.size > IMPORT_STREAM_BYTES) {
+            if (!window.RemminImportStream) {
+                toast('The large-file importer could not be loaded. Reload Remmin and try again.');
+                return;
+            }
+            importLargeData(file).catch(importError);
+            return;
+        }
         const reader = new FileReader();
         reader.onerror = () => toast('Could not read this file');
         reader.onload = async () => {
@@ -26965,55 +27109,10 @@ RemminStore.ready.then(async () => {
                 }
                 snap = normalizeSnapshot(data);
             } catch (err) {
-                console.warn('Import failed:', err);
-                toast(err && err.code === 'E2EE_DECRYPT' ? 'Could not decrypt this export: wrong account key or changed file' : 'This is not a Remmin .json file');
+                importError(err);
                 return;
             }
-            flushEditor();
-            const count = `${snap.notes.length} note${snap.notes.length === 1 ? '' : 's'}` +
-                (snap.folders.length ? ` and ${snap.folders.length} folder${snap.folders.length === 1 ? '' : 's'}` : '');
-            const choice = await askDialog({
-                title: 'Import data',
-                message: `This file has ${count}. Add them to your notes, or replace everything you have now?`,
-                okLabel: 'Add to my notes',
-                altLabel: 'Replace all'
-            });
-            if (!choice) return;
-            const now = new Date().toISOString();
-            if (choice === 'alt') {
-                // replace: the notes/folders that are not in the file count as deleted (also for GitHub sync)
-                const keepNotes = new Set(snap.notes.map((n) => n.id));
-                const keepFolders = new Set(snap.folders.map((f) => f.id));
-                state.notes.forEach((n) => { if (!keepNotes.has(n.id)) { state.deleted.notes[n.id] = now; addToTrash(n); } });
-                state.folders.forEach((f) => { if (!keepFolders.has(f.id)) state.deleted.folders[f.id] = now; });
-                snap.notes.forEach((n) => { n.modifiedAt = now; delete state.deleted.notes[n.id]; });
-                snap.folders.forEach((f) => { f.modifiedAt = now; delete state.deleted.folders[f.id]; });
-                state.notes = snap.notes;
-                state.folders = snap.folders;
-            } else {
-                const merged = mergeSnapshots(localSnapshot(), { ...snap, deleted: { notes: {}, folders: {} } });
-                state.notes = merged.notes.map((n) => { n = fullNote.get(n) || n; migrateNote(n); return n; });
-                state.folders = merged.folders;
-            }
-            // no pass on this device yet: take the one from the file
-            state.trashGone = mergeGone(state.trashGone, snap.trashGone);
-            state.trash = mergeTrash(state.trash, snap.trash, state.trashGone, new Set(state.notes.map((n) => n.id)));
-            saveTrash(true);
-            if (snap.settings) {
-                const mine = syncedSettings();
-                if (!mine || timeOf(snap.settings.at) > timeOf(mine.at)) applySettings(snap.settings);
-            }
-            if (!privatePass && snap.privatePass) { privatePass = snap.privatePass; writeJSON(STORAGE.privatePass, privatePass); updatePassPanel(); }
-            if (!noteById(state.currentNoteId)) state.currentNoteId = sortedNotes(state.notes)[0]?.id || null;
-            state.currentFolderId = noteById(state.currentNoteId)?.folderId || null;
-            state.prefs.expandedFolders = ['__none', ...state.folders.map((f) => f.id)];
-            saveFolders();
-            saveNotes();
-            savePrefs();
-            renderTree();
-            renderEditor();
-            if (state.prefs.activeTab === 'calendar') renderCalendar();
-            toast(choice === 'alt' ? `Replaced with ${count}` : `Added ${count}`);
+            await finishImport(snap).catch(importError);
         };
         reader.readAsText(file);
     }

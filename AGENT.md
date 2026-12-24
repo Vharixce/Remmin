@@ -8,6 +8,8 @@ Plain HTML/CSS/JS — no build step, no npm. Open `index.html` to run.
 
 ### Key files
 - `app.js` — the entire application logic (~26k lines)
+- `import-stream.js` — chunked JSON reader for large plain backup imports; validates first,
+  then imports notes and media item by item (used above 64 MiB)
 - `index.html` — markup and settings UI
 - `style.css` — all styling
 - `i18n.js` — translations (8 languages)

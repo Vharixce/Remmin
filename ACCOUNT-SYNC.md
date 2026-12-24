@@ -72,10 +72,11 @@ node scripts/remmin-account-server.js
 ## Tests
 
 ```bash
-node --test scripts/remmin-account-server.test.js scripts/e2ee.test.js scripts/account-integration.test.js
+node --test scripts/remmin-account-server.test.js scripts/e2ee.test.js scripts/account-integration.test.js scripts/import-stream.test.js
 node --check app.js
 node --check account.js
 node --check e2ee.js
+node --check import-stream.js
 ```
 
 The integration test uses the real account client and backend with a test DOM and temporary data directory. It covers registration, recovery, encrypted upload/download, ETag reuse, export/import, wrong-account rejection, logout/login, offline disable/restart and legacy accounts without a key. Browser rendering and the full mobile/Electron matrix still require manual verification.

@@ -172,7 +172,9 @@
         if (settings.projection === 'axonometric') out.settings.projection = 'orthographic';
         else if (['perspective', 'orthographic'].includes(settings.projection)) out.settings.projection = settings.projection;
         if (['cubic', 'hex', 'triangles'].includes(settings.shape)) out.settings.shape = settings.shape;
-        if ([1.8, 2.7, 3.8].includes(Number(settings.characterSize))) out.settings.characterSize = Number(settings.characterSize);
+        const characterSize = Number(settings.characterSize);
+        if (characterSize === 3.8) out.settings.characterSize = 3.6;
+        else if ([1.8, 2.7, 3.6].includes(characterSize)) out.settings.characterSize = characterSize;
         if (['walk', 'flight'].includes(settings.moveMode)) out.settings.moveMode = settings.moveMode;
         out.settings.emit = !!settings.emit;
         if (raw.cells && typeof raw.cells === 'object' && !Array.isArray(raw.cells)) {
@@ -1352,7 +1354,7 @@
             if (!canUse() || typing(event.target) || document.querySelector('.modal.active')) return;
             const key = event.key.toLowerCase();
             const mod = event.ctrlKey || event.metaKey;
-            if (event.code === 'KeyQ' && !event.repeat && !mod && !event.altKey && !event.shiftKey) {
+            if ((event.code === 'KeyQ' || event.code === 'Tab') && !event.repeat && !mod && !event.altKey && !event.shiftKey) {
                 containKey(event);
                 setPaused(!paused);
                 return;
@@ -1431,7 +1433,6 @@
         }
         function applyCameraDrag(current, dx, dy) {
             if (cameraMode === 'orbit') {
-                if (current === press) return;
                 if (current.pan) {
                     const direction = camera.getWorldDirection(new THREE.Vector3());
                     const right = new THREE.Vector3().crossVectors(direction, camera.up).normalize();

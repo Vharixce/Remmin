@@ -67,7 +67,7 @@ I18N.add('nl', {
     "Collage": "Collage",
     "Draw": "Tekenen",
     "Draw & Design": "Tekenen & Ontwerpen",
-    "Controls: WASD Space Cntrl, Q for Pause, E for Light": "Controls: WASD Space Cntrl, Q for Pause, E for Light",
+    "Controls: WASD Space Cntrl, Q/Tab for Pause, E for Light": "Controls: WASD Space Cntrl, Q/Tab for Pause, E for Light",
     "Fullscreen": "Volledig scherm",
     "Exit fullscreen": "Volledig scherm afsluiten",
     "Fullscreen is unavailable in this browser.": "Volledig scherm is niet beschikbaar in deze browser.",

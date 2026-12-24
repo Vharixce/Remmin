@@ -444,7 +444,7 @@
                             <select class="folder-select grid-3d-select" id="grid3dCharacterSize" title="Character height in metres">
                                 <option value="1.8" selected>1.8 m</option>
                                 <option value="2.7">2.7 m</option>
-                                <option value="3.8">3.8 m</option>
+                                <option value="3.6">3.6 m</option>
                             </select>
                             <button class="tool-btn active" id="grid3dOrbit" type="button" title="Orbit the camera; drag to rotate, Shift+drag to pan, wheel to zoom">Orbit camera</button>
                             <button class="tool-btn" id="grid3dMoveMode" type="button" title="Enter Walk or Flight mode; click again to switch between them">Walk mode</button>
@@ -529,15 +529,15 @@
                         </div>
                         <div class="draw-container zoom-viewport" id="grid3dContainer" style="display:none;">
                             <canvas id="grid3dCanvas" width="800" height="600" tabindex="0" aria-label="3D grid world"></canvas>
-                            <div class="grid-3d-controls" id="grid3dControls">Controls: WASD Space Cntrl, Q for Pause, E for Light</div>
+                            <div class="grid-3d-controls" id="grid3dControls">Controls: WASD Space Cntrl, Q/Tab for Pause, E for Light</div>
                             <div class="grid-3d-crosshair" id="grid3dCrosshair" aria-hidden="true" hidden></div>
                             <div class="grid-3d-status" id="grid3dStatus" aria-live="polite">3D view is loading…</div>
                             <button class="tool-btn grid-3d-fullscreen-button grid-3d-fullscreen-toggle" id="grid3dFullscreen" type="button" aria-pressed="false" title="Fullscreen">Fullscreen</button>
-                            <div class="grid-3d-pause" id="grid3dPause" role="dialog" aria-modal="false" aria-label="Simulation Paused. Press Q to unpause." hidden>
+                            <div class="grid-3d-pause" id="grid3dPause" role="dialog" aria-modal="false" aria-label="Simulation Paused. Press Q or Tab to unpause." hidden>
                                 <div class="grid-3d-pause-message">
                                     <strong>Simulation Paused</strong>
                                     <div class="grid-3d-pause-actions">
-                                        <button class="tool-btn" id="grid3dResume" type="button">Press Q to unpause</button>
+                                        <button class="tool-btn" id="grid3dResume" type="button">Press Q or Tab to unpause</button>
                                         <button class="tool-btn grid-3d-fullscreen-toggle" id="grid3dMenuFullscreen" type="button" aria-pressed="false" title="Fullscreen">Fullscreen</button>
                                     </div>
                                     <div class="grid-3d-menu-controls" id="grid3dMenuControls"></div>

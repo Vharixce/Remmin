@@ -67,7 +67,7 @@ I18N.add('ja', {
     "Collage": "コラージュ",
     "Draw": "お絵かき",
     "Draw & Design": "お絵かきとデザイン",
-    "Controls: WASD Space Cntrl, Q for Pause, E for Light": "Controls: WASD Space Cntrl, Q for Pause, E for Light",
+    "Controls: WASD Space Cntrl, Q/Tab for Pause, E for Light": "Controls: WASD Space Cntrl, Q/Tab for Pause, E for Light",
     "Fullscreen": "全画面",
     "Exit fullscreen": "全画面を終了",
     "Fullscreen is unavailable in this browser.": "このブラウザーでは全画面を利用できません。",

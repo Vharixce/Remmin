@@ -67,7 +67,7 @@ I18N.add('zh', {
     "Collage": "拼贴",
     "Draw": "绘图",
     "Draw & Design": "绘图与设计",
-    "Controls: WASD Space Cntrl, Q for Pause, E for Light": "Controls: WASD Space Cntrl, Q for Pause, E for Light",
+    "Controls: WASD Space Cntrl, Q/Tab for Pause, E for Light": "Controls: WASD Space Cntrl, Q/Tab for Pause, E for Light",
     "Fullscreen": "全屏",
     "Exit fullscreen": "退出全屏",
     "Fullscreen is unavailable in this browser.": "此浏览器不支持全屏。",

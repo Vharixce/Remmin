@@ -67,7 +67,7 @@ I18N.add('ko', {
     "Collage": "콜라주",
     "Draw": "그리기",
     "Draw & Design": "그리기 및 디자인",
-    "Controls: WASD Space Cntrl, Q for Pause, E for Light": "Controls: WASD Space Cntrl, Q for Pause, E for Light",
+    "Controls: WASD Space Cntrl, Q/Tab for Pause, E for Light": "Controls: WASD Space Cntrl, Q/Tab for Pause, E for Light",
     "Fullscreen": "전체 화면",
     "Exit fullscreen": "전체 화면 종료",
     "Fullscreen is unavailable in this browser.": "이 브라우저에서는 전체 화면을 사용할 수 없습니다.",

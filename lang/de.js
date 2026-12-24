@@ -67,7 +67,7 @@ I18N.add('de', {
     "Collage": "Collage",
     "Draw": "Zeichnen",
     "Draw & Design": "Zeichnen & Design",
-    "Controls: WASD Space Cntrl, Q for Pause, E for Light": "Controls: WASD Space Cntrl, Q for Pause, E for Light",
+    "Controls: WASD Space Cntrl, Q/Tab for Pause, E for Light": "Controls: WASD Space Cntrl, Q/Tab for Pause, E for Light",
     "Fullscreen": "Vollbild",
     "Exit fullscreen": "Vollbild beenden",
     "Fullscreen is unavailable in this browser.": "Vollbild ist in diesem Browser nicht verfügbar.",

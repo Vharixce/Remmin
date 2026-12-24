@@ -14407,7 +14407,7 @@ RemminStore.ready.then(async () => {
         $('zoomHint').textContent = mode === 'collage'
             ? 'Ctrl + scroll to zoom · Shift + scroll to move sideways · drag with the middle mouse button (or hold Space) to move · double-click to add a sticky note · ✎ (P) draws on the board, ⌫ (E) erases lines · pinch with two fingers on a phone'
             : mode === 'grid3d'
-            ? 'Hold MB1 to place · hold MB2 to remove · Walk/Flight: MB1/MB2 dragging also looks around, WASD moves, Space and Ctrl change height · Orbit: MB1/MB2 dragging keeps the camera still · Shift+drag or middle-drag moves only the camera · wheel to zoom · E or Alt+MB1 toggles light on the targeted block · Esc releases the mouse · Q pauses/resumes · while paused, scroll normally or hold MB1+MB2 and drag to move the camera'
+            ? 'Hold MB1 to place · hold MB2 to remove · MB1/MB2 dragging moves the camera · Walk/Flight: WASD moves, Space and Ctrl change height · Shift+drag or middle-drag moves only the camera · wheel to zoom · E or Alt+MB1 toggles light on the targeted block · Esc releases the mouse · Q or Tab pauses/resumes · while paused, scroll normally or hold MB1+MB2 and drag to move the camera'
             : mode === 'draw' || mode === 'grid'
             ? 'Ctrl + scroll to zoom · Shift + scroll to move sideways · drag with the middle mouse button, ✋ or hold Space to move · two fingers on a phone to move and zoom · ⛶ shows everything'
             : 'Pinch with two fingers to zoom and move · on a computer: Ctrl + scroll to zoom, Shift + scroll to move sideways, middle mouse button to move';

@@ -8,6 +8,8 @@ const { installDisplayCapture } = require('./display-capture');
 const QUIT_SHORTCUT = 'CommandOrControl+Shift+Q';
 let mainWindow = null, shortcutLock = null, gridLock = false, quitRegistered = false;
 let kiosk = process.argv.includes('--kiosk');
+// Packaged site files live in web/; development loads them from the repository root.
+const WEB_ROOT = app.isPackaged ? path.join(__dirname, 'web') : path.join(__dirname, '..');
 
 function unregisterQuitShortcut() {
     if (!quitRegistered) return;
@@ -75,7 +77,7 @@ function createWindow() {
         if (isMainFrame && !isInPlace) releaseGridLock();
     });
     browserWindow.webContents.on('render-process-gone', releaseGridLock);
-    browserWindow.loadFile(path.join(__dirname, '..', 'index.html'));
+    browserWindow.loadFile(path.join(WEB_ROOT, 'index.html'));
     if (kiosk) browserWindow.setKiosk(true);
     syncQuitShortcut();
 }

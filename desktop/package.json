@@ -2,16 +2,79 @@
   "name": "remmin-desktop",
   "version": "1.0.0",
   "private": true,
+  "author": "Vharixce",
   "description": "Optional Electron shell for Remmin with focused 3D Grid shortcut locking",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "kiosk": "electron . --kiosk"
+    "kiosk": "electron . --kiosk",
+    "build:win": "electron-builder --win nsis --x64 --publish never"
   },
   "engines": {
     "node": ">=22.12.0"
   },
   "devDependencies": {
-    "electron": "45.8.2"
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "app.remmin.desktop",
+    "productName": "Remmin",
+    "artifactName": "Remmin-Setup-${version}.${ext}",
+    "asar": false,
+    "npmRebuild": false,
+    "files": [
+      "main.js",
+      "preload.js",
+      "lock.js",
+      "display-capture.js",
+      "package.json",
+      {
+        "from": "..",
+        "to": "web",
+        "filter": [
+          "account.js",
+          "app.js",
+          "colorwheel.svg",
+          "colours.png",
+          "colours.svg",
+          "e2ee-worker.js",
+          "e2ee.js",
+          "email_icon.svg",
+          "for apk.png",
+          "grid3d.js",
+          "i18n.js",
+          "import-stream.js",
+          "index.html",
+          "lame.min.js",
+          "piper-tts.js",
+          "remmin_logo.png",
+          "remmin_logo.svg",
+          "style.css",
+          "emoji/**/*",
+          "hubs_icons/**/*",
+          "lang/**/*",
+          "vendor/**/*"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "build/remmin-icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Remmin",
+      "runAfterFinish": true
+    }
   }
 }

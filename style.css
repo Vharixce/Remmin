@@ -1542,10 +1542,10 @@ input[type="color"] {
 .voice-rec-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .voice-timer { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .voice-status { font-size: 12px; color: var(--text-dim); }
-/* where a recording takes its sound from: microphone, device audio or both (voice notes and Transcribe) */
-.rec-source-row[hidden], .rec-source-hint[hidden], .rec-source[hidden] { display: none; }
-.rec-source { background: var(--panel); border: 1px solid var(--border); color: var(--text); padding: 6px 8px; border-radius: 6px; font: inherit; font-size: 13px; color-scheme: dark; cursor: pointer; }
-.rec-source:disabled { opacity: .6; cursor: default; }
+/* where a recording takes its picture and sound from (voice notes, Transcribe and video) */
+.rec-source-row[hidden], .cam-video-source-row[hidden], .rec-source-hint[hidden], .rec-source[hidden] { display: none; }
+.rec-source, .cam-video-source { background: var(--panel); border: 1px solid var(--border); color: var(--text); padding: 6px 8px; border-radius: 6px; font: inherit; font-size: 13px; color-scheme: dark; cursor: pointer; }
+.rec-source:disabled, .cam-video-source:disabled { opacity: .6; cursor: default; }
 .rec-source-hint { font-size: 12px; line-height: 1.45; color: var(--text-dim); background: rgba(255, 255, 255, .04); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; }
 .voice-level { height: 5px; background: var(--card); border-radius: 3px; overflow: hidden; }
 .voice-level-bar { height: 100%; width: 100%; background: #22c55e; transform: scaleX(0); transform-origin: 0 50%; } /* (moved by smoothBar) */
@@ -1556,6 +1556,7 @@ input[type="color"] {
 .cam-view video { width: 100%; height: 100%; object-fit: contain; display: block; }
 .cam-view video[hidden] { display: none; }
 #camLive { transform: scaleX(-1); } /* like a mirror while filming; the saved video is not mirrored */
+#camLive.is-screen { transform: none; }
 .voice-upload { margin-right: auto; }
 .voice-handle {
     cursor: grab; color: var(--text-dim); font-size: 14px; line-height: 1;

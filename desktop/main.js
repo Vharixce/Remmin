@@ -1,8 +1,9 @@
 'use strict';
 
 const path = require('path');
-const { app, BrowserWindow, Menu, globalShortcut, ipcMain } = require('electron');
+const { app, BrowserWindow, Menu, globalShortcut, ipcMain, desktopCapturer, dialog, session } = require('electron');
 const { createShortcutLock } = require('./lock');
+const { installDisplayCapture } = require('./display-capture');
 
 const QUIT_SHORTCUT = 'CommandOrControl+Shift+Q';
 let mainWindow = null, shortcutLock = null, gridLock = false, quitRegistered = false;
@@ -86,6 +87,12 @@ ipcMain.on('grid-lock-changed', (event, value) => {
 });
 
 app.whenReady().then(() => {
+    installDisplayCapture({
+        session: session.defaultSession,
+        desktopCapturer,
+        dialog,
+        getWindow: () => mainWindow
+    });
     Menu.setApplicationMenu(null);
     if (kiosk && !registerQuitShortcut()) {
         console.error('Kiosk mode needs its quit shortcut; starting in a normal window instead');

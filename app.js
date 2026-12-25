@@ -4539,7 +4539,7 @@ RemminStore.ready.then(async () => {
             const phone = isPhoneLike();
             const videoItems = [
                 { label: 'Film a video', icon: '📹', run: go((at) => {
-                    // a phone: its camera opens right away · a PC: the webcam window
+                    // a phone: its camera app opens right away · a PC: the camera/screen recorder
                     if (phone || !canFilmHere()) { pickFiles('video/*', false, 'environment').then((f) => vids(f, at, 'Video')); return; }
                     openCamModal({ label: to.camLabel || 'Add', save: (file) => to.videos([file], at), upload: () => pickFiles('video/*').then((f) => vids(f, at)) });
                 }) },
@@ -9451,23 +9451,23 @@ RemminStore.ready.then(async () => {
         }[stateName] || '';
     }
 
-    /* ---- where a recording takes its sound from (voice notes and Transcribe) ----
+    /* ---- where a recording takes its sound from (voice notes, Transcribe and video) ----
      *   mic: 🎤 the microphone · device: 🔊 what this device plays (a video, a call, music…) · both: the two mixed
      * The device sound comes from the browser's "share" window: pick a tab or the entire screen and switch on
-     * "Also share tab audio" / "Also share system audio" (only the sound is used). Only on a computer. */
+     * "Also share tab audio" / "Also share system audio". Voice notes discard the picture; video can keep it. */
     const REC_SOURCES = [['mic', '🎤 Microphone'], ['device', '🔊 Device audio'], ['both', '🎤+🔊 Microphone + device audio']];
     const canDeviceAudio = () => !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) && !isPhoneLike();
-    // Firefox does not know the Chromium-only share options below, and its share window shows the “Also share
-    // audio” checkbox only for a tab or the entire screen — never for a single window. Ask plainly there and
-    // explain the difference in the hint and the error toast.
+    // Firefox does not know the Chromium-only share options below. Its audio support also depends on the
+    // selected surface and the operating system; a page cannot enable system audio without the user's consent.
     const isFirefoxUA = () => /firefox/i.test(navigator.userAgent);
+    const isDesktopApp = () => !!window.remminDesktop;
     const recSource = () => (canDeviceAudio() && (state.prefs.recSource === 'device' || state.prefs.recSource === 'both') ? state.prefs.recSource : 'mic');
     function setRecSource(v) {
         state.prefs.recSource = v === 'device' || v === 'both' ? v : 'mic';
         savePrefs(); // (this device only: a phone has no device audio)
         syncRecSourceUi();
     }
-    // the choice in the voice note window and in Transcribe (hidden where only the microphone can be used)
+    // the choice in the voice note, Transcribe and video windows (hidden where only the microphone can be used)
     function syncRecSourceUi() {
         document.querySelectorAll('.rec-source').forEach((sel) => {
             if (!sel.options.length) sel.innerHTML = REC_SOURCES.map(([v, label]) => `<option value="${v}">${escapeHtml(I18N.tr(label))}</option>`).join('');
@@ -9478,71 +9478,124 @@ RemminStore.ready.then(async () => {
         const hint = $('voiceSourceHint');
         if (hint) {
             hint.hidden = recSource() === 'mic';
-            hint.textContent = isFirefoxUA()
-                ? 'Firefox: when you press ●, choose “Entire screen” or a tab in the share window — only then the “Also share audio” checkbox appears (a single window cannot share its sound in Firefox). Tick that box; only the sound is recorded. Tip: use headphones when you record the microphone too.'
-                : 'When you press ●, choose a tab or the entire screen and switch on “Also share … audio”. Only the sound is recorded. Tip: use headphones when you record the microphone too.';
+            hint.textContent = isDesktopApp()
+                ? 'When you press ●, Remmin Desktop asks which screen to share. PC audio is included when your operating system supports loopback capture. Only the sound is recorded. Tip: use headphones when you record the microphone too.'
+                : isFirefoxUA()
+                    ? 'Firefox: choose “Entire screen” or a tab and tick “Also share audio” before pressing Share — selecting a screen alone is not enough. If no audio arrives, this Firefox/OS combination may not support system audio; use Remmin Desktop or Chrome/Edge. Only the sound is recorded. Tip: use headphones when you record the microphone too.'
+                    : 'When you press ●, choose a tab or the entire screen and switch on “Also share … audio” before pressing Share. Selecting a screen alone does not include its sound. Only the sound is recorded. Tip: use headphones when you record the microphone too.';
         }
     }
     const recStreamStops = new WeakMap(); // a mixed stream → lets go of everything behind it
-    // a stream to record from (as chosen); the error has a name: NotAllowedError (microphone), DeviceDenied, NoDeviceAudio
-    async function openRecStream(micOpts) {
-        const src = recSource();
-        if (src === 'mic') return navigator.mediaDevices.getUserMedia({ audio: micOpts });
-        let shared;
+    async function openDisplayRecStream(withAudio) {
+        const firefox = isFirefoxUA();
+        const constraints = {
+            video: true, // browsers only share sound together with a picture
+            audio: withAudio ? (firefox ? true : { echoCancellation: false, noiseSuppression: false, autoGainControl: false }) : false
+        };
+        if (withAudio && !firefox) Object.assign(constraints, {
+            systemAudio: 'include', windowAudio: 'system', selfBrowserSurface: 'include', surfaceSwitching: 'exclude'
+        });
         try {
-            shared = await navigator.mediaDevices.getDisplayMedia(isFirefoxUA() ? {
-                video: true, // (browsers only share sound together with a picture; the picture is let go right away)
-                audio: true // (plain: Firefox ignores the Chromium-only options and constraint objects)
-            } : {
-                video: true,
-                audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-                systemAudio: 'include', windowAudio: 'system', selfBrowserSurface: 'include', surfaceSwitching: 'exclude'
-            });
+            return await navigator.mediaDevices.getDisplayMedia(constraints);
         } catch (err) {
             const e = new Error('device'); e.name = err && err.name === 'NotAllowedError' ? 'DeviceDenied' : 'DeviceFailed'; throw e;
         }
-        const sound = shared.getAudioTracks();
-        if (!sound.length) { shared.getTracks().forEach((t) => t.stop()); const e = new Error('no sound'); e.name = 'NoDeviceAudio'; throw e; }
-        shared.getVideoTracks().forEach((t) => t.stop());
-        let mic = null;
-        if (src === 'both') {
-            try { mic = await navigator.mediaDevices.getUserMedia({ audio: micOpts }); } catch (err) { sound.forEach((t) => t.stop()); throw err; }
+    }
+    // A stream to record from. videoMode is 'none' (voice/Transcribe), 'camera' or 'screen'.
+    // Errors are named NotAllowedError (microphone/camera), DeviceDenied, DeviceFailed or NoDeviceAudio.
+    async function openRecStream(micOpts, videoMode = 'none') {
+        const src = recSource();
+        const device = src === 'device' || src === 'both';
+        const useMic = src === 'mic' || src === 'both';
+        let shared = null, camera = null, mic = null;
+        const inputs = () => [shared, camera, mic].filter(Boolean);
+        const stopInputs = () => inputs().forEach((s) => s.getTracks().forEach((t) => t.stop()));
+        try {
+            // Ask for display capture first: getDisplayMedia needs the click's transient user activation.
+            if (videoMode === 'screen' || device) {
+                shared = await openDisplayRecStream(device);
+                if (device && !shared.getAudioTracks().length) {
+                    const e = new Error('no sound'); e.name = 'NoDeviceAudio'; throw e;
+                }
+            }
+            if (videoMode === 'camera') {
+                const video = { width: { ideal: 1280 }, height: { ideal: 720 } };
+                try {
+                    camera = await navigator.mediaDevices.getUserMedia({ video, audio: useMic ? micOpts : false });
+                } catch (err) {
+                    // No microphone: keep filming without sound, as the webcam recorder always did.
+                    if (!useMic || !err || err.name !== 'NotFoundError') throw err;
+                    camera = await navigator.mediaDevices.getUserMedia({ video });
+                }
+            } else if (useMic) {
+                mic = await navigator.mediaDevices.getUserMedia({ audio: micOpts });
+            }
+        } catch (err) {
+            stopInputs();
+            throw err;
         }
-        // the sound (and the microphone) mixed into one stream
-        const actx = new (window.AudioContext || window.webkitAudioContext)();
-        try { await actx.resume(); } catch (_) { /* it starts by itself */ }
-        const dest = actx.createMediaStreamDestination();
-        actx.createMediaStreamSource(new MediaStream(sound)).connect(dest);
-        if (mic) actx.createMediaStreamSource(mic).connect(dest);
-        const out = dest.stream, all = [...sound, ...(mic ? mic.getTracks() : [])];
-        recStreamStops.set(out, () => { all.forEach((t) => t.stop()); actx.close().catch(() => {}); });
-        // "Stop sharing" in the browser, or the microphone went away: the recording's own track ends too
-        let ended = false;
-        all.forEach((t) => t.addEventListener('ended', () => {
-            if (ended) return;
-            ended = true;
-            out.getTracks().forEach((o) => o.dispatchEvent(new Event('ended')));
-        }));
-        return out;
+        // These combinations already have exactly the requested tracks and need no audio mixer.
+        if (videoMode === 'none' && src === 'mic') return mic;
+        if (videoMode === 'camera' && src === 'mic') return camera;
+        if (videoMode === 'screen' && src === 'device') return shared;
+
+        let actx = null;
+        try {
+            // Mix device sound and/or the microphone, retaining camera or screen video when requested.
+            actx = new (window.AudioContext || window.webkitAudioContext)();
+            try { await actx.resume(); } catch (_) { /* it starts by itself */ }
+            const dest = actx.createMediaStreamDestination();
+            const sound = device ? shared.getAudioTracks() : [];
+            const micTracks = camera ? camera.getAudioTracks() : (mic ? mic.getAudioTracks() : []);
+            if (sound.length) actx.createMediaStreamSource(new MediaStream(sound)).connect(dest);
+            if (micTracks.length) actx.createMediaStreamSource(new MediaStream(micTracks)).connect(dest);
+            const videoTracks = videoMode === 'camera' ? camera.getVideoTracks() : videoMode === 'screen' ? shared.getVideoTracks() : [];
+            const out = new MediaStream([...videoTracks, ...dest.stream.getAudioTracks()]);
+            const all = [...new Set(inputs().flatMap((s) => s.getTracks()))];
+            recStreamStops.set(out, () => {
+                [...new Set([...out.getTracks(), ...all])].forEach((t) => t.stop());
+                actx.close().catch(() => {});
+            });
+            // An audio-only or camera recording does not keep the display picture alive unnecessarily.
+            if (shared && videoMode !== 'screen') shared.getVideoTracks().forEach((t) => t.stop());
+            // "Stop sharing" in the browser, or an input went away: the recording's own tracks end too.
+            let ended = false;
+            all.forEach((t) => t.addEventListener('ended', () => {
+                if (ended) return;
+                ended = true;
+                out.getTracks().forEach((o) => o.dispatchEvent(new Event('ended')));
+            }));
+            return out;
+        } catch (err) {
+            stopInputs();
+            if (actx) actx.close().catch(() => {});
+            throw err;
+        }
     }
     function stopRecStream(stream) {
         if (!stream) return;
-        stream.getTracks().forEach((t) => t.stop());
         const more = recStreamStops.get(stream);
-        if (more) { recStreamStops.delete(stream); more(); }
+        if (more) { recStreamStops.delete(stream); more(); return; }
+        stream.getTracks().forEach((t) => t.stop());
     }
     // what went wrong, for a toast
     function recStreamError(err) {
         const n = err && err.name;
-        if (n === 'NoDeviceAudio') return isFirefoxUA()
-            ? 'No sound was shared. In Firefox the “Also share audio” checkbox only appears when you choose “Entire screen” or a tab — not for a single window. Pick one of those, tick the box and try again'
-            : 'No sound was shared: choose a tab or the entire screen and switch on “Also share … audio”';
+        if (n === 'NoDeviceAudio') return isDesktopApp()
+            ? 'No PC audio was returned. Check your operating system’s screen-recording and audio permissions; this system may not support loopback audio'
+            : isFirefoxUA()
+                ? 'Firefox returned no PC audio. Choose “Entire screen” or a tab and tick “Also share audio” before pressing Share. If the box is missing or this still fails, use Remmin Desktop or Chrome/Edge; this Firefox/OS combination may not support system audio'
+                : 'No sound was shared. Choose a tab or the entire screen and switch on “Also share … audio” before pressing Share — selecting a screen alone does not include audio';
         if (n === 'DeviceDenied') return 'Sharing the device audio was cancelled';
         if (n === 'DeviceFailed') return 'Could not record the device audio in this browser';
         if (n === 'NotAllowedError') return 'No access to the microphone: allow it in your browser settings';
         return 'Could not start the recording';
     }
-    document.addEventListener('change', (e) => { if (e.target.classList && e.target.classList.contains('rec-source')) setRecSource(e.target.value); });
+    document.addEventListener('change', (e) => {
+        if (!e.target.classList || !e.target.classList.contains('rec-source')) return;
+        setRecSource(e.target.value);
+        if (e.target.id === 'camSource') camRecSourceChanged();
+    });
 
     function releaseVoiceStream() {
         cancelAnimationFrame(voice.levelRaf);
@@ -15446,30 +15499,52 @@ RemminStore.ready.then(async () => {
     $('pasteTextClose').addEventListener('click', closePasteText);
     $('pasteTextBackdrop').addEventListener('click', closePasteText);
 
-    /* ---- 📹 film a video with the webcam (on a PC; a phone uses its own camera app) for + Add → Video → Film a video ----
+    /* ---- 📹 record a webcam or screen video (on a PC; a phone uses its own camera app) ----
      * openCamModal({ label, save(file), upload() }): label = the save button, save gets the video as a file */
-    const cam = { stream: null, recorder: null, chunks: [], bytes: 0, startedAt: 0, timer: null, blob: null, url: '', opts: null };
+    const cam = { stream: null, recorder: null, chunks: [], bytes: 0, startedAt: 0, timer: null, blob: null, url: '', opts: null, gen: 0 };
     const CAM_MAX_SECONDS = 600;
+    const camVideoSource = () => (canDeviceAudio() && state.prefs.camVideoSource === 'screen' ? 'screen' : 'camera');
     function pickCamMime() {
         if (!window.MediaRecorder || !MediaRecorder.isTypeSupported) return '';
         return ['video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
             .find((t) => MediaRecorder.isTypeSupported(t)) || '';
     }
+    function camSyncSourceUi() {
+        const select = $('camVideoSource'), screen = camVideoSource() === 'screen';
+        select.value = screen ? 'screen' : 'camera';
+        const screenOption = [...select.options].find((o) => o.value === 'screen');
+        if (screenOption) screenOption.disabled = !canDeviceAudio();
+        select.closest('.plan-row').hidden = !canDeviceAudio();
+        $('camLive').classList.toggle('is-screen', screen);
+        const hint = $('camSourceHint');
+        hint.hidden = recSource() === 'mic';
+        if (isDesktopApp()) hint.textContent = screen
+            ? 'Remmin Desktop asks which screen to record. PC audio is included when your operating system supports loopback capture. Tip: use headphones when you record the microphone too.'
+            : 'Remmin Desktop first asks for a screen to supply PC audio; your camera remains the video. PC audio is included when your operating system supports it. Tip: use headphones when you record the microphone too.';
+        else if (isFirefoxUA()) hint.textContent = screen
+            ? 'Firefox: choose “Entire screen” and tick “Also share audio” before pressing Share — selecting a screen alone is not enough. If no audio arrives, use Remmin Desktop or Chrome/Edge. Tip: use headphones when you record the microphone too.'
+            : 'Firefox: the screen-share prompt supplies only the PC audio; your camera remains the video. Choose “Entire screen” or a tab and tick “Also share audio”. If no audio arrives, use Remmin Desktop or Chrome/Edge. Tip: use headphones when you record the microphone too.';
+        else hint.textContent = screen
+            ? 'Choose the screen you want to record and switch on “Also share … audio” before pressing Share. Tip: use headphones when you record the microphone too.'
+            : 'The screen-share prompt supplies only the PC audio; your camera remains the video. Choose a tab or the entire screen and switch on “Also share … audio”. Tip: use headphones when you record the microphone too.';
+    }
     function camUi(st) {
         const rec = $('camRecBtn');
         rec.classList.toggle('recording', st === 'recording');
         rec.textContent = st === 'recording' ? '■' : '●';
-        rec.title = st === 'recording' ? 'Stop filming' : 'Start filming';
+        rec.title = st === 'recording' ? 'Stop recording' : 'Start recording';
         rec.disabled = st === 'starting' || st === 'denied';
+        $('camVideoSource').disabled = st === 'starting' || st === 'recording';
+        $('camSource').disabled = st === 'starting' || st === 'recording';
         $('camSave').disabled = st !== 'ready';
         $('camLive').hidden = st === 'ready';
         $('camPreview').hidden = st !== 'ready';
         $('camStatus').textContent = {
-            starting: 'Starting the camera…',
-            idle: 'Press the red button to start filming',
-            recording: 'Filming… press ■ to stop',
-            ready: 'Watch it back, give it a name and press Save. Press ● to film again.',
-            denied: 'No access to the camera. Allow it in your browser settings, or upload a video file.'
+            starting: recSource() === 'mic' && camVideoSource() === 'camera' ? 'Starting the camera…' : 'Choose what to share…',
+            idle: 'Press the red button to start recording',
+            recording: 'Recording… press ■ to stop',
+            ready: 'Watch it back, give it a name and press Save. Press ● to record again.',
+            denied: 'No access to the camera or microphone. Allow it in your browser settings, or upload a video file.'
         }[st] || '';
     }
     function camForgetTake() {
@@ -15481,6 +15556,7 @@ RemminStore.ready.then(async () => {
         cam.blob = null;
     }
     function camReset() {
+        cam.gen++;
         clearInterval(cam.timer);
         if (cam.recorder && cam.recorder.state !== 'inactive') {
             cam.recorder.ondataavailable = null;
@@ -15490,34 +15566,53 @@ RemminStore.ready.then(async () => {
         cam.recorder = null;
         cam.chunks = [];
         cam.bytes = 0;
-        if (cam.stream) cam.stream.getTracks().forEach((t) => t.stop());
+        if (cam.stream) stopRecStream(cam.stream);
         cam.stream = null;
         $('camLive').srcObject = null;
         camForgetTake();
         $('camTimer').textContent = '0:00';
     }
     async function camStartPreview() {
+        const gen = ++cam.gen, mode = camVideoSource();
+        camSyncSourceUi();
         camUi('starting');
         let stream = null;
         try {
-            stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 } }, audio: { echoCancellation: true, noiseSuppression: true } });
+            stream = await openRecStream({ echoCancellation: true, noiseSuppression: true }, mode);
         } catch (err) {
-            // no microphone: film without sound
-            if (err && err.name === 'NotFoundError') { try { stream = await navigator.mediaDevices.getUserMedia({ video: true }); } catch (_) { /* below */ } }
+            if (gen !== cam.gen) return;
+            if (err && err.name === 'NotAllowedError') { camUi('denied'); return; }
+            camUi('idle');
+            if (!err || err.name !== 'DeviceDenied') toast(recStreamError(err));
+            return;
         }
-        if (!$('camModal').classList.contains('active')) { if (stream) stream.getTracks().forEach((t) => t.stop()); return; }
-        if (!stream) { camUi('denied'); return; }
+        if (gen !== cam.gen || mode !== camVideoSource() || !$('camModal').classList.contains('active')) {
+            stopRecStream(stream);
+            return;
+        }
         cam.stream = stream;
         $('camLive').srcObject = stream;
+        const ended = () => {
+            if (cam.stream !== stream) return;
+            if (cam.recorder && cam.recorder.state === 'recording') { camStop(); return; }
+            if (!stream.getVideoTracks().some((t) => t.readyState === 'live')) { camReset(); camUi('idle'); }
+        };
+        stream.getTracks().forEach((t) => t.addEventListener('ended', ended));
         camUi('idle');
+    }
+    function camRecSourceChanged() {
+        if (!$('camModal').classList.contains('active') || (cam.recorder && cam.recorder.state === 'recording')) return;
+        camReset();
+        camStartPreview();
     }
     function camStop() {
         clearInterval(cam.timer);
         if (cam.recorder && cam.recorder.state !== 'inactive') cam.recorder.stop();
     }
     function camRecord() {
-        if (!cam.stream) { camStartPreview(); return; }
-        camForgetTake(); // filming again: the last take is gone
+        const live = cam.stream && cam.stream.getVideoTracks().some((t) => t.readyState === 'live');
+        if (!live) { camReset(); camStartPreview(); return; }
+        camForgetTake(); // recording again: the last take is gone
         const mime = pickCamMime();
         let rec;
         try { rec = new MediaRecorder(cam.stream, { ...(mime ? { mimeType: mime } : {}), videoBitsPerSecond: 2500000, audioBitsPerSecond: 96000 }); } catch (_) { rec = new MediaRecorder(cam.stream); }
@@ -15551,10 +15646,19 @@ RemminStore.ready.then(async () => {
         cam.opts = opts;
         $('camSave').textContent = opts.label || 'Add';
         $('camName').value = `${I18N.tr('Video')} ${fileStamp()}`;
+        syncRecSourceUi();
+        camSyncSourceUi();
         openModal('camModal');
         camStartPreview();
     }
     const closeCamModal = () => { camReset(); $('camModal').classList.remove('active'); };
+    $('camVideoSource').addEventListener('change', () => {
+        if (cam.recorder && cam.recorder.state === 'recording') { camSyncSourceUi(); return; }
+        state.prefs.camVideoSource = $('camVideoSource').value === 'screen' ? 'screen' : 'camera';
+        savePrefs();
+        camReset();
+        camStartPreview();
+    });
     $('camRecBtn').addEventListener('click', () => { if (cam.recorder && cam.recorder.state === 'recording') camStop(); else camRecord(); });
     $('camSave').addEventListener('click', () => {
         if (!cam.blob || !cam.opts) return;

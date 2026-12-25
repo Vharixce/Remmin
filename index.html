@@ -853,7 +853,7 @@
         </div>
     </div>
 
-    <!-- Film a video (webcam) for the Workspace -->
+    <!-- Record a camera or screen video -->
     <div class="modal" id="camModal">
         <div class="modal-backdrop" id="camBackdrop"></div>
         <div class="modal-content voice-modal cam-modal">
@@ -861,12 +861,24 @@
                 <div>Film a video</div>
                 <button class="icon-btn" id="camClose" title="Close">&times;</button>
             </div>
+            <div class="plan-row cam-video-source-row">
+                <label for="camVideoSource">Video source</label>
+                <select class="cam-video-source" id="camVideoSource" title="Record the camera or your screen">
+                    <option value="camera">Camera</option>
+                    <option value="screen">Screen</option>
+                </select>
+            </div>
+            <div class="plan-row rec-source-row" hidden>
+                <label for="camSource">Audio</label>
+                <select class="rec-source" id="camSource" title="Record the microphone, PC audio, or both"></select>
+            </div>
+            <div class="rec-source-hint" id="camSourceHint" hidden>Choose the screen you want to record and switch on “Also share … audio” before pressing Share.</div>
             <div class="cam-view">
                 <video id="camLive" autoplay muted playsinline></video>
                 <video id="camPreview" controls playsinline hidden></video>
             </div>
             <div class="voice-recorder">
-                <button class="voice-rec-btn" id="camRecBtn" type="button" title="Start filming">●</button>
+                <button class="voice-rec-btn" id="camRecBtn" type="button" title="Start recording">●</button>
                 <div class="voice-rec-info">
                     <div class="voice-timer" id="camTimer">0:00</div>
                     <div class="voice-status" id="camStatus"></div>

@@ -69,6 +69,12 @@ Plain HTML/CSS/JS — no build step, no npm. Open `index.html` to run.
 - Mistral: Voxtral with diarize (speakers numbered per piece).
 - "Copy speech only" button copies text without timestamps/speaker labels.
 
+## Versie bij elke update (IMPORTANT — standing user instruction)
+
+- **Verhoog bij elke update het versienummer met exact 0.0.1** in zowel
+  `desktop/package.json` als `desktop/package-lock.json` (bijvoorbeeld 2.0.0 → 2.0.1).
+- Doe dit vóór het bouwen van de Windows-installer en vóór het committen van de update.
+
 ## Summary language (standing user instruction)
 
 - The conversation itself may be in Dutch, but **the summary at the end of every task

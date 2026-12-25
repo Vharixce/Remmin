@@ -2083,6 +2083,7 @@ RemminStore.ready.then(async () => {
         }
         const header = e.target.closest('.folder-header');
         if (header) {
+            playUiTick();
             const id = header.dataset.folderId;
             const list = state.prefs.expandedFolders;
             const index = list.indexOf(id);
@@ -10468,8 +10469,8 @@ RemminStore.ready.then(async () => {
         applyCalendarMode(); // the calendar, or the world clocks
     }
 
-    $('tabNote').addEventListener('click', () => setTab('note'));
-    $('tabCalendar').addEventListener('click', () => setTab('calendar'));
+    $('tabNote').addEventListener('click', () => { playUiTick(); setTab('note'); });
+    $('tabCalendar').addEventListener('click', () => { playUiTick(); setTab('calendar'); });
 
     /* ---------------- calendar ---------------- */
 
@@ -23887,6 +23888,7 @@ RemminStore.ready.then(async () => {
 
     function toggleSidebarSide() {
         if (isMobile()) {
+            playUiTick();
             app.classList.toggle('mobile-open');
             return;
         }
@@ -25874,6 +25876,7 @@ RemminStore.ready.then(async () => {
     $('settingsBackdrop').addEventListener('click', closeModals);
 
     $('collapseSidebar').addEventListener('click', () => {
+        playUiTick();
         if (isMobile()) {
             app.classList.remove('mobile-open');
             return;
@@ -25884,6 +25887,7 @@ RemminStore.ready.then(async () => {
     });
 
     $('expandSidebar').addEventListener('click', () => {
+        playUiTick();
         if (isMobile()) {
             app.classList.add('mobile-open');
             return;
@@ -27392,6 +27396,30 @@ RemminStore.ready.then(async () => {
             if (alarmContext.state === 'suspended') alarmContext.resume();
             return alarmContext;
         } catch (_) { return null; }
+    }
+
+    // A short, quiet tick for explicit UI clicks, independent of the alarm output.
+    function playUiTick() {
+        const ctx = getAudioContext();
+        if (!ctx) return;
+        try {
+            const osc = ctx.createOscillator();
+            const env = ctx.createGain();
+            const at = ctx.currentTime;
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(1600, at);
+            osc.frequency.exponentialRampToValueAtTime(1000, at + 0.04);
+            env.gain.setValueAtTime(0.0001, at);
+            env.gain.exponentialRampToValueAtTime(0.06, at + 0.003);
+            env.gain.exponentialRampToValueAtTime(0.0001, at + 0.045);
+            osc.connect(env);
+            env.connect(ctx.destination);
+            osc.start(at);
+            osc.stop(at + 0.05);
+            osc.onended = () => {
+                try { osc.disconnect(); env.disconnect(); } catch (_) {}
+            };
+        } catch (_) {}
     }
 
     function stopAlarmSound() {

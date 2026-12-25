@@ -4,9 +4,11 @@ const path = require('path');
 const { app, BrowserWindow, Menu, globalShortcut, ipcMain, desktopCapturer, dialog, session } = require('electron');
 const { createShortcutLock } = require('./lock');
 const { installDisplayCapture } = require('./display-capture');
+const { installAutoUpdater } = require('./updater');
 
 const QUIT_SHORTCUT = 'CommandOrControl+Shift+Q';
 let mainWindow = null, shortcutLock = null, gridLock = false, quitRegistered = false;
+let updateManager = null;
 let kiosk = process.argv.includes('--kiosk');
 // Packaged site files live in web/; development loads them from the repository root.
 const WEB_ROOT = app.isPackaged ? path.join(__dirname, 'web') : path.join(__dirname, '..');
@@ -88,6 +90,20 @@ ipcMain.on('grid-lock-changed', (event, value) => {
     if (shortcutLock) shortcutLock.setGridLock(gridLock);
 });
 
+function startAutoUpdater() {
+    if (!app.isPackaged) return;
+    try {
+        const { autoUpdater } = require('electron-updater');
+        updateManager = installAutoUpdater({
+            autoUpdater,
+            dialog,
+            getWindow: () => mainWindow
+        });
+    } catch (error) {
+        console.warn(`Auto-update could not be started: ${error.message}`);
+    }
+}
+
 app.whenReady().then(() => {
     installDisplayCapture({
         session: session.defaultSession,
@@ -101,6 +117,7 @@ app.whenReady().then(() => {
         kiosk = false;
     }
     createWindow();
+    startAutoUpdater();
     app.on('activate', () => {
         if (BrowserWindow.getAllWindows().length === 0) createWindow();
     });
@@ -111,6 +128,10 @@ app.on('window-all-closed', () => {
 });
 
 app.on('will-quit', () => {
+    if (updateManager) {
+        updateManager.dispose();
+        updateManager = null;
+    }
     if (shortcutLock) shortcutLock.dispose();
     unregisterQuitShortcut();
 });

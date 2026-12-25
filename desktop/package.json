@@ -1,6 +1,6 @@
 {
   "name": "remmin-desktop",
-  "version": "1.0.0",
+  "version": "2.0.2",
   "private": true,
   "author": "Vharixce",
   "description": "Optional Electron shell for Remmin with focused 3D Grid shortcut locking",
@@ -8,7 +8,8 @@
   "scripts": {
     "start": "electron .",
     "kiosk": "electron . --kiosk",
-    "build:win": "electron-builder --win nsis --x64 --publish never"
+    "build:win": "electron-builder --win nsis --x64 --publish never",
+    "publish:win": "electron-builder --win nsis --x64 --publish always"
   },
   "engines": {
     "node": ">=22.12.0"
@@ -23,11 +24,18 @@
     "artifactName": "Remmin-Setup-${version}.${ext}",
     "asar": false,
     "npmRebuild": false,
+    "publish": {
+      "provider": "github",
+      "owner": "Vharixce",
+      "repo": "Remmin",
+      "releaseType": "release"
+    },
     "files": [
       "main.js",
       "preload.js",
       "lock.js",
       "display-capture.js",
+      "updater.js",
       "package.json",
       {
         "from": "..",
@@ -76,5 +84,8 @@
       "shortcutName": "Remmin",
       "runAfterFinish": true
     }
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
   }
 }

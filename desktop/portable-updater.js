@@ -3,21 +3,24 @@
 /* Portable self-updater: Remmin running from a plain folder (PORTABLE.txt next to the exe,
  * no installer) checks the GitHub releases of this public repository for a newer
  * Remmin-portable-<version>.zip. After the user agrees it downloads the zip and applies it
- * through a small detached PowerShell helper: the helper waits for Remmin to exit, swaps the
- * app folder with the new one (with rollback on failure) and starts Remmin again.
- * Notes and settings live in AppData (%APPDATA%\remmin-desktop), not in the app folder,
+ * through a detached PowerShell helper: the helper shows a progress window, waits for Remmin
+ * to exit, swaps the app folder with the new one (with rollback on failure) and starts Remmin
+ * again. Notes and settings live in AppData (%APPDATA%\remmin-desktop), not in the app folder,
  * so an update never touches them. The repository is public: no token is needed. */
 
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
+const { Readable, Transform } = require('stream');
+const { pipeline } = require('stream/promises');
 
 const REPO = 'Vharixce/Remmin';
 const RELEASES_API = `https://api.github.com/repos/${REPO}/releases/latest`;
 const CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
 const STARTUP_DELAY_MS = 8000;
 const DOWNLOAD_TIMEOUT_MS = 10 * 60 * 1000;
+const HELPER_SOURCE = path.join(__dirname, 'portable-apply.ps1');
 
 // strictly newer semantic version (x.y.z); never offers a downgrade
 function newer(a, b) {
@@ -26,37 +29,42 @@ function newer(a, b) {
     return false;
 }
 
-function psQuote(s) { return String(s).replace(/'/g, "''"); }
+// cmd's start command releases PowerShell from Electron's Windows job object. A direct
+// detached PowerShell child is still killed when Electron exits; this launcher survives.
+function buildHelperCommand({ scriptPath, zipPath, appDir, exeName, logPath, readyPath, parentPid, env = process.env }) {
+    return {
+        command: 'cmd.exe',
+        args: ['/c', 'start', '', '/b', 'powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass',
+            '-WindowStyle', 'Hidden', '-File', scriptPath],
+        options: {
+            stdio: 'ignore',
+            detached: true,
+            windowsHide: true,
+            cwd: path.dirname(scriptPath),
+            env: {
+                ...env,
+                REMMIN_UPDATE_ZIP: zipPath,
+                REMMIN_UPDATE_APPDIR: appDir,
+                REMMIN_UPDATE_EXE: exeName,
+                REMMIN_UPDATE_LOG: logPath,
+                REMMIN_UPDATE_READY: readyPath,
+                REMMIN_UPDATE_PARENT_PID: String(parentPid)
+            }
+        }
+    };
+}
 
-// the detached helper script: wait for Remmin to exit, swap the app folder, relaunch.
-// Pure function of its inputs so it can be tested without running an update.
-function buildHelperScript({ zipPath, appDir, exeName }) {
-    const procName = path.basename(exeName, path.extname(exeName));
-    return `$ErrorActionPreference = 'Stop'\n` +
-        `$zip = '${psQuote(zipPath)}'\n` +
-        `$appDir = '${psQuote(appDir)}'\n` +
-        `$exe = '${psQuote(exeName)}'\n` +
-        `$proc = Get-Process -Name '${psQuote(procName)}' -ErrorAction SilentlyContinue\n` +
-        `if ($proc) { Wait-Process -Name '${psQuote(procName)}' -Timeout 90 -ErrorAction SilentlyContinue }\n` +
-        `Start-Sleep -Seconds 2\n` +
-        `$parent = Split-Path -Parent $appDir\n` +
-        `$new = Join-Path $parent ('Remmin-new-' + [guid]::NewGuid().ToString('N'))\n` +
-        `$old = Join-Path $parent ('Remmin-old-' + [guid]::NewGuid().ToString('N'))\n` +
-        `try {\n` +
-        `  Expand-Archive -LiteralPath $zip -DestinationPath $new -Force\n` +
-        `  Move-Item -LiteralPath $appDir -Destination $old\n` +
-        `  try { Move-Item -LiteralPath $new -Destination $appDir } catch { Move-Item -LiteralPath $old -Destination $appDir -ErrorAction SilentlyContinue; throw }\n` +
-        `  Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue\n` +
-        `  Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue\n` +
-        `  Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue\n` +
-        `  Start-Process -FilePath (Join-Path $appDir $exe)\n` +
-        `} catch {\n` +
-        `  if ((Test-Path $old) -and -not (Test-Path $appDir)) { Move-Item -LiteralPath $old -Destination $appDir -ErrorAction SilentlyContinue }\n` +
-        `  exit 1\n` +
-        `}\n`;
+async function waitForFile(filePath, timeoutMs) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+        if (fs.existsSync(filePath)) return true;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return fs.existsSync(filePath);
 }
 
 function installPortableUpdater({ dialog, getWindow = () => null, logger = console, quit, appDir, exeName, version,
+    helperLogPath = path.join(os.tmpdir(), 'remmin-portable-update.log'),
     checkIntervalMs = CHECK_INTERVAL_MS, startupDelayMs = STARTUP_DELAY_MS }) {
     if (!dialog || !quit || !appDir || !exeName || !version) throw new Error('portable updater needs dialog, quit, appDir, exeName and version');
     const log = (m) => { if (logger && logger.warn) logger.warn(`portable-update: ${m}`); };
@@ -70,6 +78,13 @@ function installPortableUpdater({ dialog, getWindow = () => null, logger = conso
         return parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options);
     };
 
+    const showDownloadProgress = (value) => {
+        const w = getWindow();
+        if (w && (typeof w.isDestroyed !== 'function' || !w.isDestroyed()) && typeof w.setProgressBar === 'function') {
+            w.setProgressBar(value);
+        }
+    };
+
     async function fetchLatest() {
         const res = await fetch(RELEASES_API, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Remmin-Desktop' } });
         if (!res.ok) throw new Error(`GitHub releases API answered ${res.status}`);
@@ -79,75 +94,106 @@ function installPortableUpdater({ dialog, getWindow = () => null, logger = conso
         return { version: latest, asset: asset || null };
     }
 
-    async function downloadZip(asset) {
-        const dest = path.join(os.tmpdir(), `remmin-portable-${asset.name}`);
-        const res = await fetch(asset.browser_download_url, {
-            headers: { 'User-Agent': 'Remmin-Desktop' },
-            signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)
-        });
-        if (!res.ok || !res.body) throw new Error(`download answered ${res.status}`);
-        const out = fs.createWriteStream(dest);
-        const reader = res.body.getReader();
-        let received = 0;
+    async function downloadZip(asset, onProgress) {
+        const dest = path.join(os.tmpdir(), `remmin-update-${Date.now()}.zip`);
+        const partial = `${dest}.part`;
         try {
-            for (;;) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                received += value.length;
-                if (!out.write(Buffer.from(value))) await new Promise((r) => out.once('drain', r));
+            const res = await fetch(asset.browser_download_url, {
+                headers: { 'User-Agent': 'Remmin-Desktop' },
+                signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)
+            });
+            if (!res.ok || !res.body) throw new Error(`download answered ${res.status}`);
+            let received = 0;
+            const counter = new Transform({
+                transform(chunk, encoding, callback) {
+                    received += chunk.length;
+                    if (onProgress) onProgress(received, asset.size || 0);
+                    callback(null, chunk);
+                }
+            });
+            await pipeline(Readable.fromWeb(res.body), counter, fs.createWriteStream(partial));
+            if (asset.size && received !== asset.size) {
+                throw new Error(`incomplete download (${received} of ${asset.size} bytes)`);
             }
-        } finally { reader.releaseLock(); }
-        await new Promise((resolve, reject) => { out.end(resolve); out.on('error', reject); });
-        if (asset.size && received !== asset.size) {
-            try { fs.unlinkSync(dest); } catch (_) { /* ignore */ }
-            throw new Error(`incomplete download (${received} of ${asset.size} bytes)`);
+            fs.renameSync(partial, dest);
+            return dest;
+        } catch (error) {
+            for (const file of [partial, dest]) { try { fs.unlinkSync(file); } catch (_) { /* ignore */ } }
+            throw error;
         }
-        return dest;
     }
 
     async function promptAndApply(info) {
         if (disposed || busy) return;
         if (!info.asset) { log(`version ${info.version} has no portable zip asset yet`); return; }
         busy = true;
+        let zipPath = null, scriptPath = null, readyPath = null, helperStarted = false;
         try {
             const { response } = await showBox({
                 type: 'info',
                 title: 'Remmin update available',
                 message: `Remmin ${info.version} is available.`,
-                detail: 'Download and restart now? The update takes a minute. Your notes and settings stay safe in AppData.',
+                detail: 'Download and restart now? A progress window stays visible while Remmin closes, installs the update, and restarts. Your notes and settings stay safe in AppData.',
                 buttons: ['Update and restart', 'Later'],
                 defaultId: 0,
                 cancelId: 1,
                 noLink: true
             });
-            if (response !== 0 || disposed) return;
+            if (response !== 0 || disposed) { prompted = null; return; }
             log(`downloading ${info.asset.name} (${Math.round((info.asset.size || 0) / 1048576)} MB)`);
-            const zipPath = await downloadZip(info.asset);
-            if (disposed) return;
-            const scriptPath = path.join(os.tmpdir(), `remmin-apply-${Date.now()}.ps1`);
-            fs.writeFileSync(scriptPath, buildHelperScript({ zipPath, appDir, exeName }), 'utf8');
-            log('spawning the apply helper and quitting Remmin');
-            // No detached:true: on Windows a spawned child survives the parent's exit anyway
-            // (no job objects), and detached spawns misbehave under some shells. The hidden
-            // window style keeps the helper invisible; unref lets Remmin quit without waiting.
-            const child = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', scriptPath], { stdio: 'ignore' });
-            child.on('error', (e) => log(`helper spawn error: ${e.message}`));
+            showDownloadProgress(0);
+            zipPath = await downloadZip(info.asset, (received, total) => {
+                if (total > 0) showDownloadProgress(Math.min(0.95, received / total));
+            });
+            showDownloadProgress(-1);
+            if (disposed) {
+                try { fs.unlinkSync(zipPath); } catch (_) { /* ignore */ }
+                return;
+            }
+
+            scriptPath = path.join(os.tmpdir(), `remmin-apply-${Date.now()}.ps1`);
+            readyPath = `${scriptPath}.ready`;
+            fs.copyFileSync(HELPER_SOURCE, scriptPath);
+            const helper = buildHelperCommand({
+                scriptPath, zipPath, appDir, exeName,
+                logPath: helperLogPath, readyPath, parentPid: process.pid
+            });
+            log('starting the visible apply helper');
+            const child = spawn(helper.command, helper.args, helper.options);
+            helperStarted = true;
+            child.on('error', (error) => log(`helper spawn error: ${error.message}`));
+            await new Promise((resolve, reject) => {
+                child.once('spawn', resolve);
+                child.once('error', reject);
+            });
             child.unref();
-            setTimeout(() => { if (!disposed) quit(); }, 1200); // let the page flush its saves while quitting
+            if (!await waitForFile(readyPath, 15000)) {
+                throw new Error('the update progress window did not start; Remmin will stay open');
+            }
+            log('update progress window is ready; quitting Remmin');
+            setTimeout(() => { if (!disposed) quit(); }, 800); // let the page flush its saves while quitting
         } catch (error) {
             const message = String((error && error.message) || error);
             log(`update failed: ${message}`);
+            if (!helperStarted) {
+                for (const file of [zipPath, scriptPath, readyPath]) {
+                    if (file) { try { fs.unlinkSync(file); } catch (_) { /* ignore */ } }
+                }
+            }
             if (!disposed) {
                 try {
                     await showBox({
                         type: 'error', title: 'Remmin update failed',
                         message: 'The update could not be downloaded or applied.',
-                        detail: `${message}\n\nRemmin still works; it will try again later.`,
+                        detail: `${message}\n\nRemmin still works; it will try again later.\nLog: ${helperLogPath}`,
                         buttons: ['OK'], noLink: true
                     });
                 } catch (_) { /* ignore */ }
             }
-        } finally { busy = false; }
+        } finally {
+            showDownloadProgress(-1);
+            busy = false;
+        }
     }
 
     // same shape as the electron-updater result the installed mode returns
@@ -188,4 +234,4 @@ function installPortableUpdater({ dialog, getWindow = () => null, logger = conso
     };
 }
 
-module.exports = { installPortableUpdater, newer, buildHelperScript };
+module.exports = { installPortableUpdater, newer, buildHelperCommand };

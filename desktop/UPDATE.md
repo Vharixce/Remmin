@@ -9,6 +9,15 @@ feed for `Vharixce/Remmin`.
 - Development mode (`npm start`) does not check for updates.
 - Only stable releases are used; drafts and prereleases are not update channels.
 
+## Portable update progress
+
+Portable updates use `portable-updater.js` and `portable-apply.ps1`. Version 2.0.12
+launches the helper through `cmd.exe /c start /b` so Windows does not kill it when
+Electron quits. A visible progress dialog shows the wait, extraction, installation,
+and restart stages. Remmin quits only after that dialog reports ready. Helper
+messages are appended to `remmin-crash-log.txt`; a failed update restores and
+restarts the previous version when possible.
+
 ## Electron runtime pin
 
 Version 2.0.11 pins Electron 45.8.0. Electron 45.8.1 and 45.8.2 can crash the

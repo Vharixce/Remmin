@@ -229,6 +229,7 @@ function startUpdates() {
             dialog,
             getWindow: () => mainWindow,
             logger: { warn: (m) => logCrash(m) },
+            helperLogPath: CRASH_LOG || undefined,
             quit: () => app.quit(),
             appDir,
             exeName: path.basename(process.execPath),

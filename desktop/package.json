@@ -1,6 +1,6 @@
 {
   "name": "remmin-desktop",
-  "version": "2.0.11",
+  "version": "2.0.12",
   "private": true,
   "author": "6feathers",
   "description": "Optional Electron shell for Remmin with focused 3D Grid shortcut locking",
@@ -38,6 +38,7 @@
       "display-capture.js",
       "updater.js",
       "portable-updater.js",
+      "portable-apply.ps1",
       "package.json",
       {
         "from": "..",

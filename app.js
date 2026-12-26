@@ -24387,7 +24387,13 @@ RemminStore.ready.then(async () => {
             const v = (c[p] && typeof c[p] === 'object') ? c[p] : {};
             out[p] = { key: str(v.key), stt: str(v.stt), chat: str(v.chat) };
         });
-        out.speak = ['ai', 'browser', 'off'].includes(c.speak) ? c.speak : 'ai'; // read answers aloud
+        // read answers aloud: 'ai' (OpenAI), 'mistral' or 'off'. Legacy configs (no v: 2): the old single
+        // "AI voice" followed the AI service, and 'browser' is not a choice any more (it stays the
+        // automatic fallback when no API key is configured or a request fails).
+        let speak = ['ai', 'mistral', 'off'].includes(c.speak) ? c.speak : 'ai';
+        if (c.v !== 2 && c.speak === 'ai' && out.provider === 'mistral') speak = 'mistral';
+        out.speak = speak;
+        out.v = 2;
         out.voice = DICTATE_VOICES.includes(c.voice) ? c.voice : 'nova';
         return out;
     }
@@ -24429,12 +24435,11 @@ RemminStore.ready.then(async () => {
         if (typeof fillMistralSettings === 'function') fillMistralSettings();
     }
     function updateDictateSpeakUi() {
-        const mode = $('dictateSpeak').value, openai = dictateDraft && dictateDraft.provider === 'openai';
-        $('dictateVoice').hidden = mode !== 'ai' || !openai;
-        $('dictateVoiceTry').hidden = mode === 'off';
-        $('dictateSpeakHelp').textContent = mode === 'ai' && !openai ? 'A natural voice from Mistral (Voxtral); pick the voice in the Mistral voice row below.'
-            : mode === 'ai' ? 'A natural voice from OpenAI (costs a fraction of a cent per answer).'
-                : mode === 'browser' ? 'Free and offline; how it sounds depends on your browser and device.' : '';
+        const mode = $('dictateSpeak').value;
+        $('dictateVoice').hidden = mode !== 'ai'; // the OpenAI voice picker only in the OpenAI mode
+        $('dictateVoiceTry').hidden = mode !== 'ai'; // (the Mistral row below has its own Try button)
+        $('dictateSpeakHelp').textContent = mode === 'ai' ? 'A natural voice from OpenAI (costs a fraction of a cent per answer).'
+            : mode === 'mistral' ? 'A natural voice from Mistral (Voxtral); pick the voice in the Mistral voice row below.' : '';
     }
     function readDictateForm() {
         if (!dictateDraft) dictateDraft = dictateCfg();
@@ -24448,7 +24453,8 @@ RemminStore.ready.then(async () => {
     $('dictateSpeak').addEventListener('change', () => { readDictateForm(); updateDictateSpeakUi(); });
     $('dictateVoiceTry').addEventListener('click', () => {
         readDictateForm();
-        const p = dictateDraft.provider, v = dictateDraft[p], def = DICTATE_PROVIDERS[p];
+        // the mode chooses which saved key the Try uses (the button sits next to the OpenAI voice picker)
+        const p = dictateDraft.speak === 'mistral' ? 'mistral' : 'openai', v = dictateDraft[p], def = DICTATE_PROVIDERS[p];
         const svc = v.key ? { id: p, name: def.name, base: def.base, key: v.key } : null;
         primeDictateAudio();
         speakDictate('Hi! This is how I sound when I read your agenda to you.', 'en', { mode: dictateDraft.speak, voice: dictateDraft.voice, svc, report: true });
@@ -24762,40 +24768,21 @@ RemminStore.ready.then(async () => {
         const cfg = dictateCfg();
         const mode = opts.mode || cfg.speak;
         if (mode === 'off') { if (opts.report) toast('Reading aloud is off (AI settings)'); return; }
-        const svc = 'svc' in opts ? opts.svc : dictateService();
         const token = dictSpeech.token;
-        // Mistral AI voice (Voxtral): chosen in the read-aloud bar, or Mistral is the AI service
-        if (mode === 'ai' && (RemminStore.get(READ_KEY) === 'mistral' || (svc && svc.id === 'mistral'))) {
-            const msvc = (svc && svc.id === 'mistral') ? svc : ttsService('mistral');
-            if (msvc) {
-                setDictateSaying(true);
-                try {
-                    const blob = await mistralTtsBlob(msvc, text.slice(0, 4000), mistralVoiceForText(text, lang));
-                    if (token !== dictSpeech.token) return; // stopped meanwhile
-                    if (!dictSpeech.el) dictSpeech.el = new Audio();
-                    const el = dictSpeech.el;
-                    if (dictSpeech.url) URL.revokeObjectURL(dictSpeech.url);
-                    dictSpeech.url = URL.createObjectURL(blob);
-                    el.src = dictSpeech.url;
-                    el.onended = () => setDictateSaying(false);
-                    await el.play();
-                    return;
-                } catch (err) {
-                    if (token !== dictSpeech.token) return;
-                    setDictateSaying(false);
-                    if (err && err.name === 'NotAllowedError') { if (opts.report !== false) toast('Press 🔊 to hear the answer'); return; }
-                    // no Mistral voice (e.g. the key may not use it): the browser's voice
-                    if (opts.report) toast(`The Mistral voice did not work${err && err.message ? `: ${err.message}` : ''}. The browser voice is used.`);
-                }
-            }
-        }
-        if (mode === 'ai' && svc && svc.id === 'openai') {
+        // the mode chooses the provider: 'ai' is OpenAI, 'mistral' is Mistral (Voxtral); opts.svc (the Try
+        // button) may carry an unsaved key of that provider. Without a key, or when the request fails,
+        // the browser voice reads as the automatic fallback (it is not a choice in the settings any more).
+        const pid = mode === 'mistral' ? 'mistral' : 'openai';
+        const svc = 'svc' in opts ? opts.svc : ttsService(pid);
+        if (svc && svc.id === pid) {
             setDictateSaying(true);
             try {
-                const blob = await dictateWithModels(svc, 'tts', DICTATE_TTS, (model) => dictateFetch(svc, '/audio/speech', {
-                    model, voice: opts.voice || cfg.voice, input: text.slice(0, 4000), response_format: 'mp3',
-                    ...(model === 'gpt-4o-mini-tts' ? { instructions: 'Speak like a friendly, calm personal assistant, in the language of the text with a native accent.' } : {})
-                }, undefined, true));
+                const blob = pid === 'mistral'
+                    ? await mistralTtsBlob(svc, text.slice(0, 4000), mistralVoiceForText(text, lang))
+                    : await dictateWithModels(svc, 'tts', DICTATE_TTS, (model) => dictateFetch(svc, '/audio/speech', {
+                        model, voice: opts.voice || cfg.voice, input: text.slice(0, 4000), response_format: 'mp3',
+                        ...(model === 'gpt-4o-mini-tts' ? { instructions: 'Speak like a friendly, calm personal assistant, in the language of the text with a native accent.' } : {})
+                    }, undefined, true));
                 if (token !== dictSpeech.token) return; // stopped meanwhile
                 if (!dictSpeech.el) dictSpeech.el = new Audio();
                 const el = dictSpeech.el;
@@ -24810,8 +24797,12 @@ RemminStore.ready.then(async () => {
                 setDictateSaying(false);
                 if (err && err.name === 'NotAllowedError') { if (opts.report !== false) toast('Press 🔊 to hear the answer'); return; }
                 // no AI voice (e.g. the key may not use it): the browser's voice
-                if (opts.report) toast(`The AI voice did not work${err && err.message ? `: ${err.message}` : ''}. The browser voice is used.`);
+                if (opts.report) toast(`The ${pid === 'mistral' ? 'Mistral' : 'AI'} voice did not work${err && err.message ? `: ${err.message}` : ''}. The browser voice is used.`);
             }
+        } else if (opts.report) {
+            toast(pid === 'mistral' ? 'The Mistral voice needs a Mistral API key: add it in AI settings. The browser voice reads now.'
+                : 'The AI voice needs an OpenAI key: add it in AI settings. The browser voice reads now.',
+                { label: 'AI settings', onClick: () => openSettings('dictate') });
         }
         if (!speakWithBrowser(text, lang) && opts.report) toast('This browser cannot read aloud');
     }
@@ -25116,7 +25107,7 @@ RemminStore.ready.then(async () => {
                 '<div class="read-row2"><span class="read-vol-ico" aria-hidden="true">🔊</span>' +
                 '<input type="range" class="read-vol" min="0" max="100" step="1" title="Volume" aria-label="Volume">' +
                 '<select class="read-voice" title="The voice that reads" aria-label="Voice">' +
-                '<option value="browser">🗣️ Browser voice (free)</option><option value="ai">✨ AI voice (OpenAI)</option><option value="mistral">✨ AI voice (Mistral)</option></select></div>';
+                '<option value="ai">✨ AI voice (OpenAI)</option><option value="mistral">✨ AI voice (Mistral)</option></select></div>';
             bar.addEventListener('click', (e) => {
                 const b = e.target.closest('[data-act]');
                 if (!b || b.disabled) return;
@@ -25145,7 +25136,18 @@ RemminStore.ready.then(async () => {
         play.title = I18N.tr(ra.done ? 'Read it again from the start' : ra.paused ? 'Go on reading' : 'Pause');
         play.setAttribute('aria-label', play.title);
         bar.querySelector('[data-act="fwd"]').disabled = ra.done;
-        bar.querySelector('.read-voice').value = ra.voice;
+        const voiceSel = bar.querySelector('.read-voice');
+        // the browser voice is not a choice any more: it only appears (disabled) while it is the
+        // automatic fallback, so it is clear what is reading when no API key is configured
+        let fb = voiceSel.querySelector('option[value="browser"]');
+        if (ra.voice === 'browser' && !fb) {
+            fb = document.createElement('option');
+            fb.value = 'browser';
+            fb.disabled = true;
+            fb.textContent = '🗣️ Browser voice (fallback)';
+            voiceSel.appendChild(fb);
+        } else if (ra.voice !== 'browser' && fb) fb.remove();
+        voiceSel.value = ra.voice;
         const vol = bar.querySelector('.read-vol');
         if (document.activeElement !== vol) vol.value = String(Math.round(ra.vol * 100));
         bar.querySelector('.read-vol-ico').textContent = ra.vol === 0 ? '🔇' : ra.vol < 0.5 ? '🔉' : '🔊';
@@ -27581,8 +27583,8 @@ RemminStore.ready.then(async () => {
     }
 
     /* 🗣️ Title text to speech: a voice says the title of the note, a short pause, again… until Stop / Snooze
-     * (or the alarm's time is up). The AI voice of the configured service (OpenAI or Mistral) when chosen
-     * in the read-aloud bar; otherwise the voice of the browser. */
+     * (or the alarm's time is up). The AI voice chosen in AI settings (OpenAI or Mistral);
+     * otherwise the voice of the browser. */
     let alarmSpeech = null;              // the title being said: { stopped, el, url, timer, onDone }
     const alarmTtsCache = new Map();     // voice + title → mp3 of an AI voice (no new request every minute)
     const alarmTitleText = (note) => (note && note.title && note.title.trim()) || 'Untitled note';
@@ -27594,26 +27596,27 @@ RemminStore.ready.then(async () => {
     };
     // lang: the language of the title (not of the whole text: "Final Alarm." before it is in the website language)
     async function alarmAiVoice(text, lang) {
-        const cfg = dictateCfg(), svc = dictateService();
-        if (cfg.speak !== 'ai') return null;
-        // Mistral AI voice (Voxtral): chosen in the read-aloud bar, or Mistral is the AI service
-        if (RemminStore.get(READ_KEY) === 'mistral' || (svc && svc.id === 'mistral')) {
-            const msvc = (svc && svc.id === 'mistral') ? svc : ttsService('mistral');
-            if (msvc) {
-                const voiceId = mistralVoiceForText(text, lang);
-                const key = `mistral|${voiceId}|${text}`;
-                if (alarmTtsCache.has(key)) return alarmTtsCache.get(key);
-                const ctl = new AbortController();
-                const late = setTimeout(() => ctl.abort(), 8000); // no answer in time: the browser voice
-                try {
-                    const blob = await mistralTtsBlob(msvc, text.slice(0, 300), voiceId, ctl.signal);
-                    if (alarmTtsCache.size >= 20) alarmTtsCache.delete(alarmTtsCache.keys().next().value);
-                    alarmTtsCache.set(key, blob);
-                    return blob;
-                } catch (_) { return null; } finally { clearTimeout(late); }
-            }
+        const cfg = dictateCfg();
+        if (cfg.speak === 'off') return null;
+        // the mode chooses the provider ('ai' = OpenAI, 'mistral' = Mistral); without a key, or when the
+        // request fails, null: the caller falls back to the browser voice so the alarm always sounds
+        if (cfg.speak === 'mistral') {
+            const msvc = ttsService('mistral');
+            if (!msvc) return null;
+            const voiceId = mistralVoiceForText(text, lang);
+            const key = `mistral|${voiceId}|${text}`;
+            if (alarmTtsCache.has(key)) return alarmTtsCache.get(key);
+            const ctl = new AbortController();
+            const late = setTimeout(() => ctl.abort(), 8000); // no answer in time: the browser voice
+            try {
+                const blob = await mistralTtsBlob(msvc, text.slice(0, 300), voiceId, ctl.signal);
+                if (alarmTtsCache.size >= 20) alarmTtsCache.delete(alarmTtsCache.keys().next().value);
+                alarmTtsCache.set(key, blob);
+                return blob;
+            } catch (_) { return null; } finally { clearTimeout(late); }
         }
-        if (!svc || svc.id !== 'openai') return null;
+        const svc = ttsService('openai');
+        if (!svc) return null;
         const key = `${cfg.voice}|${text}`;
         if (alarmTtsCache.has(key)) return alarmTtsCache.get(key);
         const ctl = new AbortController();

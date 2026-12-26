@@ -3710,6 +3710,27 @@ button.dictate-agenda:hover { border-color: var(--primary); }
     background: var(--panel); border: 1px solid var(--border); color: var(--text);
     padding: 6px 8px; border-radius: 6px; font: inherit; font-size: 13px;
 }
+/* Settings selects: a styleable popup (Chromium 135+; other browsers keep the native popup and
+   ignore these rules). The popup uses the app's panel colours and the same thin scrollbar as
+   the rest of the app (8 px, var(--border) thumb on a transparent track). */
+.dictate-select { appearance: base-select; }
+.dictate-select::picker(select) {
+    appearance: base-select;
+    background: var(--panel); color: var(--text);
+    border: 1px solid var(--border); border-radius: 8px;
+    padding: 4px; margin-top: 4px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, .45);
+    max-height: min(320px, 50vh); overflow-y: auto;
+    scrollbar-width: thin; scrollbar-color: var(--border) transparent;
+}
+.dictate-select::picker(select)::-webkit-scrollbar { width: 8px; }
+.dictate-select::picker(select)::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+.dictate-select::picker(select)::-webkit-scrollbar-track { background: transparent; }
+.dictate-select option { padding: 6px 10px; border-radius: 5px; }
+.dictate-select option:hover { background: rgba(var(--primary-rgb), .16); }
+.dictate-select option:checked { background: rgba(var(--primary-rgb), .30); }
+.dictate-select option::checkmark { display: none; }
+.dictate-select::picker-icon { color: var(--text-dim); }
 .dictate-advanced { font-size: 13px; color: var(--text-dim); }
 .dictate-advanced summary { cursor: pointer; margin-bottom: 6px; }
 .dictate-advanced .plan-row { margin-top: 6px; }

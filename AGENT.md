@@ -65,13 +65,19 @@ Plain HTML/CSS/JS — no build step, no npm. Open `index.html` to run.
 ### AI / TTS / STT architecture
 - **STT (speech-to-text)**: OpenAI (`gpt-4o-mini-transcribe`, `whisper-1`) and
   Mistral Voxtral (`voxtral-mini-latest`). Configured in AI settings (Dictate tab).
-- **TTS (text-to-speech)**: three options in the read-aloud bar:
-  - `browser` — built-in speechSynthesis (free, offline)
-  - `ai` — OpenAI TTS API (`gpt-4o-mini-tts`, `tts-1`; uses the saved OpenAI key)
-  - `mistral` — Mistral TTS API (Voxtral `voxtral-mini-tts-3-1`, `POST /v1/audio/speech`;
-    answers JSON with base64 `audio_data`, decoded by `mistralTtsBlob()` in app.js; preset
-    `voice_id`s auto-picked per text language (`MISTRAL_VOICES`), picker in AI settings;
-    uses the saved Mistral key)
+- **TTS (text-to-speech)**: the settings (AI settings → section 2) choose the voice for dictate
+  answers and alarms explicitly: `ai` = OpenAI TTS API (`gpt-4o-mini-tts`, `tts-1`; uses the saved
+  OpenAI key), `mistral` = Mistral TTS API (Voxtral `voxtral-mini-tts-3-1`, `POST /v1/audio/speech`;
+  answers JSON with base64 `audio_data`, decoded by `mistralTtsBlob()` in app.js; preset
+  `voice_id`s auto-picked per text language (`MISTRAL_VOICES`), picker in AI settings;
+  uses the saved Mistral key), or `off`. The read-aloud bar (🔊) has its own picker with the two
+  AI voices. The browser speechSynthesis voice is no longer a choice anywhere: it is only the
+  automatic fallback when no API key is configured or a request fails (in the bar it shows as a
+  disabled "Browser voice (fallback)" option while active). Legacy configs are migrated in
+  `dictateCfg()` via a `v: 2` flag (old single "AI voice" + Mistral provider → `mistral`).
+- Settings dropdowns (`.dictate-select`) use `appearance: base-select` (Chromium 135+): the popup
+  is styled with the app's panel colours and the same 8 px `var(--border)` scrollbar as the rest
+  of the app; other browsers keep the native popup and ignore those rules.
 - **Dictate**: voice commands → STT → chat model → JSON actions. Providers: OpenAI / Mistral.
 - The old local Piper runtime and voice picker are removed. On startup, app.js deletes only the
   legacy Piper preference and OPFS voice models; notes and other settings are not touched.

@@ -29,7 +29,30 @@ ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / 'emoji' / 'svg'
 OUT = ROOT / 'emoji' / 'remmin-emoji.woff2'
 
-PALETTE = ['#8b7ff5', '#c9c2ff', '#3a3178']     # order = the numbers in @font-palette-values
+PALETTE = ['#8b7ff5', '#c9c2ff', '#3a3178']     # SVG colours: lines, light details, filling
+# CPAL palette indices referenced by base-palette in style.css. Keeping the theme colours in
+# the font avoids runtime override-colors allocations in Chromium's DirectWrite font cache.
+THEME_PALETTES = [
+    ('normal', PALETTE),
+    ('--emoji-on-primary', ['#ffffff', '#ffffff', '#4a3fa8']),
+    ('--emoji-red', ['#ef6c70', '#fcc0c2', '#5b2527']),
+    ('--emoji-on-red', ['#ffffff', '#ffffff', '#993336']),
+    ('--emoji-orange', ['#efa06c', '#fcd8c0', '#5b3a25']),
+    ('--emoji-on-orange', ['#241002', '#241002', '#edad82']),
+    ('--emoji-yellow', ['#efd06c', '#fceec0', '#5b4e25']),
+    ('--emoji-on-yellow', ['#231a02', '#231a02', '#edd482']),
+    ('--emoji-green', ['#6cefa3', '#c0fcd9', '#255b3b']),
+    ('--emoji-on-green', ['#04200f', '#04200f', '#82edaf']),
+    ('--emoji-cyan', ['#6cddef', '#c0f4fc', '#25535b']),
+    ('--emoji-on-cyan', ['#02212a', '#02212a', '#82dfed']),
+    ('--emoji-blue', ['#6c9eef', '#c0d7fc', '#253a5b']),
+    ('--emoji-on-blue', ['#ffffff', '#ffffff', '#335a99']),
+    ('--emoji-magenta', ['#ef6cdb', '#fcc0f3', '#5b2552']),
+    ('--emoji-on-magenta', ['#ffffff', '#ffffff', '#99338a']),
+    ('--emoji-grey', ['#a8acb3', '#dbdde0', '#3e3f42']),
+    ('--emoji-on-grey', ['#ffffff', '#ffffff', '#62656a']),
+    ('--emoji-danger', ['#f87171', '#fecaca', '#5b2330']),
+]
 UPEM = 1000
 MIDDLE = 360                                    # middle of the capitals of Inter
 EMOJI_SIZE, CONTROL_SIZE = 1220, 1060           # size of the 24 x 24 square, in 1/1000 of the font size
@@ -101,9 +124,9 @@ fb.setupOS2(sTypoAscender=969, sTypoDescender=-242, sTypoLineGap=0, usWinAscent=
 fb.setupNameTable({'familyName': 'Remmin Emoji', 'styleName': 'Regular'})
 fb.setupPost()
 fb.font['COLR'] = buildCOLR(colr, version=0)
-fb.font['CPAL'] = buildCPAL([[rgba(c) for c in PALETTE]])
+fb.font['CPAL'] = buildCPAL([[rgba(c) for c in colors] for _, colors in THEME_PALETTES])
 fb.font.flavor = 'woff2'
 fb.save(OUT)
 
-print(f'{len(cmap)} icons, {OUT.stat().st_size / 1024:.1f} KB')
+print(f'{len(cmap)} icons, {len(THEME_PALETTES)} palettes, {OUT.stat().st_size / 1024:.1f} KB')
 print('unicode-range: ' + ', '.join(f'U+{c:X}' for c in sorted(cmap)) + ', U+FE0F;')

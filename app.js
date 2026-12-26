@@ -813,13 +813,15 @@ RemminStore.ready.then(async () => {
         if (!blob) throw new Error('missing');
         return blob;
     }
-    // a little after every save: look at every note (did all changes get written?) and at which files are still used
+    // A little after every save, reclassify files without serializing every note.
+    // Scan live notes and their last saved texts so media referenced by either version is retained.
     function scheduleMediaGc() {
         clearTimeout(state.mediaGcTimer);
         state.mediaGcTimer = setTimeout(() => {
-            storeNotes(true);
+            const savedTexts = Array.from(noteSaved.values(), (saved) => saved.text);
+            storeNotes();
             const all = { ...state.mediaGone, ...state.media };
-            const kept = pickMedia(all, state.notes, state.trash);
+            const kept = pickMedia(all, [state.notes, savedTexts], state.trash);
             Object.keys(all).forEach((k) => {
                 if (kept[k]) { state.media[k] = all[k]; delete state.mediaGone[k]; } else { state.mediaGone[k] = all[k]; delete state.media[k]; }
             });
@@ -1317,6 +1319,17 @@ RemminStore.ready.then(async () => {
         const d = new Date(value);
         return isNaN(d.getTime()) ? null : d;
     }
+    // occurrenceOn() reads the same scheduled date for every visible day. Cache it per note
+    // object and value; recurrence fields are still evaluated on every call.
+    const scheduledDateCache = new WeakMap();
+    function scheduledDate(note) {
+        const value = note.scheduledAt;
+        const cached = scheduledDateCache.get(note);
+        if (cached && cached.value === value) return cached.date;
+        const date = parseDate(value);
+        scheduledDateCache.set(note, { value, date });
+        return date;
+    }
 
     function formatDateTime(value) {
         const d = parseDate(value);
@@ -1412,7 +1425,7 @@ RemminStore.ready.then(async () => {
 
     // Returns the occurrence (Date with the note's time) on `day`, or null.
     function occurrenceOn(note, day) {
-        const base = parseDate(note.scheduledAt);
+        const base = scheduledDate(note);
         if (!base) return null;
         if (note.skipDates && note.skipDates.length && note.skipDates.includes(dayKey(day))) return null;
         const occ = new Date(day.getFullYear(), day.getMonth(), day.getDate(),
@@ -2805,7 +2818,8 @@ RemminStore.ready.then(async () => {
         const folderId = $('noteFolder').value || null;
         const strokesSame = sameStrokes(state.draw.strokes, note.strokes);
         textDirty = false;
-        const changed = note.title !== title || note.html !== html || note.folderId !== folderId || !strokesSame;
+        const treeChanged = note.title !== title || note.folderId !== folderId || !!searchInput.value.trim();
+        const changed = treeChanged || note.html !== html || !strokesSame;
         if (!changed) return;
         note.title = title;
         note.html = html;
@@ -2814,7 +2828,7 @@ RemminStore.ready.then(async () => {
         if (!strokesSame) note.strokes = state.draw.strokes.map(copyStroke);
         note.modifiedAt = new Date().toISOString();
         saveNotes();
-        renderTree();
+        if (treeChanged) renderTree();
     }
 
     /* Are the drawing's lines (state.draw.strokes) the same as the ones saved in the note? Point by point, and it
@@ -10566,9 +10580,14 @@ RemminStore.ready.then(async () => {
     }
 
     function notesOnDay(day) {
-        return state.notes
-            .filter((n) => occurrenceOn(n, day))
-            .sort((a, b) => occurrenceOn(a, day) - occurrenceOn(b, day));
+        // Compute each occurrence once instead of repeating it in every sort comparison.
+        const found = [];
+        state.notes.forEach((note) => {
+            const occurrence = occurrenceOn(note, day);
+            if (occurrence) found.push({ note, occurrence });
+        });
+        found.sort((a, b) => a.occurrence - b.occurrence);
+        return found.map((entry) => entry.note);
     }
 
     // "10:00 – 11:30" on that day (a memo: only its time)
@@ -10777,7 +10796,6 @@ RemminStore.ready.then(async () => {
         resetAlarmRuntime(note);
         touch(note);
         state.calendarDay = colDay || new Date(to.getFullYear(), to.getMonth(), to.getDate());
-        renderTree();
         renderCalendar();
         if (note.id === state.currentNoteId) updateScheduleUi(note);
         toast(`Moved to ${to.getDate()} ${MONTHS[to.getMonth()]}, ${hm(to)}`);
@@ -12086,7 +12104,6 @@ RemminStore.ready.then(async () => {
         resetAlarmRuntime(note);
         touch(note);
         state.calendarDay = to;
-        renderTree();
         renderCalendar();
         if (note.id === state.currentNoteId) updateScheduleUi(note);
         toast(`Moved to ${to.getDate()} ${MONTHS[to.getMonth()]}`);
@@ -12161,7 +12178,6 @@ RemminStore.ready.then(async () => {
         }
         resetAlarmRuntime(note);
         touch(note);
-        renderTree();
         renderCalendar();
         if (note.id === state.currentNoteId) updateScheduleUi(note);
         toast(choice === 'alt' ? `Removed "${title}" from the calendar` : `Skipped "${title}" on ${dateLabel}`);

@@ -18,9 +18,10 @@ Plain HTML/CSS/JS — no build step, no npm. Open `index.html` to run.
   `desktop/preload.js`), and one auto-reload on `render-process-gone` (renderer crash).
   Crash diagnostics: every renderer/GPU crash, load failure and frozen page is appended to
   `remmin-crash-log.txt` in the app data folder (`app.getPath('userData')`). Safe mode: after
-  ≥2 crashes within 24 h the next start calls `app.disableHardwareAcceleration()` (software
-  rendering, avoids GPU-driven white screens); crashes older than 24 h stop counting. Force it
-  with `--safe-mode` or `REMMIN_SAFE_MODE=1`
+  ≥2 normal-mode crashes of the current version within 24 h the next start calls
+  `app.disableHardwareAcceleration()` (software rendering, avoids GPU-driven white screens).
+  Crashes from older versions, crashes older than 24 h, and crashes while already in safe mode
+  stop counting. Force it with `--safe-mode` or `REMMIN_SAFE_MODE=1`
 - `.github/workflows/release.yml` — GitHub Actions: on every push to `main`, if the version in
   `desktop/package.json` has no GitHub release yet, build the NSIS setup and the portable zip
   (windows-latest runner, `npm ci`, `electron-builder --win nsis dir`, `make-portable.ps1`) and
@@ -83,6 +84,9 @@ Plain HTML/CSS/JS — no build step, no npm. Open `index.html` to run.
   the code keeps normal emoji characters (📋, 🔒, 🧲, …), but the custom colour font
   `emoji/remmin-emoji.woff2` — built from the drawings in `emoji/svg/` — draws them in
   the site's own style and theme colour (`@font-face 'Remmin Emoji'` in `style.css`).
+  Theme colours are embedded as numbered CPAL palettes by `scripts/build-emoji-font.py`; keep
+  the `base-palette` indices in `style.css` in sync. Do not reintroduce `override-colors`:
+  Electron 45.8.0 can crash while freeing DirectWrite palette overrides.
 - **New or changed icon:** draw/edit its 24×24 SVG in `emoji/svg/`, named
   `<unicode-hex>-<name>.svg` (colours: `#8b7ff5` lines, `#c9c2ff` light details,
   `#3a3178` filling — copy an existing file as the example), then run

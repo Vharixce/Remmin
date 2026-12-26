@@ -19,10 +19,12 @@ const WEB_ROOT = app.isPackaged ? path.join(__dirname, 'web') : path.join(__dirn
 
 /* ---- crash diagnostics and safe mode ----
  * A white screen during use is almost always a dead GPU or renderer process. Every crash is
- * logged to remmin-crash-log.txt in the app data folder. After 2 crashes within 24 hours the
- * next start runs with hardware acceleration disabled (safe mode: software rendering), which
- * avoids GPU-driven white screens. Crashes older than 24 h stop counting, so a healthy machine
- * returns to normal rendering by itself. Force safe mode with --safe-mode or REMMIN_SAFE_MODE=1. */
+ * logged to remmin-crash-log.txt in the app data folder. After 2 normal-mode crashes of the
+ * current version within 24 hours the next start runs with hardware acceleration disabled
+ * (safe mode: software rendering), which avoids GPU-driven white screens. Older versions,
+ * crashes older than 24 h, and crashes while already in safe mode stop counting, so a healthy
+ * machine returns to normal rendering by itself. Force safe mode with --safe-mode or
+ * REMMIN_SAFE_MODE=1. */
 let dataDir = '';
 try { dataDir = app.getPath('userData'); } catch (_) { /* not available yet: log to the console only */ }
 const CRASH_LOG = dataDir ? path.join(dataDir, 'remmin-crash-log.txt') : '';
@@ -38,7 +40,10 @@ function recordCrash(kind, detail) {
     let state = { crashes: [] };
     try { state = JSON.parse(fs.readFileSync(CRASH_STATE, 'utf8')) || state; } catch (_) { /* first run */ }
     if (!Array.isArray(state.crashes)) state.crashes = [];
-    state.crashes.push({ at: Date.now(), kind, detail: String(detail).slice(0, 200) });
+    state.crashes.push({
+        at: Date.now(), kind, detail: String(detail).slice(0, 200),
+        version: app.getVersion(), safeMode
+    });
     state.crashes = state.crashes.slice(-20);
     try { fs.writeFileSync(CRASH_STATE, JSON.stringify(state)); } catch (_) { /* ignore */ }
 }
@@ -47,13 +52,17 @@ function recentCrashes() {
     try {
         const state = JSON.parse(fs.readFileSync(CRASH_STATE, 'utf8')) || {};
         const day = 24 * 60 * 60 * 1000;
-        return (Array.isArray(state.crashes) ? state.crashes : []).filter((c) => c && Date.now() - c.at < day).length;
+        const version = app.getVersion();
+        // Obsolete versions and crashes in safe mode must not keep safe mode armed forever.
+        return (Array.isArray(state.crashes) ? state.crashes : []).filter((c) =>
+            c && c.version === version && c.safeMode !== true && Date.now() - c.at < day).length;
     } catch (_) { return 0; }
 }
 const forcedSafe = process.argv.includes('--safe-mode') || process.env.REMMIN_SAFE_MODE === '1';
-const safeMode = forcedSafe || recentCrashes() >= 2;
+const automaticSafeCrashes = recentCrashes();
+const safeMode = forcedSafe || automaticSafeCrashes >= 2;
 if (safeMode) app.disableHardwareAcceleration(); // must happen before the ready event
-logCrash(`START ${app.getVersion()} — ${safeMode ? `SAFE MODE (software rendering${forcedSafe ? ', forced' : `, ${recentCrashes()} recent crashes`})` : 'normal mode (hardware acceleration)'}`);
+logCrash(`START ${app.getVersion()} — ${safeMode ? `SAFE MODE (software rendering${forcedSafe ? ', forced' : `, ${automaticSafeCrashes} recent crashes`})` : 'normal mode (hardware acceleration)'}`);
 
 function unregisterQuitShortcut() {
     if (!quitRegistered) return;

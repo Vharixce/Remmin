@@ -112,25 +112,26 @@
         U+1F515, U+1F517, U+1F550, U+1F58A, U+1F58D, U+1F5A5, U+1F5B1, U+1F5BC, U+1F5C2, U+1F5D1,
         U+1F5D2, U+1F5DC, U+1F5E3, U+1F9E9, U+1F9F2, U+1FA9F, U+1FAA3, U+FE0F;
 }
-/* 0 = lines, 1 = light details, 2 = filling */
-@font-palette-values --emoji-on-primary { font-family: 'Remmin Emoji'; override-colors: 0 #ffffff, 1 #ffffff, 2 #4a3fa8; }
-@font-palette-values --emoji-red { font-family: 'Remmin Emoji'; override-colors: 0 #ef6c70, 1 #fcc0c2, 2 #5b2527; }
-@font-palette-values --emoji-on-red { font-family: 'Remmin Emoji'; override-colors: 0 #ffffff, 1 #ffffff, 2 #993336; }
-@font-palette-values --emoji-orange { font-family: 'Remmin Emoji'; override-colors: 0 #efa06c, 1 #fcd8c0, 2 #5b3a25; }
-@font-palette-values --emoji-on-orange { font-family: 'Remmin Emoji'; override-colors: 0 #241002, 1 #241002, 2 #edad82; }
-@font-palette-values --emoji-yellow { font-family: 'Remmin Emoji'; override-colors: 0 #efd06c, 1 #fceec0, 2 #5b4e25; }
-@font-palette-values --emoji-on-yellow { font-family: 'Remmin Emoji'; override-colors: 0 #231a02, 1 #231a02, 2 #edd482; }
-@font-palette-values --emoji-green { font-family: 'Remmin Emoji'; override-colors: 0 #6cefa3, 1 #c0fcd9, 2 #255b3b; }
-@font-palette-values --emoji-on-green { font-family: 'Remmin Emoji'; override-colors: 0 #04200f, 1 #04200f, 2 #82edaf; }
-@font-palette-values --emoji-cyan { font-family: 'Remmin Emoji'; override-colors: 0 #6cddef, 1 #c0f4fc, 2 #25535b; }
-@font-palette-values --emoji-on-cyan { font-family: 'Remmin Emoji'; override-colors: 0 #02212a, 1 #02212a, 2 #82dfed; }
-@font-palette-values --emoji-blue { font-family: 'Remmin Emoji'; override-colors: 0 #6c9eef, 1 #c0d7fc, 2 #253a5b; }
-@font-palette-values --emoji-on-blue { font-family: 'Remmin Emoji'; override-colors: 0 #ffffff, 1 #ffffff, 2 #335a99; }
-@font-palette-values --emoji-magenta { font-family: 'Remmin Emoji'; override-colors: 0 #ef6cdb, 1 #fcc0f3, 2 #5b2552; }
-@font-palette-values --emoji-on-magenta { font-family: 'Remmin Emoji'; override-colors: 0 #ffffff, 1 #ffffff, 2 #99338a; }
-@font-palette-values --emoji-grey { font-family: 'Remmin Emoji'; override-colors: 0 #a8acb3, 1 #dbdde0, 2 #3e3f42; }
-@font-palette-values --emoji-on-grey { font-family: 'Remmin Emoji'; override-colors: 0 #ffffff, 1 #ffffff, 2 #62656a; }
-@font-palette-values --emoji-danger { font-family: 'Remmin Emoji'; override-colors: 0 #f87171, 1 #fecaca, 2 #5b2330; }
+/* Within each palette: 0 = lines, 1 = light details, 2 = filling.
+   base-palette indices must match THEME_PALETTES in scripts/build-emoji-font.py. */
+@font-palette-values --emoji-on-primary { font-family: 'Remmin Emoji'; base-palette: 1; }
+@font-palette-values --emoji-red { font-family: 'Remmin Emoji'; base-palette: 2; }
+@font-palette-values --emoji-on-red { font-family: 'Remmin Emoji'; base-palette: 3; }
+@font-palette-values --emoji-orange { font-family: 'Remmin Emoji'; base-palette: 4; }
+@font-palette-values --emoji-on-orange { font-family: 'Remmin Emoji'; base-palette: 5; }
+@font-palette-values --emoji-yellow { font-family: 'Remmin Emoji'; base-palette: 6; }
+@font-palette-values --emoji-on-yellow { font-family: 'Remmin Emoji'; base-palette: 7; }
+@font-palette-values --emoji-green { font-family: 'Remmin Emoji'; base-palette: 8; }
+@font-palette-values --emoji-on-green { font-family: 'Remmin Emoji'; base-palette: 9; }
+@font-palette-values --emoji-cyan { font-family: 'Remmin Emoji'; base-palette: 10; }
+@font-palette-values --emoji-on-cyan { font-family: 'Remmin Emoji'; base-palette: 11; }
+@font-palette-values --emoji-blue { font-family: 'Remmin Emoji'; base-palette: 12; }
+@font-palette-values --emoji-on-blue { font-family: 'Remmin Emoji'; base-palette: 13; }
+@font-palette-values --emoji-magenta { font-family: 'Remmin Emoji'; base-palette: 14; }
+@font-palette-values --emoji-on-magenta { font-family: 'Remmin Emoji'; base-palette: 15; }
+@font-palette-values --emoji-grey { font-family: 'Remmin Emoji'; base-palette: 16; }
+@font-palette-values --emoji-on-grey { font-family: 'Remmin Emoji'; base-palette: 17; }
+@font-palette-values --emoji-danger { font-family: 'Remmin Emoji'; base-palette: 18; }
 
 :root { font-palette: var(--emoji); }
 /* on a button in the theme colour: lines in the colour of its text */

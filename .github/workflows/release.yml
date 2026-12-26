@@ -1,8 +1,9 @@
 name: Build and release Windows installer
 
 # Every push to main: when the version in desktop/package.json does not have a GitHub
-# release yet, build the Windows installer and publish the release automatically.
-# The desktop app's built-in updater (startup + every 4 h) then offers the update.
+# release yet, build the Windows setup (NSIS) and the portable zip, and publish both.
+# The installed app updates via electron-updater (latest.yml); the portable app
+# (PORTABLE.txt next to the exe, no installer) self-updates from the portable zip.
 # No secrets to configure: Actions provides GITHUB_TOKEN itself (contents: write).
 # Pushes that do not bump the version only run the quick existence check, no build.
 
@@ -41,7 +42,7 @@ jobs:
             echo "Release v$VERSION already exists; nothing to build."
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
-            echo "No release for v$VERSION yet; building the installer."
+            echo "No release for v$VERSION yet; building."
           fi
 
       - name: Install dependencies
@@ -49,9 +50,31 @@ jobs:
         working-directory: desktop
         run: npm ci
 
-      - name: Build and publish the Windows installer
+      - name: Build setup and unpacked app
         if: steps.check.outputs.exists == 'false'
         working-directory: desktop
+        run: npx electron-builder --win nsis dir --x64 --publish never
+
+      - name: Package the portable zip
+        if: steps.check.outputs.exists == 'false'
+        working-directory: desktop
+        shell: pwsh
+        run: pwsh -NoProfile -File ./make-portable.ps1 -Version "${{ steps.check.outputs.version }}"
+
+      - name: Publish the release
+        if: steps.check.outputs.exists == 'false'
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npx electron-builder --win nsis --x64 --publish always
+        run: |
+          VERSION="${{ steps.check.outputs.version }}"
+          cd desktop/dist
+          gh release create "v$VERSION" \
+            "Remmin-Setup-$VERSION.exe" \
+            "Remmin-Setup-$VERSION.exe.blockmap" \
+            "latest.yml" \
+            "Remmin-portable-$VERSION.zip" \
+            --repo "${{ github.repository }}" \
+            --target "${{ github.sha }}" \
+            --title "Remmin $VERSION" \
+            --generate-notes

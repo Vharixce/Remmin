@@ -6,11 +6,13 @@ const { app, BrowserWindow, Menu, globalShortcut, ipcMain, desktopCapturer, dial
 const { createShortcutLock } = require('./lock');
 const { installDisplayCapture } = require('./display-capture');
 const { installAutoUpdater } = require('./updater');
+const { installPortableUpdater } = require('./portable-updater');
 
 const QUIT_SHORTCUT = 'CommandOrControl+Shift+Q';
 let mainWindow = null, shortcutLock = null, gridLock = false, quitRegistered = false;
 let retryPageFile = null; // the page the Try again button of the load-error page reloads
 let updateManager = null;
+let portableUpdater = null; // portable mode (PORTABLE.txt next to the exe): GitHub zip self-update
 let kiosk = process.argv.includes('--kiosk');
 // Packaged site files live in web/; development loads them from the repository root.
 const WEB_ROOT = app.isPackaged ? path.join(__dirname, 'web') : path.join(__dirname, '..');
@@ -177,9 +179,10 @@ ipcMain.on('remmin-retry-load', (event) => {
 // When an update exists, the updater's own Download dialog opens from the update-available event.
 ipcMain.handle('remmin-check-updates', async (event) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) return { available: false, error: 'no window' };
-    if (!updateManager) return { available: false, dev: true }; // not packaged: no updater
+    const updater = portableUpdater || updateManager;
+    if (!updater) return { available: false, dev: true }; // not packaged: no updater
     try {
-        const result = await updateManager.checkNow();
+        const result = await updater.checkNow();
         const current = app.getVersion();
         const version = result && result.updateInfo && result.updateInfo.version;
         // only a genuinely newer version counts (never offer a downgrade)
@@ -215,6 +218,28 @@ function startAutoUpdater() {
     }
 }
 
+// installed (NSIS setup) -> electron-updater; portable (plain folder with PORTABLE.txt
+// next to the exe, no installer) -> the GitHub zip self-updater. Dev builds: neither.
+function startUpdates() {
+    if (!app.isPackaged) return;
+    const appDir = path.dirname(process.execPath);
+    if (fs.existsSync(path.join(appDir, 'PORTABLE.txt'))) {
+        logCrash(`update mode: portable (${appDir})`);
+        portableUpdater = installPortableUpdater({
+            dialog,
+            getWindow: () => mainWindow,
+            logger: { warn: (m) => logCrash(m) },
+            quit: () => app.quit(),
+            appDir,
+            exeName: path.basename(process.execPath),
+            version: app.getVersion()
+        });
+    } else {
+        logCrash('update mode: installed (NSIS + electron-updater)');
+        startAutoUpdater();
+    }
+}
+
 app.whenReady().then(() => {
     installDisplayCapture({
         session: session.defaultSession,
@@ -228,7 +253,7 @@ app.whenReady().then(() => {
         kiosk = false;
     }
     createWindow();
-    startAutoUpdater();
+    startUpdates();
     app.on('activate', () => {
         if (BrowserWindow.getAllWindows().length === 0) createWindow();
     });
@@ -240,6 +265,10 @@ app.on('window-all-closed', () => {
 
 app.on('will-quit', () => {
     logCrash('QUIT (clean exit)');
+    if (portableUpdater) {
+        portableUpdater.dispose();
+        portableUpdater = null;
+    }
     if (updateManager) {
         updateManager.dispose();
         updateManager = null;

@@ -22,13 +22,21 @@ Plain HTML/CSS/JS — no build step, no npm. Open `index.html` to run.
   rendering, avoids GPU-driven white screens); crashes older than 24 h stop counting. Force it
   with `--safe-mode` or `REMMIN_SAFE_MODE=1`
 - `.github/workflows/release.yml` — GitHub Actions: on every push to `main`, if the version in
-  `desktop/package.json` has no GitHub release yet, build the Windows installer (windows-latest
-  runner, `npm ci` + `electron-builder --publish always`) and publish the release with the
-  automatic `GITHUB_TOKEN` (no secrets to configure). Pushes without a version bump only run the
-  quick existence check, no build. The desktop updater then offers the update and asks before
-  downloading (`autoDownload = false` in `desktop/updater.js`). Settings → Preferences has a
+  `desktop/package.json` has no GitHub release yet, build the NSIS setup and the portable zip
+  (windows-latest runner, `npm ci`, `electron-builder --win nsis dir`, `make-portable.ps1`) and
+  publish both with `gh release create` (automatic `GITHUB_TOKEN`, no secrets). Pushes without a
+  version bump only run the quick existence check, no build. Settings → Preferences has a
   **Check for updates** button (`remmin-check-updates` IPC via `desktop/preload.js`), hidden in
-  the browser where no updater exists
+  the browser where no updater exists.
+- Update modes (`desktop/main.js` → `startUpdates()`): installed (NSIS) uses electron-updater
+  (`desktop/updater.js`, asks before downloading, `autoDownload = false`); portable — a plain
+  folder with `PORTABLE.txt` next to `Remmin.exe` — uses `desktop/portable-updater.js`: checks
+  the public GitHub releases API (startup + every 4 h + the button), asks before downloading
+  `Remmin-portable-<version>.zip`, then a detached PowerShell helper waits for exit, swaps the
+  app folder (rollback on failure) and relaunches. Notes stay in `%APPDATA%\remmin-desktop`,
+  shared between installed and portable. Build portable locally with `npm run build:portable`
+  (`electron-builder --win dir` + `desktop/make-portable.ps1`, which adds the marker and zips
+  `dist/win-unpacked`)
 - `style.css` — all styling
 - `i18n.js` — translations (8 languages)
 - `piper-tts.js` — Piper TTS wrapper module

@@ -1319,6 +1319,15 @@
                     </select>
                 </div>
                 <div class="settings-sub">Everything on this page is saved right away, on this device only.</div>
+                <div id="updateSection">
+                    <div class="settings-title">App updates (desktop app)</div>
+                    <div class="settings-sub">The installed desktop app checks for new versions itself (at startup and every 4 hours). New versions are built and published automatically after every commit to GitHub. This button checks right now; you choose whether to download.</div>
+                    <div class="plan-row">
+                        <label>Version</label>
+                        <span id="updateStatus" class="settings-sub" style="margin:0;"></span>
+                        <button class="btn" id="checkUpdatesBtn" type="button">Check for updates</button>
+                    </div>
+                </div>
             </div>
             <div class="settings-section" data-settings-panel="admin" hidden>
                 <div class="settings-title">Admin Panel</div>

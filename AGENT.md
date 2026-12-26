@@ -21,6 +21,14 @@ Plain HTML/CSS/JS — no build step, no npm. Open `index.html` to run.
   ≥2 crashes within 24 h the next start calls `app.disableHardwareAcceleration()` (software
   rendering, avoids GPU-driven white screens); crashes older than 24 h stop counting. Force it
   with `--safe-mode` or `REMMIN_SAFE_MODE=1`
+- `.github/workflows/release.yml` — GitHub Actions: on every push to `main`, if the version in
+  `desktop/package.json` has no GitHub release yet, build the Windows installer (windows-latest
+  runner, `npm ci` + `electron-builder --publish always`) and publish the release with the
+  automatic `GITHUB_TOKEN` (no secrets to configure). Pushes without a version bump only run the
+  quick existence check, no build. The desktop updater then offers the update and asks before
+  downloading (`autoDownload = false` in `desktop/updater.js`). Settings → Preferences has a
+  **Check for updates** button (`remmin-check-updates` IPC via `desktop/preload.js`), hidden in
+  the browser where no updater exists
 - `style.css` — all styling
 - `i18n.js` — translations (8 languages)
 - `piper-tts.js` — Piper TTS wrapper module

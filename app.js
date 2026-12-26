@@ -24636,6 +24636,30 @@ RemminStore.ready.then(async () => {
         });
     }
 
+    /* ---- app updates (installed desktop app only) ---- */
+    if ($('checkUpdatesBtn')) {
+        if (!window.remminDesktop || !window.remminDesktop.checkForUpdates) {
+            const section = $('updateSection');
+            if (section) section.hidden = true; // in the browser there is no updater
+        } else {
+            $('checkUpdatesBtn').addEventListener('click', async () => {
+                const btn = $('checkUpdatesBtn'), status = $('updateStatus');
+                btn.disabled = true;
+                status.textContent = 'Checking…';
+                try {
+                    const r = await window.remminDesktop.checkForUpdates();
+                    if (r.dev) { status.textContent = 'Only in the installed app'; toast('Update checks only work in the installed desktop app'); }
+                    else if (r.error) { status.textContent = 'Check failed'; toast(`Update check failed: ${r.error}`); }
+                    else if (r.available) { status.textContent = `Remmin ${r.current} — version ${r.version} available`; toast(`Remmin ${r.version} is available: choose Download in the dialog`); }
+                    else { status.textContent = `Remmin ${r.current} — up to date`; toast(`Remmin ${r.current} is up to date`); }
+                } catch (err) {
+                    status.textContent = 'Check failed';
+                    toast(`Update check failed: ${err && err.message ? err.message : err}`);
+                } finally { btn.disabled = false; }
+            });
+        }
+    }
+
     /* ---- listening ---- */
     const dict = { recorder: null, stream: null, chunks: [], startedAt: 0, timer: null, ctx: null, analyser: null, raf: 0, busy: false, cancelled: false, abort: null };
     function setDictateStatus(text, mode) { // mode: idle | recording | busy

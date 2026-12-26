@@ -173,6 +173,27 @@ ipcMain.on('remmin-retry-load', (event) => {
     mainWindow.loadFile(retryPageFile).catch((err) => logCrash(`loadFile retry: ${err && err.message}`));
 });
 
+// the Check for updates button (Settings → Preferences): ask the updater, report back.
+// When an update exists, the updater's own Download dialog opens from the update-available event.
+ipcMain.handle('remmin-check-updates', async (event) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) return { available: false, error: 'no window' };
+    if (!updateManager) return { available: false, dev: true }; // not packaged: no updater
+    try {
+        const result = await updateManager.checkNow();
+        const current = app.getVersion();
+        const version = result && result.updateInfo && result.updateInfo.version;
+        // only a genuinely newer version counts (never offer a downgrade)
+        const newer = (a, b) => {
+            const pa = String(a).split('.').map(Number), pb = String(b).split('.').map(Number);
+            for (let i = 0; i < 3; i++) { if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0); }
+            return false;
+        };
+        return { available: !!version && newer(version, current), version: version || current, current };
+    } catch (error) {
+        return { available: false, error: error && error.message ? error.message : String(error) };
+    }
+});
+
 // GPU and other child processes (renderers of our window are counted in createWindow).
 // A dead GPU process is the usual cause of a white window during use.
 app.on('child-process-gone', (event, details) => {

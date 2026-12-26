@@ -116,7 +116,12 @@ Plain HTML/CSS/JS — no build step, no npm. Open `index.html` to run.
 ## Versie bij elke update (IMPORTANT — standing user instruction)
 
 - **Verhoog bij elke update het versienummer met exact 0.0.1** in zowel
-  `desktop/package.json` als `desktop/package-lock.json` (bijvoorbeeld 2.0.0 → 2.0.1).
+  `desktop/package.json` als `desktop/package-lock.json`.
+- **De laatste twee getallen (minor en patch) zijn elk maximaal 9** — het telt als een
+  kilometerteller: staat de patch op 9, dan is de volgende versie minor + 1 met patch 0
+  (bijvoorbeeld 2.0.9 → 2.1.0); staat ook de minor op 9, dan major + 1 met minor en patch 0
+  (2.9.9 → 3.0.0). Reeks: 2.0.8 → 2.0.9 → 2.1.0 → 2.1.1 → … → 2.1.9 → 2.2.0 → … → 2.9.9 → 3.0.0.
+  Een patch die al boven 9 staat (bijv. 2.0.19) rolt bij de volgende update eveneens om (→ 2.1.0).
 - Doe dit vóór het bouwen van de Windows-installer en vóór het committen van de update.
 
 ## Summary language (standing user instruction)

@@ -1,6 +1,6 @@
 {
   "name": "remmin-desktop",
-  "version": "2.0.10",
+  "version": "2.0.11",
   "private": true,
   "author": "6feathers",
   "description": "Optional Electron shell for Remmin with focused 3D Grid shortcut locking",
@@ -16,7 +16,7 @@
     "node": ">=22.12.0"
   },
   "devDependencies": {
-    "electron": "45.8.2",
+    "electron": "45.8.0",
     "electron-builder": "26.18.0"
   },
   "build": {

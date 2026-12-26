@@ -9,6 +9,15 @@ feed for `Vharixce/Remmin`.
 - Development mode (`npm start`) does not check for updates.
 - Only stable releases are used; drafts and prereleases are not update channels.
 
+## Electron runtime pin
+
+Version 2.0.11 pins Electron 45.8.0. Electron 45.8.1 and 45.8.2 can crash the
+renderer with `STATUS_BREAKPOINT` during style/layout updates in container-query
+and `content-visibility` layouts; see `electron/electron#56405`:
+<https://github.com/electron/electron/issues/56405>. Keep 45.8.0 until a stable
+Electron release contains the upstream fix, then retest calendar dragging and
+other layout-heavy redraws before upgrading.
+
 ## Publish a release
 
 1. Increase the version by exactly `0.0.1` in both `package.json` and

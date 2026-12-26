@@ -2,7 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { app, BrowserWindow, Menu, globalShortcut, ipcMain, desktopCapturer, dialog, session } = require('electron');
+const { app, BrowserWindow, Menu, Tray, nativeImage, globalShortcut, ipcMain, desktopCapturer, dialog, session } = require('electron');
 const { createShortcutLock } = require('./lock');
 const { installDisplayCapture } = require('./display-capture');
 const { installAutoUpdater } = require('./updater');
@@ -10,6 +10,7 @@ const { installPortableUpdater } = require('./portable-updater');
 
 const QUIT_SHORTCUT = 'CommandOrControl+Shift+Q';
 let mainWindow = null, loadingWindow = null, shortcutLock = null, gridLock = false, quitRegistered = false;
+let tray = null, closeToTray = true, isQuitting = false;
 let retryPageFile = null; // the page the Try again button of the load-error page reloads
 let bootTimer = null, bootFinished = false, updatesStarted = false;
 let updateManager = null;
@@ -76,7 +77,7 @@ function unregisterQuitShortcut() {
 }
 function registerQuitShortcut() {
     if (quitRegistered) return true;
-    quitRegistered = globalShortcut.register(QUIT_SHORTCUT, () => app.quit());
+    quitRegistered = globalShortcut.register(QUIT_SHORTCUT, () => { isQuitting = true; app.quit(); });
     if (!quitRegistered) console.warn(`Could not reserve ${QUIT_SHORTCUT}`);
     return quitRegistered;
 }
@@ -132,6 +133,37 @@ function createBootLoader(browserWindow) {
     bootTimer = setTimeout(finishBoot, 25000);
 }
 
+function createTray() {
+    if (tray) return;
+    const iconPath = path.join(WEB_ROOT, 'remmin_logo.png');
+    let image = nativeImage.createFromPath(iconPath);
+    if (image.isEmpty()) {
+        // fall back to the bundled ico (dev only; not shipped in the packaged files list)
+        image = nativeImage.createFromPath(path.join(__dirname, 'build', 'remmin-icon.ico'));
+    }
+    if (image.isEmpty()) return; // no icon available: skip the tray entirely
+    if (process.platform === 'win32') image = image.resize({ width: 16, height: 16 });
+    tray = new Tray(image);
+    tray.setToolTip('Remmin');
+    const contextMenu = Menu.buildFromTemplate([
+        { label: 'Show Remmin', click: () => showMainWindow() },
+        { type: 'separator' },
+        { label: 'Quit', click: () => { isQuitting = true; app.quit(); } }
+    ]);
+    tray.setContextMenu(contextMenu);
+    tray.on('click', () => showMainWindow());
+}
+
+function showMainWindow() {
+    if (!mainWindow || mainWindow.isDestroyed()) {
+        if (app.isReady()) createWindow();
+        return;
+    }
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+}
+
 function createWindow() {
     gridLock = false;
     bootFinished = false;
@@ -155,6 +187,13 @@ function createWindow() {
         }
     });
     mainWindow = browserWindow;
+    // Close to system tray: hide instead of closing when the user clicks the X button.
+    // Actual quit (tray menu, Ctrl+Shift+Q, updater) sets isQuitting first so the close proceeds.
+    browserWindow.on('close', (event) => {
+        if (isQuitting || !closeToTray || kiosk) return;
+        event.preventDefault();
+        browserWindow.hide();
+    });
     shortcutLock = createShortcutLock({ globalShortcut });
     shortcutLock.setFocused(browserWindow.isFocused());
     browserWindow.on('focus', () => { if (shortcutLock) shortcutLock.setFocused(true); syncQuitShortcut(); });
@@ -242,6 +281,17 @@ ipcMain.on('remmin-boot-done', (event) => {
     finishBoot();
 });
 
+// Settings → Preferences: "Keep Remmin in the system tray when closing" (default on).
+ipcMain.on('remmin-set-close-to-tray', (event, value) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) return;
+    closeToTray = !!value;
+});
+
+ipcMain.handle('remmin-get-close-to-tray', (event) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) return true;
+    return closeToTray;
+});
+
 ipcMain.on('grid-lock-changed', (event, value) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) return;
     gridLock = !!value;
@@ -326,13 +376,11 @@ if (hasSingleInstanceLock) {
             if (app.isReady()) createWindow();
             return;
         }
-        if (mainWindow.isMinimized()) mainWindow.restore();
         if (!bootFinished) {
             if (loadingWindow && !loadingWindow.isDestroyed() && !loadingWindow.isVisible()) loadingWindow.show();
             return;
         }
-        mainWindow.show();
-        mainWindow.focus();
+        showMainWindow();
     });
     app.whenReady().then(() => {
         installDisplayCapture({
@@ -346,12 +394,16 @@ if (hasSingleInstanceLock) {
             console.error('Kiosk mode needs its quit shortcut; starting in a normal window instead');
             kiosk = false;
         }
+        if (!kiosk) createTray();
         createWindow();
         app.on('activate', () => {
             if (!mainWindow) createWindow();
+            else showMainWindow();
         });
     });
 }
+
+app.on('before-quit', () => { isQuitting = true; });
 
 app.on('window-all-closed', () => {
     if (hasSingleInstanceLock && process.platform !== 'darwin') app.quit();
@@ -371,5 +423,6 @@ app.on('will-quit', () => {
         updateManager = null;
     }
     if (shortcutLock) shortcutLock.dispose();
+    if (tray) { tray.destroy(); tray = null; }
     unregisterQuitShortcut();
 });

@@ -24,6 +24,11 @@ Plain HTML/CSS/JS — no build step, no npm. Open `index.html` to run.
   `did-fail-load` then a dark error page (Try again via `remmin-retry-load`), and one auto-reload
   on `render-process-gone` (renderer crash). A single-instance lock focuses the existing window
   on a second launch instead of duplicating alarms, sync, shortcuts and Chromium memory use.
+  System tray: a tray icon (from `remmin_logo.png`) with a Show/Quit menu is created on startup.
+  Clicking the window's X button hides to the tray instead of quitting (default on; the
+  `closeToTray` pref in Settings → Preferences, synced via `remmin-set-close-to-tray` IPC).
+  Real quit paths (tray Quit, Ctrl+Shift+Q, updater, `before-quit`) set `isQuitting` first so the
+  close interception does not block them. Kiosk mode skips the tray entirely.
   Crash diagnostics: every renderer/GPU crash, load failure and frozen page is appended to
   `remmin-crash-log.txt` in the app data folder (`app.getPath('userData')`). Safe mode: after
   ≥2 normal-mode crashes of the current version within 24 h the next start calls

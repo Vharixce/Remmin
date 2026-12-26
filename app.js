@@ -422,7 +422,8 @@ RemminStore.ready.then(async () => {
             scheduleCollapsed: true,
             mode: 'text',
             drawMode: 'draw',
-            webPicType: '' // a picture dragged from a website: the file type to keep ('' = the smallest file)
+            webPicType: '', // a picture dragged from a website: the file type to keep ('' = the smallest file)
+            closeToTray: true // desktop app: hide to the system tray when the X button is clicked
         },
         alarms: {},
         // Deleted note/folder ids with the time they were deleted, so a sync
@@ -23935,7 +23936,11 @@ RemminStore.ready.then(async () => {
         if (tab === 'pass') updatePassPanel();
         if (tab === 'admin') $('broadcastInput').value = broadcastText();
         if (tab === 'dictate') { dictateDraft = null; fillDictateSettings(); }
-        if (tab === 'prefs') $('webPicType').value = PIC_TYPES[state.prefs.webPicType] ? state.prefs.webPicType : '';
+        if (tab === 'prefs') {
+            $('webPicType').value = PIC_TYPES[state.prefs.webPicType] ? state.prefs.webPicType : '';
+            const trayBox = $('closeToTray');
+            if (trayBox) trayBox.checked = state.prefs.closeToTray !== false;
+        }
     }
     // Preferences: the language of the site and the colour theme (both on this device only)
     $('langSelect').innerHTML = Object.entries(I18N.LANGS).map(([code, name]) => `<option value="${code}" lang="${code}">${name}</option>`).join('');
@@ -23968,6 +23973,22 @@ RemminStore.ready.then(async () => {
     });
     updatePickedTheme();
     $('webPicType').addEventListener('change', () => { state.prefs.webPicType = $('webPicType').value; savePrefs(); });
+
+    /* ---- close to system tray (desktop app only, default on) ---- */
+    if ($('closeToTray')) {
+        if (!window.remminDesktop || !window.remminDesktop.setCloseToTray) {
+            const section = $('traySection');
+            if (section) section.hidden = true; // in the browser there is no system tray
+        } else {
+            // push the saved preference to the Electron main process (default: on)
+            window.remminDesktop.setCloseToTray(state.prefs.closeToTray !== false);
+            $('closeToTray').addEventListener('change', () => {
+                state.prefs.closeToTray = $('closeToTray').checked;
+                savePrefs();
+                window.remminDesktop.setCloseToTray(state.prefs.closeToTray);
+            });
+        }
+    }
 
     /* ---------------- moving lines on the site background ----------------
      * An axonometric grid of dots (every other column half a step lower) that only shows near

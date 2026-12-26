@@ -26,7 +26,6 @@
     --danger: #f87171;
     --hover: #2a2a36;
     --sidebar-width: 260px;
-    --hubs-width: 72px;
     /* how things move: --ease for changes in place, --ease-out for things that come in */
     --ease: cubic-bezier(.4, 0, .2, 1);
     --ease-out: cubic-bezier(.22, 1, .36, 1);
@@ -174,21 +173,19 @@ button:disabled {
 
 .app {
     display: grid;
-    grid-template-columns: var(--sidebar-width) 8px 1fr var(--hubs-width);
+    grid-template-columns: var(--sidebar-width) 8px 1fr 0px;
     height: 100vh;
     height: 100dvh;
     position: relative;
 }
 
 .app.sidebar-right {
-    grid-template-columns: var(--hubs-width) 1fr 8px var(--sidebar-width);
+    grid-template-columns: 0px 1fr 8px var(--sidebar-width);
 }
 
-/* the Hubs bar is always on the other side than the Explorer */
 .app .sidebar { grid-column: 1; grid-row: 1; }
 .app .sidebar-splitter { grid-column: 2; grid-row: 1; }
 .app .main { grid-column: 3; grid-row: 1; }
-.app .hubs-bar { grid-column: 4; grid-row: 1; }
 
 .app.sidebar-right .sidebar {
     grid-column: 4;
@@ -205,14 +202,12 @@ button:disabled {
     grid-row: 1;
 }
 
-.app.sidebar-right .hubs-bar { grid-column: 1; }
-
 .app.sidebar-collapsed {
-    grid-template-columns: 0 0 1fr var(--hubs-width);
+    grid-template-columns: 0 0 1fr 0px;
 }
 
 .app.sidebar-collapsed.sidebar-right {
-    grid-template-columns: var(--hubs-width) 1fr 0 0;
+    grid-template-columns: 0px 1fr 0 0;
 }
 
 .app.sidebar-collapsed .sidebar,
@@ -2754,71 +2749,8 @@ video.draw-video-full { position: fixed; left: -10000px; top: 0; width: 10px; he
 .video-embed.media-selected { outline: 3px solid var(--primary); outline-offset: 2px; }
 .voice-chip.media-selected { outline: 2px solid var(--primary); outline-offset: 2px; }
 
-/* ---------- Hubs bar (like the server list of Discord) ---------- */
-.hubs-bar {
-    display: flex; flex-direction: column; align-items: center; gap: 8px;
-    padding: 12px 0; background: #0b0c10; border-left: 1px solid var(--border);
-    overflow-y: auto; overflow-x: hidden; min-width: 0; z-index: 5;
-    scrollbar-width: none;
-}
-.sidebar-right .hubs-bar { border-left: 0; border-right: 1px solid var(--border); }
-.hubs-bar::-webkit-scrollbar { display: none; }
-.hub-sep { width: 32px; height: 2px; border-radius: 1px; background: rgba(255, 255, 255, .08); flex-shrink: 0; }
-.hub-btn {
-    position: relative; width: 48px; height: 48px; flex-shrink: 0; border: 0; padding: 0; cursor: pointer;
-    border-radius: 50%; background: #1e1f25; color: #dbdee1; font-size: 20px; font-weight: 700;
-    display: flex; align-items: center; justify-content: center;
-    transition: border-radius .28s var(--ease-out), background-color .28s var(--ease), color .28s var(--ease), box-shadow .28s var(--ease);
-}
-.hub-btn:hover, .hub-btn.active { border-radius: 16px; background: var(--hub); color: #fff; }
-.hub-btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-/* the little pill on the outer side: active = tall, hover = short */
-.hub-btn::before {
-    content: ''; position: absolute; right: -12px; top: 50%; width: 4px; height: 40px; border-radius: 4px 0 0 4px;
-    background: #fff; transform: translateY(-50%) scaleY(0); transition: transform .3s var(--ease-out);
-}
-.sidebar-right .hub-btn::before { right: auto; left: -12px; border-radius: 0 4px 4px 0; }
-.hub-btn:hover::before { transform: translateY(-50%) scaleY(.5); }
-.hub-btn.active::before { transform: translateY(-50%) scaleY(1); }
-.hub-btn[data-hub="personal"] { --hub: #23a55a; }
-.hub-btn[data-hub="blue"] { --hub: #2f6fed; }
-.hub-btn[data-hub="orange"] { --hub: #e8442f; }
-.hub-btn[data-hub="friends"] { --hub: #8b5cf6; }
-/* the coloured square itself (not only on hover): a coloured ring */
-.hub-btn { box-shadow: inset 0 0 0 2px var(--hub); }
-.hub-btn:hover, .hub-btn.active { box-shadow: none; }
-.hub-tip {
-    position: fixed; z-index: 3000; pointer-events: none; padding: 7px 11px; border-radius: 6px;
-    background: #111214; color: #f2f3f5; font-size: 13px; font-weight: 600; white-space: nowrap;
-    box-shadow: 0 6px 18px rgba(0, 0, 0, .5); transform: translateY(-50%);
-}
-.hub-tip[hidden] { display: none; }
-.hub-tip::after { content: ''; position: absolute; top: 50%; right: -5px; transform: translateY(-50%); border: 5px solid transparent; border-right: 0; border-left-color: #111214; }
-.hub-tip.right::after { right: auto; left: -5px; border: 5px solid transparent; border-left: 0; border-right-color: #111214; }
-/* collapse / expand the hubs */
-.hub-collapse { width: 28px; height: 22px; flex-shrink: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-dim); cursor: pointer; font-size: 16px; line-height: 1; }
-.hub-collapse:hover { background: rgba(255, 255, 255, .08); color: var(--text); }
-.app.hubs-collapsed { --hubs-width: 0px; }
-.app.hubs-collapsed .hubs-bar { display: none; }
-.expand-hubs { position: fixed; top: calc(50% + 52px); right: 8px; transform: translateY(-50%); z-index: 20; background: var(--panel); border: 1px solid var(--border); color: var(--text); border-radius: 6px; padding: 10px 6px; cursor: pointer; }
-.expand-hubs.left { right: auto; left: 8px; }
-.expand-hubs:hover { border-color: var(--primary); }
-.expand-hubs[hidden] { display: none; }
 /* a video this device can't play */
 .video-error { padding: 8px 10px; font-size: 12px; line-height: 1.4; color: #fbbf24; background: rgba(0, 0, 0, .55); border-radius: 0 0 8px 8px; }
-/* phones: a thin hubs bar on the other side than the Explorer, the page makes room for it */
-@media (max-width: 760px) {
-    .app:not(.hubs-collapsed) .hubs-bar {
-        display: flex; position: fixed; top: 0; bottom: 0; right: 0; width: 56px; padding: 10px 0; gap: 6px; z-index: 40;
-    }
-    .app.sidebar-right:not(.hubs-collapsed) .hubs-bar { right: auto; left: 0; }
-    .app:not(.hubs-collapsed) .main { margin-right: 56px; }
-    .app.sidebar-right:not(.hubs-collapsed) .main { margin-right: 0; margin-left: 56px; }
-    .hubs-bar .hub-btn { width: 40px; height: 40px; font-size: 17px; }
-    .hubs-bar .hub-btn::before { right: -8px; }
-    .sidebar-right .hubs-bar .hub-btn::before { left: -8px; }
-    .expand-hubs { top: auto; bottom: 90px; transform: none; padding: 12px 7px; }
-}
 
 /* the + to add windows to a note, and the empty note */
 .add-window-btn { font-weight: 700; padding-left: 12px; padding-right: 12px; white-space: nowrap; }
@@ -2841,19 +2773,6 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
 .pj-tag-ghost .pj-avatar { width: 18px; height: 18px; font-size: 9px; }
 .pj-card.pj-tag-target { outline: 2px dashed var(--primary); outline-offset: 2px; background: rgba(var(--primary-rgb), .12); }
 .pj-side-item { touch-action: none; }
-
-/* the hub logos */
-.hub-btn .hub-icon { width: 26px; height: 26px; display: block; pointer-events: none; }
-@media (max-width: 760px) { .hub-btn .hub-icon { width: 22px; height: 22px; } }
-
-/* the hub logos are pictures (hubs_icons/): …1 = normal (round), …2 = hover / active (square) */
-.hub-btn:has(.hub-img) { background: none !important; box-shadow: none !important; border-radius: 0 !important; }
-.hub-btn .hub-img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; user-select: none; transition: opacity .33s var(--ease); }
-/* the two pictures lie on top of each other and fade into one another */
-.hub-btn .hub-img.on { opacity: 0; }
-.hub-btn:hover .hub-img.on, .hub-btn.active .hub-img.on { opacity: 1; }
-.hub-btn:hover .hub-img.off, .hub-btn.active .hub-img.off { opacity: 0; }
-.hub-btn[data-hub="community"] { --hub: #bebfbf; }
 
 /* ---------- the option bar above a clicked picture / video / audio / sticky note ---------- */
 .ctx-bar { position: fixed; z-index: 70; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; max-width: min(680px, calc(100vw - 16px));
@@ -3025,33 +2944,20 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
 .mini-ctx-host .ctx-bar { z-index: 96; }
 .mini-player.mini-active { border-color: var(--primary); }
 
-/* ---------- collapse / expand buttons of the Explorer and the Hubs: big and wide, all at the same height ---------- */
-#collapseSidebar, .hub-collapse, .expand-sidebar, .expand-hubs {
+/* ---------- collapse / expand buttons of the Explorer: big and wide ---------- */
+#collapseSidebar, .expand-sidebar {
     width: 44px; height: 32px; padding: 0; flex-shrink: 0;
     display: inline-flex; align-items: center; justify-content: center;
     font-size: 24px; font-weight: 700; line-height: 1;
     background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 8px; cursor: pointer;
 }
-#collapseSidebar:hover, .hub-collapse:hover, .expand-sidebar:hover, .expand-hubs:hover { border-color: var(--primary); background: var(--hover); color: var(--text); }
+#collapseSidebar:hover, .expand-sidebar:hover { border-color: var(--primary); background: var(--hover); color: var(--text); }
 .sidebar-actions { align-items: center; gap: 4px; }
-.hubs-bar { padding-top: 10px; }
-/* the expand buttons sit where the collapse buttons were: at the top, at the same height */
-.expand-sidebar, .expand-hubs { position: fixed; top: 10px; transform: none; z-index: 20; }
-.expand-hubs { right: 14px; }
-.expand-hubs.left { right: auto; left: 14px; }
-.expand-hubs[hidden] { display: none; }
-/* make room in the top bar for them */
+/* the expand button sits where the collapse button was: at the top, at the same height */
+.expand-sidebar { position: fixed; top: 10px; transform: none; z-index: 20; }
+/* make room in the top bar for it */
 .app.sidebar-collapsed:not(.sidebar-right) .topbar { padding-left: 62px; }
 .app.sidebar-collapsed.sidebar-right .topbar { padding-right: 62px; }
-.app.hubs-collapsed:not(.sidebar-right) .topbar { padding-right: 66px; }
-.app.hubs-collapsed.sidebar-right .topbar { padding-left: 66px; }
-@media (max-width: 760px) {
-    .hubs-bar .hub-collapse { width: 44px; height: 32px; }
-    .expand-hubs { top: 10px; bottom: auto; padding: 0; right: 8px; }
-    .expand-hubs.left { right: auto; left: 8px; }
-    .app.hubs-collapsed:not(.sidebar-right) .topbar { padding-right: 58px; }
-    .app.hubs-collapsed.sidebar-right .topbar { padding-left: 58px; }
-}
 
 /* the Explorer's header and the top bar next to it are equally tall (the collapse / expand buttons sit 10px from the top in both) */
 .sidebar-header, .topbar { height: 53px; min-height: 53px; padding-top: 0; padding-bottom: 0; box-sizing: border-box; }
@@ -3761,7 +3667,7 @@ button.dictate-agenda:hover { border-color: var(--primary); }
 .mini-textview img { max-width: 100%; height: auto; }
 #pasteTextClip[hidden] { display: none; }
 /* the collapse button of the Explorer in its outer top corner (left, or right when the sidebar is on the right),
-   on the same spot as the expand button, like the hubs' button */
+   on the same spot as the expand button */
 .sidebar-header { gap: 8px; }
 .sidebar-header .sidebar-title { margin-right: auto; min-width: 0; }
 .sidebar-right .sidebar-header #collapseSidebar { order: 2; }
@@ -3776,16 +3682,12 @@ button.dictate-agenda:hover { border-color: var(--primary); }
 .dictate-say:hover { border-color: var(--primary); }
 .dictate-speak-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .dictate-speak-row select[hidden], .dictate-speak-row button[hidden] { display: none; }
-/* Phones: the top bar fits next to the hubs, and the settings button (☰) keeps some room from the "show hubs" button / hubs bar */
+/* Phones: the top bar fits on a small screen */
 @media (max-width: 760px) {
     .topbar .broadcast-slot { padding: 0; }           /* (the broadcast is in Settings on a phone) */
     .topbar .tabs { gap: 4px; }
     .topbar .tab { padding: 6px 9px; font-size: 13px; }
     #toggleSidebarMain { flex: none; margin-left: 6px; }
-    .app.hubs-collapsed:not(.sidebar-right) .topbar { padding-right: 66px; }
-    .app.hubs-collapsed.sidebar-right .topbar { padding-left: 66px; }
-    .app:not(.hubs-collapsed):not(.sidebar-right) .topbar { padding-right: 14px; }
-    .app.sidebar-right:not(.hubs-collapsed) .topbar { padding-left: 14px; }
 }
 /* Day / Week view: a double-tap makes a note (instead of zooming the page), and doesn't select text */
 .ct-col, .ct-top-cell { touch-action: manipulation; user-select: none; -webkit-user-select: none; }
@@ -4082,7 +3984,7 @@ html.grid3d-fullscreen #grid3dContainer {
 .mtg-words[contenteditable="true"]:focus { background: rgba(var(--primary-rgb), .08); box-shadow: 0 0 0 1px rgba(var(--primary-rgb), .45); }
 
 /* ---------- glass surfaces: the dots stay visible, with a softer blur than the navigation ---------- */
-.topbar, .sidebar, .hubs-bar {
+.topbar, .sidebar {
     background-color: rgba(var(--panel-rgb), .80);
     -webkit-backdrop-filter: blur(18px) saturate(1.25);
     backdrop-filter: blur(18px) saturate(1.25);

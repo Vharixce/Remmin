@@ -416,7 +416,6 @@ RemminStore.ready.then(async () => {
             sidebarWidth: 260,
             sidebarSide: 'left',
             sidebarCollapsed: false,
-            hubsCollapsed: true, // the Hubs bar starts collapsed (‹ shows it)
             activeTab: 'note',
             expandedFolders: [],
             scheduleCollapsed: true,
@@ -12541,7 +12540,7 @@ RemminStore.ready.then(async () => {
         if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
         if (dvNeedFit) drawFit(); else applyDrawView();
     }
-    // the field changes size (window, sidebar, hubs…): the canvas follows, so it is never stretched
+    // the field changes size (window, sidebar…): the canvas follows, so it is never stretched
     if (window.ResizeObserver) new ResizeObserver(() => fitCanvas()).observe(drawContainer);
     let drawRenderRaf = 0;
     function applyDrawView(now = true) {
@@ -23912,7 +23911,6 @@ RemminStore.ready.then(async () => {
         state.prefs.sidebarSide = state.prefs.sidebarSide === 'left' ? 'right' : 'left';
         savePrefs();
         applyLayout();
-        if (typeof applyHubs === 'function') applyHubs();
     }
 
     $('toggleSidebarSide').addEventListener('click', toggleSidebarSide);
@@ -28271,45 +28269,6 @@ RemminStore.ready.then(async () => {
         updateStorageMeters();
     }
     RemminStore.onChange(updateStorageMeters);
-
-    /* ---- Hubs bar: for now only shows the hubs (what each one does comes later) ---- */
-    function applyHubs() {
-        const collapsed = !!state.prefs.hubsCollapsed;
-        app.classList.toggle('hubs-collapsed', collapsed);
-        const left = state.prefs.sidebarSide === 'right'; // the hubs are on the other side than the Explorer
-        $('expandHubs').hidden = !collapsed;
-        $('expandHubs').classList.toggle('left', left);
-        $('expandHubs').textContent = String.fromCharCode(left ? 8250 : 8249);
-        $('collapseHubs').textContent = String.fromCharCode(left ? 8249 : 8250);
-    }
-    $('collapseHubs').addEventListener('click', () => { state.prefs.hubsCollapsed = true; savePrefs(); applyHubs(); fitCanvas(); });
-    $('expandHubs').addEventListener('click', () => { state.prefs.hubsCollapsed = false; savePrefs(); applyHubs(); fitCanvas(); });
-    applyHubs();
-    (() => {
-        const bar = $('hubsBar');
-        if (!bar) return;
-        const tip = document.createElement('div');
-        tip.className = 'hub-tip';
-        tip.hidden = true;
-        document.body.appendChild(tip);
-        const showTip = (btn) => {
-            const r = btn.getBoundingClientRect();
-            const onRight = !$('app').classList.contains('sidebar-right'); // the bar is on the right: the label goes left of it
-            tip.textContent = btn.dataset.name;
-            tip.hidden = false;
-            tip.classList.toggle('right', !onRight);
-            tip.style.top = `${r.top + r.height / 2}px`;
-            tip.style.left = onRight ? `${r.left - tip.offsetWidth - 12}px` : `${r.right + 12}px`;
-        };
-        bar.addEventListener('mouseover', (e) => { const b = e.target.closest('.hub-btn'); if (b && !isMobile()) showTip(b); });
-        bar.addEventListener('mouseout', (e) => { if (isMobile()) return; if (!e.relatedTarget || !bar.contains(e.relatedTarget) || !e.relatedTarget.closest('.hub-btn')) tip.hidden = true; });
-        bar.addEventListener('click', (e) => {
-            const b = e.target.closest('.hub-btn');
-            if (!b) return;
-            bar.querySelectorAll('.hub-btn').forEach((x) => x.classList.toggle('active', x === b));
-            if (isMobile()) { showTip(b); clearTimeout(bar.tipTimer); bar.tipTimer = setTimeout(() => { tip.hidden = true; }, 1600); } // on a phone: the name for a moment
-        });
-    })();
 
     /* ---- click the storage bars: which notes use the most space (after the Private Note Pass) ---- */
     const fmtSize = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(n >= 10485760 ? 0 : 1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`);

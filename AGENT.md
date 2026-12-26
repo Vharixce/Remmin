@@ -10,7 +10,12 @@ Plain HTML/CSS/JS — no build step, no npm. Open `index.html` to run.
 - `app.js` — the entire application logic (~26k lines)
 - `import-stream.js` — chunked JSON reader for large plain backup imports; validates first,
   then imports notes and media item by item (used above 64 MiB)
-- `index.html` — markup and settings UI
+- `index.html` — markup and settings UI; also the inline boot splash (`#boot-splash`: dark grey
+  screen with a hexagon spinner, no external files needed). app.js removes it once the app is
+  drawn; an inline timer offers a Reload button when the boot takes over 20 s
+- `desktop/main.js` — Electron shell. Dark `backgroundColor` (never a white flash), one auto-retry
+  on `did-fail-load` then a dark error page (Try again via the `remmin-retry-load` IPC of
+  `desktop/preload.js`), and one auto-reload on `render-process-gone` (renderer crash)
 - `style.css` — all styling
 - `i18n.js` — translations (8 languages)
 - `piper-tts.js` — Piper TTS wrapper module

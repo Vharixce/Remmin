@@ -28584,6 +28584,9 @@ RemminStore.ready.then(async () => {
     renderTree();
     renderEditor();
     setTab(state.prefs.activeTab === 'calendar' ? 'calendar' : 'note');
+    // the app is drawn: the boot screen of index.html can go (a short fade)
+    const bootSplash = document.getElementById('boot-splash');
+    if (bootSplash) { bootSplash.classList.add('boot-hide'); setTimeout(() => bootSplash.remove(), 400); }
 
     if ('Notification' in window && Notification.permission === 'default') {
         document.addEventListener('click', () => {
@@ -28629,6 +28632,8 @@ RemminStore.ready.then(async () => {
 }, (err) => {
     // the notes are on this device, but the browser does not give them now: don't start with an empty app
     console.error('IndexedDB does not open:', err);
+    const bootSplash = document.getElementById('boot-splash');
+    if (bootSplash) bootSplash.remove();
     const box = document.createElement('div');
     box.className = 'start-busy';
     box.innerHTML = '<div class="start-busy-box"><div><b>Your notes could not be opened</b></div><div>They are still saved on this device, but the browser does not give access to them right now. Close other tabs with Remmin and try again.</div><button type="button" class="btn btn-primary">Try again</button></div>';

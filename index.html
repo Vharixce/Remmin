@@ -7,6 +7,25 @@
     <title>Remmin</title>
     <!-- the colour theme of this device, before anything is drawn (see THEMES in app.js) -->
     <script>try { const t = localStorage.getItem('remmin-theme'); if (t) document.documentElement.dataset.theme = t; } catch (_) { /* standard colours */ }</script>
+    <!-- the first paint, before any external file is loaded: a dark grey screen with a hexagon
+         spinner. app.js removes #boot-splash once the app is drawn; the script below it offers a
+         reload when the boot hangs (a script that did not load, a blocked database…). Inline on
+         purpose: no external CSS or JS is needed to show it. -->
+    <style>
+        html { background: #17171a; }
+        #boot-splash { position: fixed; inset: 0; z-index: 9000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; background: #17171a; color: #c9c2ff; font: 14px/1.5 'Inter', 'Segoe UI', sans-serif; transition: opacity .35s ease; }
+        .lang-wait #boot-splash { visibility: visible; } /* the translations hide the body; the boot screen stays */
+        #boot-splash.boot-hide { opacity: 0; pointer-events: none; }
+        #boot-splash .boot-hex { width: 76px; height: 76px; animation: boot-spin 2.6s linear infinite; }
+        #boot-splash .boot-hex polygon { fill: none; stroke: #8b7ff5; stroke-width: 5; stroke-linejoin: round; animation: boot-dash 1.7s ease-in-out infinite; }
+        #boot-splash .boot-name { font-size: 17px; font-weight: 600; letter-spacing: .5px; color: #e6e2ff; }
+        #boot-splash .boot-step { min-height: 20px; color: #9a94c0; font-size: 13px; }
+        #boot-splash .boot-reload { display: none; padding: 7px 20px; border: 1px solid #8b7ff5; border-radius: 8px; background: transparent; color: #c9c2ff; font: inherit; cursor: pointer; }
+        #boot-splash.boot-slow .boot-reload { display: inline-block; }
+        @keyframes boot-spin { to { transform: rotate(360deg); } }
+        @keyframes boot-dash { 0% { stroke-dasharray: 24 216; stroke-dashoffset: 0; } 50% { stroke-dasharray: 140 100; stroke-dashoffset: -48; } 100% { stroke-dasharray: 24 216; stroke-dashoffset: -240; } }
+        @media (prefers-reduced-motion: reduce) { #boot-splash .boot-hex, #boot-splash .boot-hex polygon { animation: none; } }
+    </style>
     <link rel="icon" href="remmin_logo.svg" type="image/svg+xml">
     <link rel="stylesheet" href="style.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -14,6 +33,26 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 </head>
 <body>
+    <div id="boot-splash" role="status" aria-label="Loading Remmin">
+        <svg class="boot-hex" viewBox="0 0 100 100" aria-hidden="true"><polygon points="90,50 70,84.6 30,84.6 10,50 30,15.4 70,15.4"></polygon></svg>
+        <div class="boot-name">Remmin</div>
+        <div class="boot-step">Loading…</div>
+        <button type="button" class="boot-reload">Reload</button>
+    </div>
+    <script>
+        // the boot screen stays until app.js removes it; when that takes unusually long, offer a way out
+        (function () {
+            var reload = document.querySelector('#boot-splash .boot-reload');
+            if (reload) reload.addEventListener('click', function () { location.reload(); });
+            setTimeout(function () {
+                var s = document.getElementById('boot-splash');
+                if (!s || s.classList.contains('boot-hide')) return;
+                s.classList.add('boot-slow');
+                var step = s.querySelector('.boot-step');
+                if (step) step.textContent = 'This is taking longer than usual. Reload, or close other Remmin windows first.';
+            }, 20000);
+        })();
+    </script>
     <script type="importmap">
     {
         "imports": {

@@ -9,8 +9,9 @@ const { installAutoUpdater } = require('./updater');
 const { installPortableUpdater } = require('./portable-updater');
 
 const QUIT_SHORTCUT = 'CommandOrControl+Shift+Q';
-let mainWindow = null, shortcutLock = null, gridLock = false, quitRegistered = false;
+let mainWindow = null, loadingWindow = null, shortcutLock = null, gridLock = false, quitRegistered = false;
 let retryPageFile = null; // the page the Try again button of the load-error page reloads
+let bootTimer = null, bootFinished = false, updatesStarted = false;
 let updateManager = null;
 let portableUpdater = null; // portable mode (PORTABLE.txt next to the exe): GitHub zip self-update
 let kiosk = process.argv.includes('--kiosk');
@@ -81,11 +82,60 @@ function syncQuitShortcut() {
     else unregisterQuitShortcut();
 }
 
+function discardBootLoader() {
+    if (bootTimer) { clearTimeout(bootTimer); bootTimer = null; }
+    if (loadingWindow && !loadingWindow.isDestroyed()) loadingWindow.close();
+    loadingWindow = null;
+}
+function finishBoot() {
+    if (bootFinished || !mainWindow || mainWindow.isDestroyed()) return;
+    bootFinished = true;
+    discardBootLoader();
+    mainWindow.show();
+    if (!updatesStarted) { updatesStarted = true; startUpdates(); }
+}
+function createBootLoader(browserWindow) {
+    const bounds = browserWindow.getBounds();
+    const size = 120;
+    const loader = new BrowserWindow({
+        width: size, height: size,
+        x: bounds.x + Math.round((bounds.width - size) / 2),
+        y: bounds.y + Math.round((bounds.height - size) / 2),
+        frame: false,
+        transparent: true,
+        backgroundColor: '#00000000',
+        resizable: false,
+        maximizable: false,
+        minimizable: false,
+        fullscreenable: false,
+        show: false,
+        focusable: false,
+        skipTaskbar: true,
+        alwaysOnTop: true,
+        title: 'Remmin Loading',
+        webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true }
+    });
+    loadingWindow = loader;
+    loader.setIgnoreMouseEvents(true); // clicks pass through the floating animation
+    loader.once('ready-to-show', () => {
+        if (!bootFinished && loadingWindow === loader && !loader.isDestroyed()) loader.show();
+    });
+    loader.loadFile(path.join(__dirname, 'loader.html')).catch((err) => {
+        logCrash(`loader: ${err && err.message}`);
+        finishBoot();
+    });
+    // If the app never reports that it is drawn, use the existing dark boot/error screen.
+    bootTimer = setTimeout(finishBoot, 25000);
+}
+
 function createWindow() {
     gridLock = false;
+    bootFinished = false;
+    discardBootLoader();
     const browserWindow = new BrowserWindow({
         width: 1400,
         height: 900,
+        show: false, // the transparent loader stays up until the app reports that it is drawn
         minWidth: 800,
         minHeight: 600,
         fullscreen: kiosk,
@@ -110,7 +160,11 @@ function createWindow() {
     browserWindow.on('closed', () => {
         if (shortcutLock) shortcutLock.dispose();
         shortcutLock = null;
-        if (mainWindow === browserWindow) mainWindow = null;
+        if (mainWindow === browserWindow) {
+            mainWindow = null;
+            bootFinished = true;
+            discardBootLoader();
+        }
         syncQuitShortcut();
     });
     browserWindow.webContents.on('before-input-event', (event, input) => {
@@ -145,6 +199,7 @@ function createWindow() {
             `<button onclick="if (window.remminDesktop) window.remminDesktop.retryLoad(); else location.reload()" style="padding:8px 20px;border:1px solid #8b7ff5;border-radius:8px;background:transparent;color:#c9c2ff;font:inherit;cursor:pointer">Try again</button>` +
             '</div></body></html>';
         browserWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(page)).catch(() => {});
+        finishBoot();
     };
     browserWindow.webContents.on('did-fail-load', (event, errorCode, errorDescription, validatedURL, isMainFrame) => {
         if (!isMainFrame || errorCode === -3) return; // (-3: aborted by a new navigation, not a real failure)
@@ -167,10 +222,21 @@ function createWindow() {
     });
     browserWindow.webContents.on('unresponsive', () => logCrash('UNRESPONSIVE: the page is frozen (a long operation or a loop)'));
     browserWindow.webContents.on('responsive', () => logCrash('responsive again'));
-    browserWindow.loadFile(pageFile).catch((err) => logCrash(`loadFile: ${err && err.message}`));
-    if (kiosk) browserWindow.setKiosk(true);
+    browserWindow.loadFile(pageFile).catch((err) => {
+        // did-fail-load owns retries and the error page; an aborted load must not finish boot early.
+        logCrash(`loadFile: ${err && err.message}`);
+    });
+    if (kiosk) {
+        browserWindow.setKiosk(true);
+        finishBoot();
+    } else createBootLoader(browserWindow);
     syncQuitShortcut();
 }
+
+ipcMain.on('remmin-boot-done', (event) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) return;
+    finishBoot();
+});
 
 ipcMain.on('grid-lock-changed', (event, value) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) return;
@@ -263,9 +329,8 @@ app.whenReady().then(() => {
         kiosk = false;
     }
     createWindow();
-    startUpdates();
     app.on('activate', () => {
-        if (BrowserWindow.getAllWindows().length === 0) createWindow();
+        if (!mainWindow) createWindow();
     });
 });
 
@@ -274,6 +339,8 @@ app.on('window-all-closed', () => {
 });
 
 app.on('will-quit', () => {
+    bootFinished = true;
+    if (bootTimer) { clearTimeout(bootTimer); bootTimer = null; }
     logCrash('QUIT (clean exit)');
     if (portableUpdater) {
         portableUpdater.dispose();

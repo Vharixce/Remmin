@@ -336,12 +336,14 @@ html:not([lang="en"]) :is(.calendar-month, .calendar-day-title)::first-letter { 
 }
 
 .tree::-webkit-scrollbar,
-.content::-webkit-scrollbar {
+.content::-webkit-scrollbar,
+.ct-scroll::-webkit-scrollbar {
     width: 8px;
 }
 
 .tree::-webkit-scrollbar-thumb,
-.content::-webkit-scrollbar-thumb {
+.content::-webkit-scrollbar-thumb,
+.ct-scroll::-webkit-scrollbar-thumb {
     background: var(--border);
     border-radius: 4px;
 }
@@ -3079,7 +3081,7 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
 
 /* ---------- Week / Day view: times on the left, a column per day ---------- */
 .cal-time { --ct-axis: 84px; --ct-hour: 48px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); overflow: hidden; }
-.ct-scroll { overflow-y: auto; max-height: max(320px, calc(100dvh - 230px)); position: relative; }
+.ct-scroll { overflow-y: auto; max-height: max(320px, calc(100dvh - 230px)); position: relative; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
 .ct-row { display: grid; grid-template-columns: var(--ct-axis) repeat(var(--ct-cols, 7), minmax(0, 1fr)); }
 .ct-sticky { position: sticky; top: 0; z-index: 3; background: var(--card); border-bottom: 1px solid var(--border); }
 .ct-corner { display: flex; align-items: center; justify-content: center; padding: 4px 2px; }

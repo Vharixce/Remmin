@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Remmin Loading</title>
+    <style>
+        html, body { margin: 0; width: 100%; height: 100%; background: transparent; overflow: hidden; }
+        body { display: flex; align-items: center; justify-content: center; }
+        .boot-hex { width: 76px; height: 76px; animation: boot-spin 2.6s linear infinite; }
+        .boot-hex polygon { fill: none; stroke: #8b7ff5; stroke-width: 5; stroke-linejoin: round; animation: boot-dash 1.7s ease-in-out infinite; }
+        @keyframes boot-spin { to { transform: rotate(360deg); } }
+        @keyframes boot-dash { 0% { stroke-dasharray: 24 216; stroke-dashoffset: 0; } 50% { stroke-dasharray: 140 100; stroke-dashoffset: -48; } 100% { stroke-dasharray: 24 216; stroke-dashoffset: -240; } }
+        @media (prefers-reduced-motion: reduce) { .boot-hex, .boot-hex polygon { animation: none; } }
+    </style>
+</head>
+<body role="status" aria-label="Loading Remmin">
+    <svg class="boot-hex" viewBox="0 0 100 100" aria-hidden="true"><polygon points="90,50 70,84.6 30,84.6 10,50 30,15.4 70,15.4"></polygon></svg>
+</body>
+</html>

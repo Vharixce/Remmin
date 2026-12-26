@@ -28626,7 +28626,13 @@ RemminStore.ready.then(async () => {
     setTab(state.prefs.activeTab === 'calendar' ? 'calendar' : 'note');
     // the app is drawn: the boot screen of index.html can go (a short fade)
     const bootSplash = document.getElementById('boot-splash');
-    if (bootSplash) { bootSplash.classList.add('boot-hide'); setTimeout(() => bootSplash.remove(), 400); }
+    if (bootSplash) {
+        bootSplash.classList.add('boot-hide');
+        setTimeout(() => {
+            bootSplash.remove();
+            if (window.remminDesktop && window.remminDesktop.bootDone) window.remminDesktop.bootDone();
+        }, 400);
+    } else if (window.remminDesktop && window.remminDesktop.bootDone) window.remminDesktop.bootDone();
 
     if ('Notification' in window && Notification.permission === 'default') {
         document.addEventListener('click', () => {
@@ -28679,4 +28685,5 @@ RemminStore.ready.then(async () => {
     box.innerHTML = '<div class="start-busy-box"><div><b>Your notes could not be opened</b></div><div>They are still saved on this device, but the browser does not give access to them right now. Close other tabs with Remmin and try again.</div><button type="button" class="btn btn-primary">Try again</button></div>';
     box.querySelector('button').addEventListener('click', () => location.reload());
     document.body.appendChild(box);
+    if (window.remminDesktop && window.remminDesktop.bootDone) window.remminDesktop.bootDone();
 });

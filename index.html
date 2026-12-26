@@ -53,15 +53,7 @@
             }, 20000);
         })();
     </script>
-    <script type="importmap">
-    {
-        "imports": {
-            "onnxruntime-web": "./vendor/piper/ort.esm.min.js"
-        }
-    }
-    </script>
     <script src="i18n.js"></script>
-    <script src="piper-tts.js"></script>
     <script src="vendor/tinyld/tinyld.js"></script> <!-- language detection for choosing a voice (window.tinyld) -->
     <script src="vendor/eld/eld-titles.js"></script> <!-- language of short texts such as note titles (window.eldTitles) -->
     <div class="app" id="app">
@@ -1205,11 +1197,11 @@
                     <label for="dictateSpeak">Read answers aloud</label>
                     <div class="dictate-speak-row">
                         <select id="dictateSpeak" class="dictate-select">
-                            <option value="ai">AI-stem (OpenAI / Piper)</option>
-                            <option value="browser">Browserstem (gratis)</option>
-                            <option value="off">Uit (alleen tonen)</option>
+                            <option value="ai">AI voice (OpenAI / Mistral)</option>
+                            <option value="browser">Browser voice (free)</option>
+                            <option value="off">Off (show only)</option>
                         </select>
-                        <select id="dictateVoice" class="dictate-select" title="De OpenAI AI-stem">
+                        <select id="dictateVoice" class="dictate-select" title="The OpenAI AI voice">
                             <option value="nova">Nova</option>
                             <option value="alloy">Alloy</option>
                             <option value="coral">Coral</option>
@@ -1259,26 +1251,9 @@
                 </div>
                 <div class="settings-sub" id="mistralHelp"></div>
 
-                <!-- === Section 3: Piper TTS (local neural voice) === -->
-                <div class="settings-title" style="margin-top:20px; font-size:15px;">3. Piper TTS (local neural voice)</div>
-                <div class="settings-sub">Free, local neural text-to-speech that runs entirely in your browser. No API key needed. Works offline after a one-time voice download (60-100MB). Choose "Piper voice" in the read-aloud bar (🔊) to use it.</div>
-                <div class="plan-row">
-                    <label for="piperVoice">Piper voice</label>
-                    <select id="piperVoice" class="dictate-select">
-                        <option value="en_US-hfc_female-medium">en_US-hfc_female-medium</option>
-                    </select>
-                    <button class="btn" id="piperVoiceTry" type="button" title="Hear the Piper voice">▶ Try</button>
-                </div>
-                <div class="plan-row">
-                    <label>Downloaded voices</label>
-                    <span id="piperStored" class="settings-sub" style="margin:0;">Loading…</span>
-                    <button class="btn" id="piperManage" type="button" title="Download or remove Piper voices">Manage</button>
-                </div>
-                <div class="settings-sub" id="piperHelp"></div>
-
-                <!-- === Section 4: Advanced === -->
+                <!-- === Section 3: Advanced === -->
                 <details class="dictate-advanced" style="margin-top:20px;">
-                    <summary>4. Advanced (models)</summary>
+                    <summary>3. Advanced (models)</summary>
                     <div class="plan-row">
                         <label for="dictateSttModel">Speech to text</label>
                         <input type="text" id="dictateSttModel" autocomplete="off" spellcheck="false">

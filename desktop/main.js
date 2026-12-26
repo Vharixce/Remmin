@@ -17,6 +17,10 @@ let portableUpdater = null; // portable mode (PORTABLE.txt next to the exe): Git
 let kiosk = process.argv.includes('--kiosk');
 // Packaged site files live in web/; development loads them from the repository root.
 const WEB_ROOT = app.isPackaged ? path.join(__dirname, 'web') : path.join(__dirname, '..');
+// Installed and portable copies share a profile. A second process would duplicate alarms, sync,
+// global shortcuts and Chromium's memory use, so focus the existing window instead.
+const hasSingleInstanceLock = app.requestSingleInstanceLock();
+if (!hasSingleInstanceLock) app.quit();
 
 /* ---- crash diagnostics and safe mode ----
  * A white screen during use is almost always a dead GPU or renderer process. Every crash is
@@ -63,7 +67,7 @@ const forcedSafe = process.argv.includes('--safe-mode') || process.env.REMMIN_SA
 const automaticSafeCrashes = recentCrashes();
 const safeMode = forcedSafe || automaticSafeCrashes >= 2;
 if (safeMode) app.disableHardwareAcceleration(); // must happen before the ready event
-logCrash(`START ${app.getVersion()} — ${safeMode ? `SAFE MODE (software rendering${forcedSafe ? ', forced' : `, ${automaticSafeCrashes} recent crashes`})` : 'normal mode (hardware acceleration)'}`);
+if (hasSingleInstanceLock) logCrash(`START ${app.getVersion()} — ${safeMode ? `SAFE MODE (software rendering${forcedSafe ? ', forced' : `, ${automaticSafeCrashes} recent crashes`})` : 'normal mode (hardware acceleration)'}`);
 
 function unregisterQuitShortcut() {
     if (!quitRegistered) return;
@@ -274,7 +278,7 @@ ipcMain.handle('remmin-check-updates', async (event) => {
 
 // GPU and other child processes (renderers of our window are counted in createWindow).
 // A dead GPU process is the usual cause of a white window during use.
-app.on('child-process-gone', (event, details) => {
+if (hasSingleInstanceLock) app.on('child-process-gone', (event, details) => {
     if (!details || details.type === 'Renderer') return;
     recordCrash(String(details.type || 'child-process'), `${details.reason || ''} exit=${details.exitCode ?? ''}`.trim());
 });
@@ -316,29 +320,45 @@ function startUpdates() {
     }
 }
 
-app.whenReady().then(() => {
-    installDisplayCapture({
-        session: session.defaultSession,
-        desktopCapturer,
-        dialog,
-        getWindow: () => mainWindow
+if (hasSingleInstanceLock) {
+    app.on('second-instance', () => {
+        if (!mainWindow || mainWindow.isDestroyed()) {
+            if (app.isReady()) createWindow();
+            return;
+        }
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        if (!bootFinished) {
+            if (loadingWindow && !loadingWindow.isDestroyed() && !loadingWindow.isVisible()) loadingWindow.show();
+            return;
+        }
+        mainWindow.show();
+        mainWindow.focus();
     });
-    Menu.setApplicationMenu(null);
-    if (kiosk && !registerQuitShortcut()) {
-        console.error('Kiosk mode needs its quit shortcut; starting in a normal window instead');
-        kiosk = false;
-    }
-    createWindow();
-    app.on('activate', () => {
-        if (!mainWindow) createWindow();
+    app.whenReady().then(() => {
+        installDisplayCapture({
+            session: session.defaultSession,
+            desktopCapturer,
+            dialog,
+            getWindow: () => mainWindow
+        });
+        Menu.setApplicationMenu(null);
+        if (kiosk && !registerQuitShortcut()) {
+            console.error('Kiosk mode needs its quit shortcut; starting in a normal window instead');
+            kiosk = false;
+        }
+        createWindow();
+        app.on('activate', () => {
+            if (!mainWindow) createWindow();
+        });
     });
-});
+}
 
 app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') app.quit();
+    if (hasSingleInstanceLock && process.platform !== 'darwin') app.quit();
 });
 
 app.on('will-quit', () => {
+    if (!hasSingleInstanceLock) return;
     bootFinished = true;
     if (bootTimer) { clearTimeout(bootTimer); bootTimer = null; }
     logCrash('QUIT (clean exit)');

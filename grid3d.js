@@ -375,13 +375,14 @@
         const THREE = root.THREE;
         let renderer;
         try {
-            renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, preserveDrawingBuffer: true });
+            // PNG export renders immediately before toBlob(); do not retain the drawing buffer between frames.
+            renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, preserveDrawingBuffer: false });
         } catch (err) {
             console.warn('3D Grid: WebGL is unavailable', err);
             return inactive;
         }
         renderer.outputEncoding = THREE.LinearEncoding;
-        renderer.setPixelRatio(Math.min(2, Math.max(1, root.devicePixelRatio || 1)));
+        renderer.setPixelRatio(Math.min(1.5, Math.max(1, root.devicePixelRatio || 1)));
         renderer.shadowMap.enabled = false;
 
         const scene = new THREE.Scene();

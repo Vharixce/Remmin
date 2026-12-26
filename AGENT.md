@@ -8,6 +8,9 @@ Plain HTML/CSS/JS — no build step, no npm. Open `index.html` to run.
 
 ### Key files
 - `app.js` — the entire application logic (~26k lines)
+- `grid3d.js` — optional Three.js 3D Grid; loads on first use and pauses when hidden. Its pixel
+  ratio is capped at 1.5× and the drawing buffer is not retained between frames; PNG export
+  renders immediately before reading the canvas
 - `import-stream.js` — chunked JSON reader for large plain backup imports; validates first,
   then imports notes and media item by item (used above 64 MiB)
 - `index.html` — markup and settings UI; also the inline boot splash (`#boot-splash`: dark grey
@@ -19,7 +22,8 @@ Plain HTML/CSS/JS — no build step, no npm. Open `index.html` to run.
   The renderer's `remmin-boot-done` IPC (via `desktop/preload.js`) closes the loader and shows the
   main window; errors and a 25 s timeout use the dark fallback instead. One auto-retry on
   `did-fail-load` then a dark error page (Try again via `remmin-retry-load`), and one auto-reload
-  on `render-process-gone` (renderer crash).
+  on `render-process-gone` (renderer crash). A single-instance lock focuses the existing window
+  on a second launch instead of duplicating alarms, sync, shortcuts and Chromium memory use.
   Crash diagnostics: every renderer/GPU crash, load failure and frozen page is appended to
   `remmin-crash-log.txt` in the app data folder (`app.getPath('userData')`). Safe mode: after
   ≥2 normal-mode crashes of the current version within 24 h the next start calls
@@ -44,8 +48,6 @@ Plain HTML/CSS/JS — no build step, no npm. Open `index.html` to run.
   `dist/win-unpacked`)
 - `style.css` — all styling
 - `i18n.js` — translations (8 languages)
-- `piper-tts.js` — Piper TTS wrapper module
-- `vendor/piper/` — vendored Piper TTS runtime (~100MB: WASM, ONNX runtime, phonemizer)
 - `vendor/tinyld/` — vendored tinyld 1.3.4 language detector (MIT, classic script exposing
   `window.tinyld`; converted from the ESM browser bundle). Used by `textLang()` in app.js
   to pick the voice language of longer read-aloud text; falls back to the site language
@@ -58,23 +60,16 @@ Plain HTML/CSS/JS — no build step, no npm. Open `index.html` to run.
 ### AI / TTS / STT architecture
 - **STT (speech-to-text)**: OpenAI (`gpt-4o-mini-transcribe`, `whisper-1`) and
   Mistral Voxtral (`voxtral-mini-latest`). Configured in AI settings (Dictate tab).
-- **TTS (text-to-speech)**: four options in the read-aloud bar:
+- **TTS (text-to-speech)**: three options in the read-aloud bar:
   - `browser` — built-in speechSynthesis (free, offline)
   - `ai` — OpenAI TTS API (`gpt-4o-mini-tts`, `tts-1`; uses the saved OpenAI key)
   - `mistral` — Mistral TTS API (Voxtral `voxtral-mini-tts-3-1`, `POST /v1/audio/speech`;
     answers JSON with base64 `audio_data`, decoded by `mistralTtsBlob()` in app.js; preset
     `voice_id`s auto-picked per text language (`MISTRAL_VOICES`), picker in AI settings;
     uses the saved Mistral key)
-  - `piper` — local neural TTS via Piper WASM (vendored, works offline after first
-    voice model download from HuggingFace, cached in browser OPFS)
 - **Dictate**: voice commands → STT → chat model → JSON actions. Providers: OpenAI / Mistral.
-
-### Piper TTS notes
-- Requires WebAssembly SIMD. Check via `readPiperOk()` in app.js.
-- Voice models (60-100MB each) download from HuggingFace on first use.
-- ONNX runtime WASM files are vendored locally in `vendor/piper/` for offline use.
-- Import map in `index.html` maps `onnxruntime-web` to the local ESM build.
-- `ONNX_BASE` and `WASM_BASE` in `vendor/piper/piper-tts-web.js` point to local paths.
+- The old local Piper runtime and voice picker are removed. On startup, app.js deletes only the
+  legacy Piper preference and OPFS voice models; notes and other settings are not touched.
 
 ### UI language rule (IMPORTANT)
 - **All UI text in `index.html` and `app.js` must be in English.** The site has an

@@ -24405,7 +24405,6 @@ RemminStore.ready.then(async () => {
         $('dictateSpeak').value = dictateDraft.speak;
         $('dictateVoice').value = dictateDraft.voice;
         updateDictateSpeakUi();
-        if (typeof fillPiperSettings === 'function') fillPiperSettings();
         if (typeof fillMistralSettings === 'function') fillMistralSettings();
     }
     function updateDictateSpeakUi() {
@@ -24509,112 +24508,6 @@ RemminStore.ready.then(async () => {
         fillDictateSettings();
         toast('API key removed from this device');
     });
-
-    /* ---- Piper TTS settings ---- */
-    // Rating suffix for voice lists: MOS naturalness score (1-5) from an
-    // independent benchmark, or "not rated" when the voice was not benchmarked.
-    const piperRatingLabel = (k) => {
-        const r = PiperTTS.ratingOf(k);
-        return r == null ? ' · not rated' : ` · ${r.toFixed(1)}/5`;
-    };
-    async function fillPiperSettings() {
-        if (typeof PiperTTS === 'undefined') return;
-        const sel = $('piperVoice');
-        if (!sel) return;
-        try {
-            const popular = await PiperTTS.popularVoices();
-            const stored = await PiperTTS.stored();
-            // Delete cached models of blocked (low-quality) voices
-            const purged = await PiperTTS.purgeBlocked();
-            if (purged.length) toast(`Removed low-quality voice${purged.length > 1 ? 's' : ''}: ${purged.join(', ')}`);
-            let current = piperVoicePref();
-            if (current !== 'auto' && PiperTTS.isBlocked(current)) {
-                setPiperVoicePref('auto');
-                current = 'auto';
-            }
-            // Show downloaded voices first, then popular ones not yet downloaded
-            const all = [...new Set([...stored, ...popular])];
-            const autoSel = current === 'auto' ? ' selected' : '';
-            sel.innerHTML = `<option value="auto"${autoSel}>🌍 Auto (detect language)</option>` + all.map((k) => {
-                const isStored = stored.includes(k);
-                return `<option value="${k}"${k === current ? ' selected' : ''}>${k}${isStored ? ' ✓' : ' (not downloaded)'}${piperRatingLabel(k)}</option>`;
-            }).join('');
-            $('piperStored').textContent = stored.length ? stored.join(', ') : 'None yet (downloaded on first use)';
-            $('piperHelp').textContent = readPiperOk()
-                ? 'Piper is ready. Select "Piper voice" in the read-aloud bar (🔊) to use it. Ratings: 1-5 naturalness score (MOS benchmark); "not rated" = not included in the benchmark.'
-                : 'Piper needs WebAssembly SIMD, which this browser does not support.';
-        } catch (err) {
-            $('piperHelp').textContent = `Could not load Piper voices: ${err.message}`;
-        }
-    }
-    if ($('piperVoice')) {
-        $('piperVoice').addEventListener('change', () => {
-            setPiperVoicePref($('piperVoice').value);
-            toast(`Piper voice: ${$('piperVoice').value}`);
-        });
-        $('piperVoiceTry').addEventListener('click', async () => {
-            let voiceId = $('piperVoice').value;
-            if (voiceId !== 'auto' && PiperTTS.isBlocked(voiceId)) voiceId = 'auto';
-            setPiperVoicePref(voiceId);
-            if (voiceId === 'auto') {
-                voiceId = await PiperTTS.voiceForLang(readLang(navigator.language || 'en')) || 'en_US-hfc_female-medium';
-            }
-            toast(`Loading Piper voice ${voiceId}… (first time: downloading)`);
-            try {
-                const sample = PiperTTS.sampleForVoice(voiceId);
-                const blob = await PiperTTS.speak(sample, voiceId, (p) => {
-                    if (p && p.total) {
-                        const pct = Math.round(p.loaded * 100 / p.total);
-                        $('piperHelp').textContent = `Downloading voice: ${pct}%`;
-                    }
-                });
-                const audio = new Audio();
-                audio.src = URL.createObjectURL(blob);
-                audio.play();
-                $('piperHelp').textContent = 'Piper voice is ready!';
-                fillPiperSettings();
-            } catch (err) {
-                $('piperHelp').textContent = `Piper failed: ${err.message}`;
-            }
-        });
-        $('piperManage').addEventListener('click', async () => {
-            try {
-                const stored = await PiperTTS.stored();
-                const popular = await PiperTTS.popularVoices();
-                // Downloaded voices first (with remove), then popular not-yet-downloaded (with download)
-                const downloaded = stored.map((k) => ({
-                    label: `${k}  ✓ downloaded${piperRatingLabel(k)}`,
-                    icon: '🗑',
-                    danger: true,
-                    run: async () => {
-                        await PiperTTS.remove(k);
-                        toast(`Removed ${k}`);
-                        fillPiperSettings();
-                    }
-                }));
-                const available = popular.filter((k) => !stored.includes(k)).map((k) => ({
-                    label: `${k}${piperRatingLabel(k)}`,
-                    icon: '⬇',
-                    run: async () => {
-                        toast(`Downloading ${k}…`);
-                        await PiperTTS.download(k, (p) => {
-                            if (p && p.total) {
-                                const pct = Math.round(p.loaded * 100 / p.total);
-                                if (pct % 25 === 0) toast(`${k}: ${pct}%`);
-                            }
-                        });
-                        toast(`Downloaded ${k}`);
-                        fillPiperSettings();
-                    }
-                }));
-                const items = [...downloaded, ...available];
-                if (!items.length) { toast('No Piper voices available'); return; }
-                showMenu($('piperManage'), downloaded.length ? '🗑 Remove downloaded / ⬇ Download more' : '⬇ Download Piper voices', items);
-            } catch (err) {
-                toast(`Could not load voices: ${err.message}`);
-            }
-        });
-    }
 
     /* ---- Mistral TTS settings (cloud voice, Voxtral) ---- */
     function fillMistralSettings() {
@@ -24850,27 +24743,6 @@ RemminStore.ready.then(async () => {
         if (mode === 'off') { if (opts.report) toast('Reading aloud is off (AI settings)'); return; }
         const svc = 'svc' in opts ? opts.svc : dictateService();
         const token = dictSpeech.token;
-        // Piper local neural voice
-        if (mode === 'ai' && readPiperOk() && RemminStore.get(READ_KEY) === 'piper') {
-            setDictateSaying(true);
-            try {
-                const voiceId = await piperVoiceForText(text);
-                const blob = await PiperTTS.speak(text.slice(0, 4000), voiceId);
-                if (token !== dictSpeech.token) return;
-                if (!dictSpeech.el) dictSpeech.el = new Audio();
-                const el = dictSpeech.el;
-                if (dictSpeech.url) URL.revokeObjectURL(dictSpeech.url);
-                dictSpeech.url = URL.createObjectURL(blob);
-                el.src = dictSpeech.url;
-                el.onended = () => setDictateSaying(false);
-                await el.play();
-                return;
-            } catch (err) {
-                if (token !== dictSpeech.token) return;
-                setDictateSaying(false);
-                if (opts.report) toast(`Piper voice did not work${err && err.message ? `: ${err.message}` : ''}. The browser voice is used.`);
-            }
-        }
         // Mistral AI voice (Voxtral): chosen in the read-aloud bar, or Mistral is the AI service
         if (mode === 'ai' && (RemminStore.get(READ_KEY) === 'mistral' || (svc && svc.id === 'mistral'))) {
             const msvc = (svc && svc.id === 'mistral') ? svc : ttsService('mistral');
@@ -24925,26 +24797,30 @@ RemminStore.ready.then(async () => {
     if (window.speechSynthesis) speechSynthesis.getVoices(); // (starts loading the voices)
 
     /* ---------------- 🔊 Read out loud: a Text window, a .txt / .html file, or the text you selected ----------------
-     * The voice of the browser (free, offline), or the AI voice of OpenAI (the key and the voice of AI settings,
+     * The voice of the browser (free, offline), or an AI voice from OpenAI or Mistral (the key and voice in AI settings,
      * a fraction of a cent per piece). The text is read in pieces of a few sentences (browsers stop long texts
      * halfway; the AI voice gets the next piece ready while one plays). A bar at the bottom pauses, skips, stops
      * and switches the voice; the chosen voice is kept on this device. */
     const READ_KEY = 'remmin.readAloud.v1';
-    const PIPER_VOICE_KEY = 'remmin.piperVoice.v1';
     const MISTRAL_VOICE_KEY = 'remmin.mistralVoice.v1';
-    const piperVoicePref = () => RemminStore.get(PIPER_VOICE_KEY) || 'auto';
-    // Resolve which Piper voice to use for a given text: "auto" detects the language
-    // per text (so one reading can switch voices mid-text); a fixed voiceId is used as-is.
-    // lang: the language when the caller already knows it (an alarm knows it from the title alone)
-    async function piperVoiceForText(text, lang = '') {
-        const pref = piperVoicePref();
-        // A fixed voice that has since been blocked falls back to auto
-        if (pref !== 'auto' && !PiperTTS.isBlocked(pref)) return pref;
-        lang = lang || textLang(text);
-        const voice = await PiperTTS.voiceForLang(lang);
-        return voice || 'en_US-hfc_female-medium';
+    // Remove only the legacy local-voice preference and downloaded models. Notes and other settings
+    // stay untouched; this cleanup does not load the old runtime or any voice model.
+    if (RemminStore.get(READ_KEY) === 'piper') RemminStore.set(READ_KEY, 'browser');
+    const LEGACY_PIPER_VOICE_KEY = 'remmin.piperVoice.v1';
+    if (RemminStore.get(LEGACY_PIPER_VOICE_KEY) !== null) RemminStore.remove(LEGACY_PIPER_VOICE_KEY);
+    RemminStore.dropStrayLocal(LEGACY_PIPER_VOICE_KEY);
+    async function removeLegacyPiperModels() {
+        if (!navigator.storage || !navigator.storage.getDirectory) return;
+        try {
+            const root = await navigator.storage.getDirectory();
+            const dir = await root.getDirectoryHandle('piper');
+            for await (const name of dir.keys()) await dir.removeEntry(name, { recursive: true });
+            await root.removeEntry('piper', { recursive: true });
+        } catch (err) {
+            if (!err || err.name !== 'NotFoundError') console.warn('Could not remove legacy Piper models:', err);
+        }
     }
-    const setPiperVoicePref = (v) => RemminStore.set(PIPER_VOICE_KEY, v);
+    removeLegacyPiperModels();
     const mistralVoicePref = () => RemminStore.get(MISTRAL_VOICE_KEY) || 'auto';
     const setMistralVoicePref = (v) => RemminStore.set(MISTRAL_VOICE_KEY, v);
     // Mistral preset voices (Voxtral 3) per language; the first is the default for "auto".
@@ -25006,15 +24882,6 @@ RemminStore.ready.then(async () => {
         const list = MISTRAL_VOICES[lang] || MISTRAL_VOICES.en;
         return list[0];
     }
-    // Piper needs WebAssembly SIMD; check once
-    let _piperSupported = null;
-    const readPiperOk = () => {
-        if (_piperSupported === null) {
-            try { _piperSupported = typeof WebAssembly === 'object' && WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,96,0,1,127,3,2,1,0,5,3,1,0,1,10,6,1,4,0,65,0,11])); }
-            catch (_) { _piperSupported = false; }
-        }
-        return _piperSupported && typeof PiperTTS !== 'undefined';
-    };
     const READ_PIECE = 280; // letters per piece at most (cut after a sentence where possible)
     const READ_RATE_KEY = 'remmin.readRate.v1';
     const READ_VOL_KEY = 'remmin.readVolume.v1';
@@ -25027,9 +24894,9 @@ RemminStore.ready.then(async () => {
     const ra = { parts: [], at: 0, off: 0, pos: 0, bound: false, t0: 0, seek: null, done: false, rate: 1, vol: 1, spokenVol: 1,
         tok: 0, lang: 'en', voice: 'browser', paused: false, title: '',
         el: null, url: '', loadedAt: -1, cache: [], abort: null, utter: null, bar: null, run: 0 };
-    const readVoicePref = () => { const v = RemminStore.get(READ_KEY); return (v === 'ai' || v === 'piper' || v === 'mistral') ? v : 'browser'; };
-    // voices that play a prepared audio file (the AI voices and Piper), not speechSynthesis
-    const raAudioVoice = (v) => v === 'ai' || v === 'piper' || v === 'mistral';
+    const readVoicePref = () => { const v = RemminStore.get(READ_KEY); return (v === 'ai' || v === 'mistral') ? v : 'browser'; };
+    // voices that play a prepared audio file from an API, not speechSynthesis
+    const raAudioVoice = (v) => v === 'ai' || v === 'mistral';
     const readRatePref = () => { const r = Number(RemminStore.get(READ_RATE_KEY)); return READ_RATES.includes(r) ? r : 1; };
     const readRateName = (r) => `${r}×`;
     const readVolPref = () => { const v = Number(RemminStore.get(READ_VOL_KEY)); return RemminStore.get(READ_VOL_KEY) != null && Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 1; };
@@ -25228,7 +25095,7 @@ RemminStore.ready.then(async () => {
                 '<div class="read-row2"><span class="read-vol-ico" aria-hidden="true">🔊</span>' +
                 '<input type="range" class="read-vol" min="0" max="100" step="1" title="Volume" aria-label="Volume">' +
                 '<select class="read-voice" title="The voice that reads" aria-label="Voice">' +
-                '<option value="browser">🗣️ Browser voice (free)</option><option value="ai">✨ AI voice (OpenAI)</option><option value="mistral">✨ AI voice (Mistral)</option><option value="piper">🎙️ Piper voice (local AI)</option></select></div>';
+                '<option value="browser">🗣️ Browser voice (free)</option><option value="ai">✨ AI voice (OpenAI)</option><option value="mistral">✨ AI voice (Mistral)</option></select></div>';
             bar.addEventListener('click', (e) => {
                 const b = e.target.closest('[data-act]');
                 if (!b || b.disabled) return;
@@ -25304,7 +25171,7 @@ RemminStore.ready.then(async () => {
         ra.paused = false;
         ra.done = false;
         readBar();
-        if (ra.voice === 'ai') readSpeakAi(tok); else if (ra.voice === 'mistral') readSpeakMistral(tok); else if (ra.voice === 'piper') readSpeakPiper(tok); else readSpeakBrowser(tok);
+        if (ra.voice === 'ai') readSpeakAi(tok); else if (ra.voice === 'mistral') readSpeakMistral(tok); else readSpeakBrowser(tok);
     }
     // the letter of this piece that is being said now (the browser voice tells the word it is at; when it does
     // not, it is guessed from the time; the AI voice: from the time in its sound)
@@ -25471,64 +25338,6 @@ RemminStore.ready.then(async () => {
         }
     }
 
-    /* ---- Piper TTS: local neural voice (vendored in /vendor/piper/) ---- */
-    // the WAV of piece i from the Piper voice (cached; the next one is made while this one plays)
-    function readPiperPiece(i) {
-        if (!ra.cache[i]) {
-            ra.cache[i] = piperVoiceForText(ra.parts[i]).then((voiceId) =>
-                PiperTTS.speak(ra.parts[i], voiceId, (progress) => {
-                if (progress && progress.total) {
-                    const pct = Math.round(progress.loaded * 100 / progress.total);
-                    if (pct % 25 === 0) toast(`Downloading Piper voice: ${pct}%`);
-                }
-                })
-            ).catch((err) => { ra.cache[i] = null; throw err; });
-        }
-        return ra.cache[i];
-    }
-    async function readSpeakPiper(tok) {
-        if (!readPiperOk()) { toast('Piper TTS is not supported in this browser'); ra.voice = 'browser'; ra.seek = null; readGo(); return; }
-        const at = ra.at;
-        let blob;
-        try { blob = await readPiperPiece(at); } catch (err) {
-            if (tok !== ra.tok || (err && err.name === 'AbortError')) return;
-            ra.cache = [];
-            toast(`The Piper voice did not work${err && err.message ? `: ${err.message}` : ''}. The browser voice reads on.`);
-            ra.voice = 'browser';
-            ra.seek = null;
-            readGo();
-            return;
-        }
-        if (tok !== ra.tok) return;
-        if (at + 1 < ra.parts.length) readPiperPiece(at + 1);
-        if (!ra.el) ra.el = new Audio();
-        const el = ra.el;
-        if (ra.url) URL.revokeObjectURL(ra.url);
-        ra.url = URL.createObjectURL(blob);
-        el.src = ra.url;
-        el.defaultPlaybackRate = ra.rate;
-        el.playbackRate = ra.rate;
-        el.volume = ra.vol;
-        ra.loadedAt = at;
-        el.onended = () => { if (tok !== ra.tok) return; if (at > 0) ra.cache[at - 1] = null; ra.at++; ra.off = 0; ra.seek = null; readGo(); };
-        const seek = ra.seek;
-        ra.seek = null;
-        if (seek != null) {
-            if (!(el.readyState >= 1)) {
-                await new Promise((ok) => { el.addEventListener('loadedmetadata', ok, { once: true }); el.addEventListener('error', ok, { once: true }); });
-            }
-            if (tok !== ra.tok) return;
-            const d = Number.isFinite(el.duration) ? el.duration : 0;
-            try { el.currentTime = Math.max(0, Math.min(Math.max(0, d - 0.1), seek < 0 ? d + seek : seek)); } catch (_) { /* from its start */ }
-        }
-        if (ra.paused) return;
-        try { await el.play(); } catch (err) {
-            if (tok !== ra.tok) return;
-            ra.paused = true;
-            readBar();
-            if (err && err.name === 'NotAllowedError') toast('Press ▶ to start reading');
-        }
-    }
     function readPause() {
         if (!ra.parts.length || ra.paused) return;
         if (raAudioVoice(ra.voice)) {
@@ -25612,7 +25421,6 @@ RemminStore.ready.then(async () => {
     function readSetVoice(v) {
         if (v === 'ai' && !readAiOk()) { readNoAi(); v = 'browser'; }
         if (v === 'mistral' && !readMistralOk()) { readNoMistral(); v = 'browser'; }
-        if (v === 'piper' && !readPiperOk()) { toast('Piper TTS is not supported in this browser (needs WebAssembly SIMD)'); v = 'browser'; }
         RemminStore.set(READ_KEY, v);
         if (v === ra.voice) { readBar(); return; }
         const part = ra.parts[ra.at] || '';
@@ -25671,7 +25479,6 @@ RemminStore.ready.then(async () => {
         if (ra.el) ra.el.volume = ra.vol;
         if (ra.voice === 'ai' && !readAiOk()) ra.voice = 'browser';
         if (ra.voice === 'mistral' && !readMistralOk()) ra.voice = 'browser';
-        if (ra.voice === 'piper' && !readPiperOk()) ra.voice = 'browser';
         if (raAudioVoice(ra.voice)) readPrime();
         try { text = String((await text) || '').trim(); } catch (_) { text = ''; }
         if (run !== ra.run) return; // (another text was started meanwhile)
@@ -27753,8 +27560,8 @@ RemminStore.ready.then(async () => {
     }
 
     /* 🗣️ Title text to speech: a voice says the title of the note, a short pause, again… until Stop / Snooze
-     * (or the alarm's time is up). The AI voice of the configured service (OpenAI or Mistral), or the Piper
-     * voice when that is chosen in the read-aloud bar; otherwise the voice of the browser. */
+     * (or the alarm's time is up). The AI voice of the configured service (OpenAI or Mistral) when chosen
+     * in the read-aloud bar; otherwise the voice of the browser. */
     let alarmSpeech = null;              // the title being said: { stopped, el, url, timer, onDone }
     const alarmTtsCache = new Map();     // voice + title → mp3 of an AI voice (no new request every minute)
     const alarmTitleText = (note) => (note && note.title && note.title.trim()) || 'Untitled note';
@@ -27768,18 +27575,6 @@ RemminStore.ready.then(async () => {
     async function alarmAiVoice(text, lang) {
         const cfg = dictateCfg(), svc = dictateService();
         if (cfg.speak !== 'ai') return null;
-        // Piper local neural voice
-        if (readPiperOk() && RemminStore.get(READ_KEY) === 'piper') {
-            const voiceId = await piperVoiceForText(text, lang);
-            const key = `piper|${voiceId}|${text}`;
-            if (alarmTtsCache.has(key)) return alarmTtsCache.get(key);
-            try {
-                const blob = await PiperTTS.speak(text.slice(0, 300), voiceId);
-                if (alarmTtsCache.size >= 20) alarmTtsCache.delete(alarmTtsCache.keys().next().value);
-                alarmTtsCache.set(key, blob);
-                return blob;
-            } catch (_) { return null; }
-        }
         // Mistral AI voice (Voxtral): chosen in the read-aloud bar, or Mistral is the AI service
         if (RemminStore.get(READ_KEY) === 'mistral' || (svc && svc.id === 'mistral')) {
             const msvc = (svc && svc.id === 'mistral') ? svc : ttsService('mistral');

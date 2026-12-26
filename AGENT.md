@@ -27,9 +27,13 @@ Plain HTML/CSS/JS — no build step, no npm. Open `index.html` to run.
 ### AI / TTS / STT architecture
 - **STT (speech-to-text)**: OpenAI (`gpt-4o-mini-transcribe`, `whisper-1`) and
   Mistral Voxtral (`voxtral-mini-latest`). Configured in AI settings (Dictate tab).
-- **TTS (text-to-speech)**: three options in the read-aloud bar:
+- **TTS (text-to-speech)**: four options in the read-aloud bar:
   - `browser` — built-in speechSynthesis (free, offline)
-  - `ai` — OpenAI TTS API (`gpt-4o-mini-tts`, `tts-1`) — Mistral has no TTS API
+  - `ai` — OpenAI TTS API (`gpt-4o-mini-tts`, `tts-1`; uses the saved OpenAI key)
+  - `mistral` — Mistral TTS API (Voxtral `voxtral-mini-tts-3-1`, `POST /v1/audio/speech`;
+    answers JSON with base64 `audio_data`, decoded by `mistralTtsBlob()` in app.js; preset
+    `voice_id`s auto-picked per text language (`MISTRAL_VOICES`), picker in AI settings;
+    uses the saved Mistral key)
   - `piper` — local neural TTS via Piper WASM (vendored, works offline after first
     voice model download from HuggingFace, cached in browser OPFS)
 - **Dictate**: voice commands → STT → chat model → JSON actions. Providers: OpenAI / Mistral.

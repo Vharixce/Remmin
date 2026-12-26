@@ -24339,7 +24339,8 @@ RemminStore.ready.then(async () => {
     };
     const DICTATE_MAX_MS = 60000; // a command is at most a minute
     const DICTATE_VOICES = ['nova', 'alloy', 'coral', 'sage', 'shimmer', 'ash', 'echo', 'onyx', 'fable'];
-    const DICTATE_TTS = ['gpt-4o-mini-tts', 'tts-1']; // OpenAI text to speech (Mistral has none: the browser voice then)
+    const DICTATE_TTS = ['gpt-4o-mini-tts', 'tts-1']; // OpenAI text to speech
+    const MISTRAL_TTS = ['voxtral-mini-tts-3-1', 'voxtral-mini-tts-latest']; // Mistral text to speech (Voxtral)
     function dictateCfg() {
         let c = {};
         try { c = JSON.parse(RemminStore.get(DICTATE_KEY) || '{}') || {}; } catch (_) { c = {}; }
@@ -24362,6 +24363,13 @@ RemminStore.ready.then(async () => {
         return { id: c.provider, name: def.name, base: def.base, key: v.key,
             sttModels: list(v.stt || def.stt, def.sttFallback), chatModels: list(v.chat || def.chat, def.chatFallback) };
     }
+    // the service of one specific provider with its saved key, or null without a key — also when that
+    // provider is not the active Dictate provider (the read-aloud bar can use both AI voices)
+    function ttsService(id) {
+        const c = dictateCfg(), def = DICTATE_PROVIDERS[id], v = c[id];
+        if (!def || !v.key) return null;
+        return { id, name: def.name, base: def.base, key: v.key };
+    }
 
     /* ---- the settings tab ---- */
     let dictateDraft = null;   // the form before Save (both services, so switching keeps what was typed)
@@ -24382,12 +24390,13 @@ RemminStore.ready.then(async () => {
         $('dictateVoice').value = dictateDraft.voice;
         updateDictateSpeakUi();
         if (typeof fillPiperSettings === 'function') fillPiperSettings();
+        if (typeof fillMistralSettings === 'function') fillMistralSettings();
     }
     function updateDictateSpeakUi() {
         const mode = $('dictateSpeak').value, openai = dictateDraft && dictateDraft.provider === 'openai';
         $('dictateVoice').hidden = mode !== 'ai' || !openai;
         $('dictateVoiceTry').hidden = mode === 'off';
-        $('dictateSpeakHelp').textContent = mode === 'ai' && !openai ? 'Mistral has no AI voice: the voice of this browser is used.'
+        $('dictateSpeakHelp').textContent = mode === 'ai' && !openai ? 'A natural voice from Mistral (Voxtral); pick the voice in the Mistral voice row below.'
             : mode === 'ai' ? 'A natural voice from OpenAI (costs a fraction of a cent per answer).'
                 : mode === 'browser' ? 'Free and offline; how it sounds depends on your browser and device.' : '';
     }
@@ -24591,6 +24600,42 @@ RemminStore.ready.then(async () => {
         });
     }
 
+    /* ---- Mistral TTS settings (cloud voice, Voxtral) ---- */
+    function fillMistralSettings() {
+        const sel = $('mistralVoice');
+        if (!sel) return;
+        sel.value = mistralVoicePref();
+        $('mistralHelp').textContent = ttsService('mistral')
+            ? 'Ready. Choose "AI voice (Mistral)" in the read-aloud bar (🔊) to read notes with this voice; "Auto" matches the language of the text.'
+            : 'Add a Mistral API key in section 1 above to use the Mistral voice.';
+    }
+    if ($('mistralVoice')) {
+        $('mistralVoice').addEventListener('change', () => {
+            setMistralVoicePref($('mistralVoice').value);
+            toast(`Mistral voice: ${$('mistralVoice').value}`);
+            fillMistralSettings();
+        });
+        $('mistralVoiceTry').addEventListener('click', async () => {
+            const svc = ttsService('mistral');
+            if (!svc) { toast('Add a Mistral API key in AI settings first'); return; }
+            let voiceId = $('mistralVoice').value;
+            setMistralVoicePref(voiceId);
+            const lang = voiceId === 'auto' ? readLang(navigator.language || 'en') : (MISTRAL_VOICE_LANG[voiceId] || 'en');
+            const sample = MISTRAL_SAMPLES[lang] || MISTRAL_SAMPLES.en;
+            if (voiceId === 'auto') voiceId = mistralVoiceForText(sample, lang);
+            $('mistralHelp').textContent = 'Asking Mistral…';
+            try {
+                const blob = await mistralTtsBlob(svc, sample, voiceId);
+                const audio = new Audio();
+                audio.src = URL.createObjectURL(blob);
+                audio.play();
+                $('mistralHelp').textContent = 'Mistral voice is ready!';
+            } catch (err) {
+                $('mistralHelp').textContent = `Mistral failed: ${err.message}`;
+            }
+        });
+    }
+
     /* ---- listening ---- */
     const dict = { recorder: null, stream: null, chunks: [], startedAt: 0, timer: null, ctx: null, analyser: null, raf: 0, busy: false, cancelled: false, abort: null };
     function setDictateStatus(text, mode) { // mode: idle | recording | busy
@@ -24786,6 +24831,31 @@ RemminStore.ready.then(async () => {
                 if (opts.report) toast(`Piper voice did not work${err && err.message ? `: ${err.message}` : ''}. The browser voice is used.`);
             }
         }
+        // Mistral AI voice (Voxtral): chosen in the read-aloud bar, or Mistral is the AI service
+        if (mode === 'ai' && (RemminStore.get(READ_KEY) === 'mistral' || (svc && svc.id === 'mistral'))) {
+            const msvc = (svc && svc.id === 'mistral') ? svc : ttsService('mistral');
+            if (msvc) {
+                setDictateSaying(true);
+                try {
+                    const blob = await mistralTtsBlob(msvc, text.slice(0, 4000), mistralVoiceForText(text, lang));
+                    if (token !== dictSpeech.token) return; // stopped meanwhile
+                    if (!dictSpeech.el) dictSpeech.el = new Audio();
+                    const el = dictSpeech.el;
+                    if (dictSpeech.url) URL.revokeObjectURL(dictSpeech.url);
+                    dictSpeech.url = URL.createObjectURL(blob);
+                    el.src = dictSpeech.url;
+                    el.onended = () => setDictateSaying(false);
+                    await el.play();
+                    return;
+                } catch (err) {
+                    if (token !== dictSpeech.token) return;
+                    setDictateSaying(false);
+                    if (err && err.name === 'NotAllowedError') { if (opts.report !== false) toast('Press 🔊 to hear the answer'); return; }
+                    // no Mistral voice (e.g. the key may not use it): the browser's voice
+                    if (opts.report) toast(`The Mistral voice did not work${err && err.message ? `: ${err.message}` : ''}. The browser voice is used.`);
+                }
+            }
+        }
         if (mode === 'ai' && svc && svc.id === 'openai') {
             setDictateSaying(true);
             try {
@@ -24821,6 +24891,7 @@ RemminStore.ready.then(async () => {
      * and switches the voice; the chosen voice is kept on this device. */
     const READ_KEY = 'remmin.readAloud.v1';
     const PIPER_VOICE_KEY = 'remmin.piperVoice.v1';
+    const MISTRAL_VOICE_KEY = 'remmin.mistralVoice.v1';
     const piperVoicePref = () => RemminStore.get(PIPER_VOICE_KEY) || 'auto';
     // Resolve which Piper voice to use for a given text: "auto" detects the language
     // per text (so one reading can switch voices mid-text); a fixed voiceId is used as-is.
@@ -24834,6 +24905,67 @@ RemminStore.ready.then(async () => {
         return voice || 'en_US-hfc_female-medium';
     }
     const setPiperVoicePref = (v) => RemminStore.set(PIPER_VOICE_KEY, v);
+    const mistralVoicePref = () => RemminStore.get(MISTRAL_VOICE_KEY) || 'auto';
+    const setMistralVoicePref = (v) => RemminStore.set(MISTRAL_VOICE_KEY, v);
+    // Mistral preset voices (Voxtral 3) per language; the first is the default for "auto".
+    // Source: docs.mistral.ai/studio/audio/text-to-speech/voices
+    const MISTRAL_VOICES = {
+        en: ['voice_478', 'voice_485', 'voice_1787', 'voice_1788'], // Sheila, Rob (US) · Mary, David (UK)
+        nl: ['voice_3145', 'voice_3160'], // Lotte, Willem
+        de: ['voice_481', 'voice_3158'],  // Heidi, Jonas
+        fr: ['voice_592', 'voice_3159'],  // Marie, Julien
+        es: ['voice_483'],                // Elena
+        it: ['voice_482'],                // Lorenzo
+        pt: ['voice_480'],                // Gabriela
+        ru: ['voice_3132', 'voice_3156'], // Tatiana, Dmitri
+        uk: ['voice_3140'],               // Taras
+        pl: ['voice_3154'],               // Leon
+        ro: ['voice_3155'],               // Irina
+        hu: ['voice_3146'],               // Olivia
+        tr: ['voice_3138'],               // Oran
+        ar: ['voice_479'],                // Maryam
+        hi: ['voice_3139', 'voice_3153'], // Ananya, Himanshu
+        ja: ['voice_3133'],               // Haruto
+        ko: ['voice_3135', 'voice_3136'], // Jin, Sung
+        zh: ['voice_3142'],               // Mei
+        vi: ['voice_3144'],               // Huong
+        no: ['voice_3134']                // Lars
+    };
+    const MISTRAL_VOICE_LANG = {}; // voiceId → language (for the Try sample)
+    Object.entries(MISTRAL_VOICES).forEach(([lang, ids]) => ids.forEach((id) => { MISTRAL_VOICE_LANG[id] = lang; }));
+    // Sample text per language for the Try button (in the voice's own language)
+    const MISTRAL_SAMPLES = {
+        en: 'Hi! This is how I sound when I read your notes to you.',
+        nl: 'Hoi! Zo klink ik als ik je notities voorlees.',
+        de: 'Hallo! So klinge ich, wenn ich dir deine Notizen vorlese.',
+        fr: 'Bonjour ! Voici comment je sonne quand je lis vos notes.',
+        es: '¡Hola! Así sueno cuando leo tus notas en voz alta.',
+        it: 'Ciao! Così suono quando leggo le tue note ad alta voce.',
+        pt: 'Olá! É assim que eu souno quando leio suas notas em voz alta.',
+        ru: 'Привет! Так я звучу, когда читаю твои заметки вслух.',
+        uk: 'Привіт! Так я звучу, коли читаю твої нотатки вголос.',
+        pl: 'Cześć! Tak brzmię, gdy czytam twoje notatki na głos.',
+        ro: 'Salut! Așa sun când îți citesc notițele cu voce tare.',
+        hu: 'Szia! Így szólok, amikor felolvasom a jegyzeteidet.',
+        tr: 'Merhaba! Notlarını sesli okuduğumda böyle duyuluyorum.',
+        ar: 'مرحبا! هكذا أبدو عندما أقرأ ملاحظاتك بصوت عال.',
+        hi: 'नमस्ते! जब मैं आपके नोट्स ज़ोर से पढ़ता हूँ तो मेरी आवाज़ ऐसी होती है।',
+        ja: 'こんにちは！これは、メモを読み上げるときの声です。',
+        ko: '안녕하세요! 메모를 읽어 드릴 때 제 목소리는 이렇습니다.',
+        zh: '你好！这是我为你朗读笔记时的声音。',
+        vi: 'Xin chào! Đây là giọng của tôi khi đọc ghi chú của bạn thành tiếng.',
+        no: 'Hei! Slik høres jeg ut når jeg leser notatene dine høyt.'
+    };
+    // Resolve which Mistral voice to use for a given text: "auto" picks the preset voice of the
+    // text's language (so one reading can switch voices mid-text); a fixed voiceId is used as-is.
+    // lang: the language when the caller already knows it (an alarm knows it from the title alone)
+    function mistralVoiceForText(text, lang = '') {
+        const pref = mistralVoicePref();
+        if (pref !== 'auto') return pref;
+        lang = String(lang || textLang(text)).slice(0, 2).toLowerCase();
+        const list = MISTRAL_VOICES[lang] || MISTRAL_VOICES.en;
+        return list[0];
+    }
     // Piper needs WebAssembly SIMD; check once
     let _piperSupported = null;
     const readPiperOk = () => {
@@ -24855,11 +24987,14 @@ RemminStore.ready.then(async () => {
     const ra = { parts: [], at: 0, off: 0, pos: 0, bound: false, t0: 0, seek: null, done: false, rate: 1, vol: 1, spokenVol: 1,
         tok: 0, lang: 'en', voice: 'browser', paused: false, title: '',
         el: null, url: '', loadedAt: -1, cache: [], abort: null, utter: null, bar: null, run: 0 };
-    const readVoicePref = () => { const v = RemminStore.get(READ_KEY); return (v === 'ai' || v === 'piper') ? v : 'browser'; };
+    const readVoicePref = () => { const v = RemminStore.get(READ_KEY); return (v === 'ai' || v === 'piper' || v === 'mistral') ? v : 'browser'; };
+    // voices that play a prepared audio file (the AI voices and Piper), not speechSynthesis
+    const raAudioVoice = (v) => v === 'ai' || v === 'piper' || v === 'mistral';
     const readRatePref = () => { const r = Number(RemminStore.get(READ_RATE_KEY)); return READ_RATES.includes(r) ? r : 1; };
     const readRateName = (r) => `${r}×`;
     const readVolPref = () => { const v = Number(RemminStore.get(READ_VOL_KEY)); return RemminStore.get(READ_VOL_KEY) != null && Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 1; };
-    const readAiOk = () => { const s = dictateService(); return !!(s && s.id === 'openai'); };
+    const readAiOk = () => !!ttsService('openai');
+    const readMistralOk = () => !!ttsService('mistral');
     // the text a person sees (no pictures, videos, audio or buttons), each paragraph on its own line
     function readableText(root) {
         let out = '';
@@ -25053,7 +25188,7 @@ RemminStore.ready.then(async () => {
                 '<div class="read-row2"><span class="read-vol-ico" aria-hidden="true">🔊</span>' +
                 '<input type="range" class="read-vol" min="0" max="100" step="1" title="Volume" aria-label="Volume">' +
                 '<select class="read-voice" title="The voice that reads" aria-label="Voice">' +
-                '<option value="browser">🗣️ Browser voice (free)</option><option value="ai">✨ AI voice (OpenAI)</option><option value="piper">🎙️ Piper voice (local AI)</option></select></div>';
+                '<option value="browser">🗣️ Browser voice (free)</option><option value="ai">✨ AI voice (OpenAI)</option><option value="mistral">✨ AI voice (Mistral)</option><option value="piper">🎙️ Piper voice (local AI)</option></select></div>';
             bar.addEventListener('click', (e) => {
                 const b = e.target.closest('[data-act]');
                 if (!b || b.disabled) return;
@@ -25129,13 +25264,13 @@ RemminStore.ready.then(async () => {
         ra.paused = false;
         ra.done = false;
         readBar();
-        if (ra.voice === 'ai') readSpeakAi(tok); else if (ra.voice === 'piper') readSpeakPiper(tok); else readSpeakBrowser(tok);
+        if (ra.voice === 'ai') readSpeakAi(tok); else if (ra.voice === 'mistral') readSpeakMistral(tok); else if (ra.voice === 'piper') readSpeakPiper(tok); else readSpeakBrowser(tok);
     }
     // the letter of this piece that is being said now (the browser voice tells the word it is at; when it does
     // not, it is guessed from the time; the AI voice: from the time in its sound)
     function readPosNow() {
         const part = ra.parts[ra.at] || '';
-        if (ra.voice === 'ai' || ra.voice === 'piper') {
+        if (raAudioVoice(ra.voice)) {
             const el = ra.el;
             return el && ra.loadedAt === ra.at && Number.isFinite(el.currentTime) ? Math.min(part.length, Math.round(el.currentTime * READ_CPS)) : ra.off;
         }
@@ -25183,7 +25318,7 @@ RemminStore.ready.then(async () => {
     // the mp3 of piece i from the AI voice (asked once; the next one is asked while this one plays)
     function readAiPiece(i) {
         if (!ra.cache[i]) {
-            const svc = dictateService(), cfg = dictateCfg();
+            const svc = ttsService('openai'), cfg = dictateCfg();
             if (!ra.abort) ra.abort = new AbortController();
             ra.cache[i] = dictateWithModels(svc, 'tts', DICTATE_TTS, (model) => dictateFetch(svc, '/audio/speech', {
                 model, voice: cfg.voice, input: ra.parts[i], response_format: 'mp3',
@@ -25208,6 +25343,63 @@ RemminStore.ready.then(async () => {
         }
         if (tok !== ra.tok) return;
         if (at + 1 < ra.parts.length) readAiPiece(at + 1);
+        if (!ra.el) ra.el = new Audio();
+        const el = ra.el;
+        if (ra.url) URL.revokeObjectURL(ra.url);
+        ra.url = URL.createObjectURL(blob);
+        el.src = ra.url;
+        el.defaultPlaybackRate = ra.rate; // (a new sound starts at the default speed)
+        el.playbackRate = ra.rate;
+        el.volume = ra.vol;
+        ra.loadedAt = at;
+        // (the piece before this one goes; this one stays a while, for ⏪)
+        el.onended = () => { if (tok !== ra.tok) return; if (at > 0) ra.cache[at - 1] = null; ra.at++; ra.off = 0; ra.seek = null; readGo(); };
+        // ⏪ ⏩ went into this piece: start at that time in it
+        const seek = ra.seek;
+        ra.seek = null;
+        if (seek != null) {
+            if (!(el.readyState >= 1)) {
+                await new Promise((ok) => { el.addEventListener('loadedmetadata', ok, { once: true }); el.addEventListener('error', ok, { once: true }); });
+            }
+            if (tok !== ra.tok) return;
+            const d = Number.isFinite(el.duration) ? el.duration : 0;
+            try { el.currentTime = Math.max(0, Math.min(Math.max(0, d - 0.1), seek < 0 ? d + seek : seek)); } catch (_) { /* from its start */ }
+        }
+        if (ra.paused) return; // (paused while it was being made: ▶ plays it)
+        try { await el.play(); } catch (err) {
+            if (tok !== ra.tok) return;
+            ra.paused = true;
+            readBar();
+            if (err && err.name === 'NotAllowedError') toast('Press ▶ to start reading');
+        }
+    }
+
+    /* ---- Mistral TTS: cloud neural voice (Voxtral, api.mistral.ai/v1/audio/speech) ---- */
+    // the mp3 of piece i from the Mistral voice (cached; the next one is asked while this one plays)
+    function readMistralPiece(i) {
+        if (!ra.cache[i]) {
+            const svc = ttsService('mistral');
+            if (!ra.abort) ra.abort = new AbortController();
+            ra.cache[i] = mistralTtsBlob(svc, ra.parts[i], mistralVoiceForText(ra.parts[i]), ra.abort.signal);
+            ra.cache[i].catch(() => { /* (asked ahead: nobody may wait for it) */ });
+        }
+        return ra.cache[i];
+    }
+    async function readSpeakMistral(tok) {
+        if (!readMistralOk()) { readNoMistral(); ra.voice = 'browser'; ra.seek = null; readGo(); return; }
+        const at = ra.at;
+        let blob;
+        try { blob = await readMistralPiece(at); } catch (err) {
+            if (tok !== ra.tok || (err && err.name === 'AbortError')) return;
+            ra.cache = [];
+            toast(`The Mistral voice did not work${err && err.message ? `: ${err.message}` : ''}. The browser voice reads on.`);
+            ra.voice = 'browser';
+            ra.seek = null;
+            readGo();
+            return;
+        }
+        if (tok !== ra.tok) return;
+        if (at + 1 < ra.parts.length) readMistralPiece(at + 1);
         if (!ra.el) ra.el = new Audio();
         const el = ra.el;
         if (ra.url) URL.revokeObjectURL(ra.url);
@@ -25299,7 +25491,7 @@ RemminStore.ready.then(async () => {
     }
     function readPause() {
         if (!ra.parts.length || ra.paused) return;
-        if (ra.voice === 'ai' || ra.voice === 'piper') {
+        if (raAudioVoice(ra.voice)) {
             ra.paused = true;
             if (ra.el && ra.loadedAt === ra.at) ra.el.pause();
         } else {
@@ -25312,7 +25504,7 @@ RemminStore.ready.then(async () => {
     function readResume() {
         if (!ra.parts.length) return;
         if (ra.done) { readRestart(); return; }
-        if ((ra.voice === 'ai' || ra.voice === 'piper') && ra.el && ra.loadedAt === ra.at && !ra.el.ended) {
+        if (raAudioVoice(ra.voice) && ra.el && ra.loadedAt === ra.at && !ra.el.ended) {
             ra.paused = false;
             readBar();
             ra.el.play().catch(() => { ra.paused = true; readBar(); });
@@ -25333,7 +25525,7 @@ RemminStore.ready.then(async () => {
     // ⏪ ⏩ some seconds back / forward (into the piece before / after it, when needed)
     function readSkip(sec) {
         if (!ra.parts.length || (ra.done && sec > 0)) return;
-        if (ra.voice === 'ai' || ra.voice === 'piper') { readSkipAi(sec); return; }
+        if (raAudioVoice(ra.voice)) { readSkipAi(sec); return; }
         let at = ra.at, pos = readPosNow() + Math.round(sec * READ_CPS);
         while (pos < 0 && at > 0) { at--; pos += ra.parts[at].length + 1; }
         while (pos >= ra.parts[at].length && at < ra.parts.length - 1) { pos -= ra.parts[at].length + 1; at++; }
@@ -25369,12 +25561,17 @@ RemminStore.ready.then(async () => {
         if (ra.paused) readBar(); else readGo();
     }
     function readNoAi() {
-        toast('The AI voice needs an OpenAI key (Mistral has no voice): add it in AI settings. The browser voice reads now.',
+        toast('The AI voice needs an OpenAI key: add it in AI settings. The browser voice reads now.',
+            { label: 'AI settings', onClick: () => openSettings('dictate') });
+    }
+    function readNoMistral() {
+        toast('The Mistral voice needs a Mistral API key: add it in AI settings. The browser voice reads now.',
             { label: 'AI settings', onClick: () => openSettings('dictate') });
     }
     // another voice: on from about the same place in this piece
     function readSetVoice(v) {
         if (v === 'ai' && !readAiOk()) { readNoAi(); v = 'browser'; }
+        if (v === 'mistral' && !readMistralOk()) { readNoMistral(); v = 'browser'; }
         if (v === 'piper' && !readPiperOk()) { toast('Piper TTS is not supported in this browser (needs WebAssembly SIMD)'); v = 'browser'; }
         RemminStore.set(READ_KEY, v);
         if (v === ra.voice) { readBar(); return; }
@@ -25383,7 +25580,7 @@ RemminStore.ready.then(async () => {
         readHush();
         ra.voice = v;
         if (ra.done) { readBar(); return; }
-        if (v === 'ai' || v === 'piper') { ra.seek = pos > 0 ? pos / READ_CPS : null; ra.off = 0; }
+        if (raAudioVoice(v)) { ra.seek = pos > 0 ? pos / READ_CPS : null; ra.off = 0; }
         else { ra.seek = null; ra.off = readWordAt(part, pos); }
         if (ra.paused) readBar(); else readGo();
     }
@@ -25392,7 +25589,7 @@ RemminStore.ready.then(async () => {
         if (!READ_RATES.includes(r)) r = 1;
         RemminStore.set(READ_RATE_KEY, String(r));
         if (r === ra.rate) { readBar(); return; }
-        const speaking = ra.voice !== 'ai' && ra.voice !== 'piper' && !ra.paused && ra.parts.length > 0;
+        const speaking = !raAudioVoice(ra.voice) && !ra.paused && ra.parts.length > 0;
         const pos = speaking ? readWordAt(ra.parts[ra.at], readPosNow()) : 0;
         ra.rate = r;
         if (ra.el) { ra.el.defaultPlaybackRate = r; ra.el.playbackRate = r; }
@@ -25406,7 +25603,7 @@ RemminStore.ready.then(async () => {
         if (ra.el) ra.el.volume = v;
         if (!done) { readBar(); return; }
         RemminStore.set(READ_VOL_KEY, String(v));
-        if (ra.voice !== 'ai' && ra.voice !== 'piper' && !ra.paused && ra.parts.length && ra.spokenVol !== v) {
+        if (!raAudioVoice(ra.voice) && !ra.paused && ra.parts.length && ra.spokenVol !== v) {
             const pos = readWordAt(ra.parts[ra.at], readPosNow());
             readHush();
             ra.off = pos;
@@ -25433,8 +25630,9 @@ RemminStore.ready.then(async () => {
         ra.vol = readVolPref();
         if (ra.el) ra.el.volume = ra.vol;
         if (ra.voice === 'ai' && !readAiOk()) ra.voice = 'browser';
+        if (ra.voice === 'mistral' && !readMistralOk()) ra.voice = 'browser';
         if (ra.voice === 'piper' && !readPiperOk()) ra.voice = 'browser';
-        if (ra.voice === 'ai' || ra.voice === 'piper') readPrime();
+        if (raAudioVoice(ra.voice)) readPrime();
         try { text = String((await text) || '').trim(); } catch (_) { text = ''; }
         if (run !== ra.run) return; // (another text was started meanwhile)
         if (!text) { toast('There is no text to read'); return; }
@@ -25554,6 +25752,18 @@ RemminStore.ready.then(async () => {
             }
         }
         throw new Error(`${svc.name}: none of these models is available for your key: ${order.join(', ')}${last ? ` (${last.message.replace(`${svc.name}: `, '')})` : ''}`);
+    }
+    // Mistral TTS answers with JSON that carries the audio as base64 (unlike OpenAI, which returns
+    // the audio directly): decode it to a Blob. voiceId: a preset voice (MISTRAL_VOICES) or a custom one.
+    async function mistralTtsBlob(svc, text, voiceId, signal) {
+        const data = await dictateWithModels(svc, 'tts', MISTRAL_TTS, (model) => dictateFetch(svc, '/audio/speech', {
+            model, input: text, voice_id: voiceId, response_format: 'mp3'
+        }, signal));
+        const b64 = String((data && data.audio_data) || '');
+        if (!b64) throw new Error(`${svc.name}: no audio in the answer`);
+        const bin = atob(b64), bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return new Blob([bytes], { type: 'audio/mpeg' });
     }
     async function dictateTranscribe(svc, blob) {
         const t = blob.type || '';
@@ -27503,10 +27713,10 @@ RemminStore.ready.then(async () => {
     }
 
     /* 🗣️ Title text to speech: a voice says the title of the note, a short pause, again… until Stop / Snooze
-     * (or the alarm's time is up). The OpenAI voice when it is set up for Dictate (any language sounds native),
-     * otherwise the voice of the browser. */
+     * (or the alarm's time is up). The AI voice of the configured service (OpenAI or Mistral), or the Piper
+     * voice when that is chosen in the read-aloud bar; otherwise the voice of the browser. */
     let alarmSpeech = null;              // the title being said: { stopped, el, url, timer, onDone }
-    const alarmTtsCache = new Map();     // voice + title → mp3 of the OpenAI voice (no new request every minute)
+    const alarmTtsCache = new Map();     // voice + title → mp3 of an AI voice (no new request every minute)
     const alarmTitleText = (note) => (note && note.title && note.title.trim()) || 'Untitled note';
     // emojis and symbols in a title (🔒 📝 🎉 …) are not spoken by the voice: strip them from what is said
     const SPEAK_STRIP_RE = /\p{Extended_Pictographic}|\p{Regional_Indicator}|[\uFE0E\uFE0F\u200D\u20E3\u{E0020}-\u{E007F}]/gu;
@@ -27529,6 +27739,23 @@ RemminStore.ready.then(async () => {
                 alarmTtsCache.set(key, blob);
                 return blob;
             } catch (_) { return null; }
+        }
+        // Mistral AI voice (Voxtral): chosen in the read-aloud bar, or Mistral is the AI service
+        if (RemminStore.get(READ_KEY) === 'mistral' || (svc && svc.id === 'mistral')) {
+            const msvc = (svc && svc.id === 'mistral') ? svc : ttsService('mistral');
+            if (msvc) {
+                const voiceId = mistralVoiceForText(text, lang);
+                const key = `mistral|${voiceId}|${text}`;
+                if (alarmTtsCache.has(key)) return alarmTtsCache.get(key);
+                const ctl = new AbortController();
+                const late = setTimeout(() => ctl.abort(), 8000); // no answer in time: the browser voice
+                try {
+                    const blob = await mistralTtsBlob(msvc, text.slice(0, 300), voiceId, ctl.signal);
+                    if (alarmTtsCache.size >= 20) alarmTtsCache.delete(alarmTtsCache.keys().next().value);
+                    alarmTtsCache.set(key, blob);
+                    return blob;
+                } catch (_) { return null; } finally { clearTimeout(late); }
+            }
         }
         if (!svc || svc.id !== 'openai') return null;
         const key = `${cfg.voice}|${text}`;

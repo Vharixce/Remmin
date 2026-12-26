@@ -15,7 +15,12 @@ Plain HTML/CSS/JS — no build step, no npm. Open `index.html` to run.
   drawn; an inline timer offers a Reload button when the boot takes over 20 s
 - `desktop/main.js` — Electron shell. Dark `backgroundColor` (never a white flash), one auto-retry
   on `did-fail-load` then a dark error page (Try again via the `remmin-retry-load` IPC of
-  `desktop/preload.js`), and one auto-reload on `render-process-gone` (renderer crash)
+  `desktop/preload.js`), and one auto-reload on `render-process-gone` (renderer crash).
+  Crash diagnostics: every renderer/GPU crash, load failure and frozen page is appended to
+  `remmin-crash-log.txt` in the app data folder (`app.getPath('userData')`). Safe mode: after
+  ≥2 crashes within 24 h the next start calls `app.disableHardwareAcceleration()` (software
+  rendering, avoids GPU-driven white screens); crashes older than 24 h stop counting. Force it
+  with `--safe-mode` or `REMMIN_SAFE_MODE=1`
 - `style.css` — all styling
 - `i18n.js` — translations (8 languages)
 - `piper-tts.js` — Piper TTS wrapper module

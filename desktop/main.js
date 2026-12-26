@@ -1,5 +1,6 @@
 'use strict';
 
+const fs = require('fs');
 const path = require('path');
 const { app, BrowserWindow, Menu, globalShortcut, ipcMain, desktopCapturer, dialog, session } = require('electron');
 const { createShortcutLock } = require('./lock');
@@ -13,6 +14,44 @@ let updateManager = null;
 let kiosk = process.argv.includes('--kiosk');
 // Packaged site files live in web/; development loads them from the repository root.
 const WEB_ROOT = app.isPackaged ? path.join(__dirname, 'web') : path.join(__dirname, '..');
+
+/* ---- crash diagnostics and safe mode ----
+ * A white screen during use is almost always a dead GPU or renderer process. Every crash is
+ * logged to remmin-crash-log.txt in the app data folder. After 2 crashes within 24 hours the
+ * next start runs with hardware acceleration disabled (safe mode: software rendering), which
+ * avoids GPU-driven white screens. Crashes older than 24 h stop counting, so a healthy machine
+ * returns to normal rendering by itself. Force safe mode with --safe-mode or REMMIN_SAFE_MODE=1. */
+let dataDir = '';
+try { dataDir = app.getPath('userData'); } catch (_) { /* not available yet: log to the console only */ }
+const CRASH_LOG = dataDir ? path.join(dataDir, 'remmin-crash-log.txt') : '';
+const CRASH_STATE = dataDir ? path.join(dataDir, 'remmin-crash-state.json') : '';
+function logCrash(line) {
+    const stamp = `${new Date().toISOString()} ${line}`;
+    if (CRASH_LOG) { try { fs.appendFileSync(CRASH_LOG, stamp + '\n'); } catch (_) { /* disk full? */ } }
+    console.error(stamp);
+}
+function recordCrash(kind, detail) {
+    logCrash(`CRASH ${kind}: ${detail}`);
+    if (!CRASH_STATE) return;
+    let state = { crashes: [] };
+    try { state = JSON.parse(fs.readFileSync(CRASH_STATE, 'utf8')) || state; } catch (_) { /* first run */ }
+    if (!Array.isArray(state.crashes)) state.crashes = [];
+    state.crashes.push({ at: Date.now(), kind, detail: String(detail).slice(0, 200) });
+    state.crashes = state.crashes.slice(-20);
+    try { fs.writeFileSync(CRASH_STATE, JSON.stringify(state)); } catch (_) { /* ignore */ }
+}
+function recentCrashes() {
+    if (!CRASH_STATE) return 0;
+    try {
+        const state = JSON.parse(fs.readFileSync(CRASH_STATE, 'utf8')) || {};
+        const day = 24 * 60 * 60 * 1000;
+        return (Array.isArray(state.crashes) ? state.crashes : []).filter((c) => c && Date.now() - c.at < day).length;
+    } catch (_) { return 0; }
+}
+const forcedSafe = process.argv.includes('--safe-mode') || process.env.REMMIN_SAFE_MODE === '1';
+const safeMode = forcedSafe || recentCrashes() >= 2;
+if (safeMode) app.disableHardwareAcceleration(); // must happen before the ready event
+logCrash(`START ${app.getVersion()} — ${safeMode ? `SAFE MODE (software rendering${forcedSafe ? ', forced' : `, ${recentCrashes()} recent crashes`})` : 'normal mode (hardware acceleration)'}`);
 
 function unregisterQuitShortcut() {
     if (!quitRegistered) return;
@@ -99,9 +138,9 @@ function createWindow() {
     browserWindow.webContents.on('did-fail-load', (event, errorCode, errorDescription, validatedURL, isMainFrame) => {
         if (!isMainFrame || errorCode === -3) return; // (-3: aborted by a new navigation, not a real failure)
         loadFailures++;
-        console.error(`Remmin page failed to load (${errorCode}): ${errorDescription} — ${validatedURL}`);
+        logCrash(`LOAD FAILED (${errorCode}): ${errorDescription} — ${validatedURL}`);
         if (loadFailures === 1) {
-            setTimeout(() => { if (!browserWindow.isDestroyed()) browserWindow.loadFile(pageFile).catch(() => {}); }, 800);
+            setTimeout(() => { if (!browserWindow.isDestroyed()) browserWindow.loadFile(pageFile).catch((err) => logCrash(`loadFile retry: ${err && err.message}`)); }, 800);
         } else showLoadError();
     });
     browserWindow.webContents.on('did-finish-load', () => { loadFailures = 0; crashes = 0; });
@@ -109,13 +148,15 @@ function createWindow() {
         releaseGridLock();
         if (browserWindow.isDestroyed() || details.reason === 'clean-exit') return;
         crashes++;
-        console.error(`Remmin renderer stopped: ${details.reason}`);
+        recordCrash('renderer', `${details.reason} (exit ${details.exitCode})`);
         if (crashes === 1) {
             // a crashed renderer usually comes back with one reload
             setTimeout(() => { if (!browserWindow.isDestroyed()) browserWindow.webContents.reload(); }, 500);
         } else showLoadError();
     });
-    browserWindow.loadFile(pageFile).catch((err) => console.error('loadFile:', err && err.message));
+    browserWindow.webContents.on('unresponsive', () => logCrash('UNRESPONSIVE: the page is frozen (a long operation or a loop)'));
+    browserWindow.webContents.on('responsive', () => logCrash('responsive again'));
+    browserWindow.loadFile(pageFile).catch((err) => logCrash(`loadFile: ${err && err.message}`));
     if (kiosk) browserWindow.setKiosk(true);
     syncQuitShortcut();
 }
@@ -129,7 +170,14 @@ ipcMain.on('grid-lock-changed', (event, value) => {
 // the Try again button of the load-error page (a data: page may not navigate to file: itself)
 ipcMain.on('remmin-retry-load', (event) => {
     if (!mainWindow || event.sender !== mainWindow.webContents || !retryPageFile) return;
-    mainWindow.loadFile(retryPageFile).catch((err) => console.error('loadFile:', err && err.message));
+    mainWindow.loadFile(retryPageFile).catch((err) => logCrash(`loadFile retry: ${err && err.message}`));
+});
+
+// GPU and other child processes (renderers of our window are counted in createWindow).
+// A dead GPU process is the usual cause of a white window during use.
+app.on('child-process-gone', (event, details) => {
+    if (!details || details.type === 'Renderer') return;
+    recordCrash(String(details.type || 'child-process'), `${details.reason || ''} exit=${details.exitCode ?? ''}`.trim());
 });
 
 function startAutoUpdater() {
@@ -170,6 +218,7 @@ app.on('window-all-closed', () => {
 });
 
 app.on('will-quit', () => {
+    logCrash('QUIT (clean exit)');
     if (updateManager) {
         updateManager.dispose();
         updateManager = null;

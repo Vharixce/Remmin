@@ -2818,7 +2818,7 @@ RemminStore.ready.then(async () => {
         const folderId = $('noteFolder').value || null;
         const strokesSame = sameStrokes(state.draw.strokes, note.strokes);
         textDirty = false;
-        const treeChanged = note.title !== title || note.folderId !== folderId || !!searchInput.value.trim();
+        const treeChanged = note.title !== title || note.folderId !== folderId;
         const changed = treeChanged || note.html !== html || !strokesSame;
         if (!changed) return;
         note.title = title;
@@ -2828,7 +2828,7 @@ RemminStore.ready.then(async () => {
         if (!strokesSame) note.strokes = state.draw.strokes.map(copyStroke);
         note.modifiedAt = new Date().toISOString();
         saveNotes();
-        if (treeChanged) renderTree();
+        if (treeChanged || searchInput.value.trim()) renderTree();
     }
 
     /* Are the drawing's lines (state.draw.strokes) the same as the ones saved in the note? Point by point, and it

@@ -2,11 +2,13 @@
 
 /* Portable self-updater: Remmin running from a plain folder (PORTABLE.txt next to the exe,
  * no installer) checks the GitHub releases of this public repository for a newer
- * Remmin-portable-<version>.zip. After the user agrees it downloads the zip and applies it
- * through a detached PowerShell helper: the helper shows a progress window, waits for Remmin
- * to exit, swaps the app folder with the new one (with rollback on failure) and starts Remmin
- * again. Notes and settings live in AppData (%APPDATA%\remmin-desktop), not in the app folder,
- * so an update never touches them. The repository is public: no token is needed. */
+ * Remmin-portable-<version>.zip. It reports a new version to the renderer (the small update
+ * message next to the logo); after the user chooses Download and restart there, it downloads
+ * the zip and applies it through a detached PowerShell helper: the helper shows a progress
+ * window, waits for Remmin to exit, swaps the app folder with the new one (with rollback on
+ * failure) and starts Remmin again. Notes and settings live in AppData
+ * (%APPDATA%\remmin-desktop), not in the app folder, so an update never touches them.
+ * The repository is public: no token is needed. */
 
 const fs = require('fs');
 const os = require('os');
@@ -63,20 +65,17 @@ async function waitForFile(filePath, timeoutMs) {
     return fs.existsSync(filePath);
 }
 
-function installPortableUpdater({ dialog, getWindow = () => null, logger = console, quit, appDir, exeName, version,
+function installPortableUpdater({ getWindow = () => null, logger = console, quit, appDir, exeName, version,
+    onUpdate = null,        // ({ version }) → show the small update message next to the logo
+    onDownloadError = null, // (error) → the Download and restart button failed
     helperLogPath = path.join(os.tmpdir(), 'remmin-portable-update.log'),
     checkIntervalMs = CHECK_INTERVAL_MS, startupDelayMs = STARTUP_DELAY_MS }) {
-    if (!dialog || !quit || !appDir || !exeName || !version) throw new Error('portable updater needs dialog, quit, appDir, exeName and version');
+    if (!quit || !appDir || !exeName || !version) throw new Error('portable updater needs quit, appDir, exeName and version');
     const log = (m) => { if (logger && logger.warn) logger.warn(`portable-update: ${m}`); };
 
-    let disposed = false, checking = false, busy = false, prompted = null;
+    let disposed = false, checking = false, busy = false, notified = null;
+    let pending = null; // the newest version a check has found, with its zip asset (if published yet)
     let startupTimer = null, intervalTimer = null;
-
-    const showBox = (options) => {
-        const w = getWindow();
-        const parent = w && (typeof w.isDestroyed !== 'function' || !w.isDestroyed()) ? w : null;
-        return parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options);
-    };
 
     const showDownloadProgress = (value) => {
         const w = getWindow();
@@ -123,23 +122,22 @@ function installPortableUpdater({ dialog, getWindow = () => null, logger = conso
         }
     }
 
-    async function promptAndApply(info) {
+    // the Download and restart button of the update message: download and apply without asking again
+    async function downloadAndApply(info) {
         if (disposed || busy) return;
-        if (!info.asset) { log(`version ${info.version} has no portable zip asset yet`); return; }
+        if (!info) {
+            if (onDownloadError) onDownloadError(new Error('no update has been found yet'));
+            return;
+        }
+        if (!info.asset) {
+            const error = new Error(`Remmin ${info.version} has no portable zip yet; try again later`);
+            log(error.message);
+            if (onDownloadError) onDownloadError(error);
+            return;
+        }
         busy = true;
         let zipPath = null, scriptPath = null, readyPath = null, helperStarted = false;
         try {
-            const { response } = await showBox({
-                type: 'info',
-                title: 'Remmin update available',
-                message: `Remmin ${info.version} is available.`,
-                detail: 'Download and restart now? A progress window stays visible while Remmin closes, installs the update, and restarts. Your notes and settings stay safe in AppData.',
-                buttons: ['Update and restart', 'Later'],
-                defaultId: 0,
-                cancelId: 1,
-                noLink: true
-            });
-            if (response !== 0 || disposed) { prompted = null; return; }
             log(`downloading ${info.asset.name} (${Math.round((info.asset.size || 0) / 1048576)} MB)`);
             showDownloadProgress(0);
             zipPath = await downloadZip(info.asset, (received, total) => {
@@ -180,16 +178,7 @@ function installPortableUpdater({ dialog, getWindow = () => null, logger = conso
                     if (file) { try { fs.unlinkSync(file); } catch (_) { /* ignore */ } }
                 }
             }
-            if (!disposed) {
-                try {
-                    await showBox({
-                        type: 'error', title: 'Remmin update failed',
-                        message: 'The update could not be downloaded or applied.',
-                        detail: `${message}\n\nRemmin still works; it will try again later.\nLog: ${helperLogPath}`,
-                        buttons: ['OK'], noLink: true
-                    });
-                } catch (_) { /* ignore */ }
-            }
+            if (!disposed && onDownloadError) onDownloadError(error);
         } finally {
             showDownloadProgress(-1);
             busy = false;
@@ -203,9 +192,14 @@ function installPortableUpdater({ dialog, getWindow = () => null, logger = conso
         try {
             const info = await fetchLatest();
             if (!info.version) return null;
-            if (newer(info.version, version) && prompted !== info.version) {
-                prompted = info.version;
-                void promptAndApply(info);
+            if (newer(info.version, version)) {
+                pending = info;
+                // tell the renderer once per version per run, and only when the zip exists
+                // (the X in the message dismisses until the next start)
+                if (info.asset && notified !== info.version) {
+                    notified = info.version;
+                    if (onUpdate) onUpdate({ version: info.version });
+                }
             }
             return { updateInfo: { version: info.version } };
         } catch (error) {
@@ -224,6 +218,7 @@ function installPortableUpdater({ dialog, getWindow = () => null, logger = conso
 
     return {
         checkNow,
+        downloadAndApply: () => downloadAndApply(pending),
         dispose() {
             disposed = true;
             if (startupTimer != null) clearTimeout(startupTimer);

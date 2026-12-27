@@ -1809,5 +1809,14 @@ I18N.add('ja', {
     "Press Ctrl+V to paste": "Ctrl+V で貼り付け",
     "Open in private window": "プライベートウィンドウで開く",
     "Link copied. Open a private tab in your browser and paste it there": "リンクをコピーしました。ブラウザでプライベートタブを開いて貼り付けてください",
-    "Link copied. Press {0r} for a private window, then {1r} and Enter": "リンクをコピーしました。{0r} でプライベートウィンドウを開き、{1r} を押して Enter"
+    "Link copied. Press {0r} for a private window, then {1r} and Enter": "リンクをコピーしました。{0r} でプライベートウィンドウを開き、{1r} を押して Enter",
+    "Startup (desktop app)": "スタートアップ（デスクトップアプリ）",
+    "When enabled, Windows starts Remmin automatically when you sign in. You can also change this via Task Manager → Startup apps.": "有効にすると、Windows へのサインイン時に Remmin が自動的に起動します。タスク マネージャー → スタートアップ アプリからも変更できます。",
+    "Start Remmin automatically when Windows starts": "Windows の起動時に Remmin を自動的に開始する",
+    "New version available": "新しいバージョンが利用可能です",
+    "New version available: {0}": "新しいバージョンが利用可能です: {0}",
+    "Download and restart": "ダウンロードして再起動",
+    "Downloading…": "ダウンロード中…",
+    "Dismiss": "閉じる",
+    "The desktop app checks for new versions itself (at startup and every 4 hours). When a new version is found, a small message appears at the top left, next to the logo, with a Download and restart button. New versions are built and published automatically after every commit to GitHub. This button checks right now.": "デスクトップアプリは新しいバージョンを自動的に確認します（起動時と 4 時間ごと）。新しいバージョンが見つかると、左上、ロゴの横に小さなメッセージが表示され、ダウンロードして再起動ボタンが表示されます。新しいバージョンは GitHub へのコミットごとに自動的にビルドおよび公開されます。このボタンで今すぐ確認します。"
 });

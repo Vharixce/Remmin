@@ -1809,5 +1809,14 @@ I18N.add('de', {
     "Press Ctrl+V to paste": "Drücke Strg+V zum Einfügen",
     "Open in private window": "In privatem Fenster öffnen",
     "Link copied. Open a private tab in your browser and paste it there": "Link kopiert. Öffne einen privaten Tab in deinem Browser und füge ihn dort ein",
-    "Link copied. Press {0r} for a private window, then {1r} and Enter": "Link kopiert. Drücke {0r} für ein privates Fenster, dann {1r} und Enter"
+    "Link copied. Press {0r} for a private window, then {1r} and Enter": "Link kopiert. Drücke {0r} für ein privates Fenster, dann {1r} und Enter",
+    "Startup (desktop app)": "Start (Desktop-App)",
+    "When enabled, Windows starts Remmin automatically when you sign in. You can also change this via Task Manager → Startup apps.": "Wenn diese Option aktiviert ist, startet Windows Remmin automatisch bei der Anmeldung. Dies kann auch über den Task-Manager → Start-Apps geändert werden.",
+    "Start Remmin automatically when Windows starts": "Remmin beim Start von Windows automatisch starten",
+    "New version available": "Neue Version verfügbar",
+    "New version available: {0}": "Neue Version verfügbar: {0}",
+    "Download and restart": "Herunterladen und neu starten",
+    "Downloading…": "Wird heruntergeladen…",
+    "Dismiss": "Schließen",
+    "The desktop app checks for new versions itself (at startup and every 4 hours). When a new version is found, a small message appears at the top left, next to the logo, with a Download and restart button. New versions are built and published automatically after every commit to GitHub. This button checks right now.": "Die Desktop-App sucht selbst nach neuen Versionen (beim Start und alle 4 Stunden). Wird eine neue Version gefunden, erscheint oben links neben dem Logo ein kleiner Hinweis mit der Schaltfläche Herunterladen und neu starten. Neue Versionen werden nach jedem Commit zu GitHub automatisch erstellt und veröffentlicht. Diese Schaltfläche prüft jetzt."
 });

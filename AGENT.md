@@ -27,6 +27,10 @@ Plain HTML/CSS/JS — no build step, no npm. Open `index.html` to run.
   System tray: a tray icon (from `remmin_logo.png`) with a Show/Quit menu is created on startup.
   Clicking the window's X button hides to the tray instead of quitting (default on; the
   `closeToTray` pref in Settings → Preferences, synced via `remmin-set-close-to-tray` IPC).
+  Settings → Preferences also has **Start Remmin automatically when Windows starts** (default
+  off; the `openAtLogin` pref, synced via `remmin-set-open-at-login` IPC →
+  `app.setLoginItemSettings`; packaged builds only, so a dev run never adds electron.exe to
+  startup).
   Real quit paths (tray Quit, Ctrl+Shift+Q, updater, `before-quit`) set `isQuitting` first so the
   close interception does not block them. Kiosk mode skips the tray entirely.
   Crash diagnostics: every renderer/GPU crash, load failure and frozen page is appended to
@@ -42,15 +46,18 @@ Plain HTML/CSS/JS — no build step, no npm. Open `index.html` to run.
   version bump only run the quick existence check, no build. Settings → Preferences has a
   **Check for updates** button (`remmin-check-updates` IPC via `desktop/preload.js`), hidden in
   the browser where no updater exists.
-- Update modes (`desktop/main.js` → `startUpdates()`): installed (NSIS) uses electron-updater
-  (`desktop/updater.js`, asks before downloading, `autoDownload = false`); portable — a plain
-  folder with `PORTABLE.txt` next to `Remmin.exe` — uses `desktop/portable-updater.js`: checks
-  the public GitHub releases API (startup + every 4 h + the button), asks before downloading
-  `Remmin-portable-<version>.zip`, then a detached PowerShell helper waits for exit, swaps the
-  app folder (rollback on failure) and relaunches. Notes stay in `%APPDATA%\remmin-desktop`,
-  shared between installed and portable. Build portable locally with `npm run build:portable`
-  (`electron-builder --win dir` + `desktop/make-portable.ps1`, which adds the marker and zips
-  `dist/win-unpacked`)
+- Update modes (`desktop/main.js` → `startUpdates()`): both modes report a new version to the
+  renderer, which shows a small message directly under the sidebar logo (top left) with a
+  **Download and restart** button and an X (dismisses until the next start) — no popup dialogs.
+  Installed (NSIS) uses electron-updater (`desktop/updater.js`, `autoDownload = false`): the
+  button downloads with taskbar progress and then `quitAndInstall`. Portable — a plain folder
+  with `PORTABLE.txt` next to `Remmin.exe` — uses `desktop/portable-updater.js`: checks the
+  public GitHub releases API (startup + every 4 h + the button), and the button downloads
+  `Remmin-portable-<version>.zip`, after which a detached PowerShell helper waits for exit,
+  swaps the app folder (rollback on failure) and relaunches. Notes stay in
+  `%APPDATA%\remmin-desktop`, shared between installed and portable. Build portable locally
+  with `npm run build:portable` (`electron-builder --win dir` + `desktop/make-portable.ps1`,
+  which adds the marker and zips `dist/win-unpacked`)
 - `style.css` — all styling
 - `i18n.js` — translations (8 languages)
 - `vendor/tinyld/` — vendored tinyld 1.3.4 language detector (MIT, classic script exposing

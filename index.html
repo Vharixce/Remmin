@@ -67,6 +67,14 @@
                     <button class="icon-btn" id="toggleSidebarSide" title="Move sidebar left or right">&#8644;</button>
                 </div>
             </div>
+            <!-- desktop app only: a small update message directly under the logo, with Download and restart and an X -->
+            <div class="update-badge" id="updateBadge" hidden>
+                <div class="update-badge-row">
+                    <span class="update-badge-text" id="updateBadgeText">New version available</span>
+                    <button type="button" class="update-badge-close" id="updateDismissBtn" title="Dismiss" aria-label="Dismiss">&times;</button>
+                </div>
+                <button type="button" class="update-badge-download" id="updateDownloadBtn">Download and restart</button>
+            </div>
 
             <div class="sidebar-section">
                 <div class="sidebar-section-header">
@@ -1289,9 +1297,14 @@
                     <div class="settings-sub">When enabled, clicking the X button hides Remmin to the system tray instead of quitting. The app keeps running in the background (alarms, sync). Open it again via the tray icon. Quit fully via right-click on the tray icon → Quit.</div>
                     <label class="check-row"><input type="checkbox" id="closeToTray"> Keep Remmin in the system tray when closing</label>
                 </div>
+                <div id="startupSection">
+                    <div class="settings-title">Startup (desktop app)</div>
+                    <div class="settings-sub">When enabled, Windows starts Remmin automatically when you sign in. You can also change this via Task Manager → Startup apps.</div>
+                    <label class="check-row"><input type="checkbox" id="openAtLogin"> Start Remmin automatically when Windows starts</label>
+                </div>
                 <div id="updateSection">
                     <div class="settings-title">App updates (desktop app)</div>
-                    <div class="settings-sub">The installed desktop app checks for new versions itself (at startup and every 4 hours). New versions are built and published automatically after every commit to GitHub. This button checks right now; you choose whether to download.</div>
+                    <div class="settings-sub">The desktop app checks for new versions itself (at startup and every 4 hours). When a new version is found, a small message appears at the top left, next to the logo, with a Download and restart button. New versions are built and published automatically after every commit to GitHub. This button checks right now.</div>
                     <div class="plan-row">
                         <label>Version</label>
                         <span id="updateStatus" class="settings-sub" style="margin:0;"></span>

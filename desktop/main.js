@@ -292,6 +292,30 @@ ipcMain.handle('remmin-get-close-to-tray', (event) => {
     return closeToTray;
 });
 
+// Settings → Preferences: "Start Remmin when Windows starts" (default off).
+// Packaged builds only: in development execPath is electron.exe, which must never land in startup.
+ipcMain.on('remmin-set-open-at-login', (event, value) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) return;
+    if (!app.isPackaged) return;
+    try {
+        app.setLoginItemSettings({ openAtLogin: !!value });
+    } catch (error) {
+        logCrash(`setLoginItemSettings: ${error && error.message ? error.message : error}`);
+    }
+});
+
+// Messages for the renderer: the small update message next to the logo and its errors.
+function sendToRenderer(channel, payload) {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
+}
+
+// the Download and restart button of the small update message next to the logo
+ipcMain.on('remmin-download-update', (event) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) return;
+    if (portableUpdater) portableUpdater.downloadAndApply();
+    else if (updateManager) updateManager.downloadAndInstall();
+});
+
 ipcMain.on('grid-lock-changed', (event, value) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) return;
     gridLock = !!value;
@@ -305,7 +329,8 @@ ipcMain.on('remmin-retry-load', (event) => {
 });
 
 // the Check for updates button (Settings → Preferences): ask the updater, report back.
-// When an update exists, the updater's own Download dialog opens from the update-available event.
+// When an update exists, the updater notifies the renderer, which shows the small message
+// next to the logo with the Download and restart button.
 ipcMain.handle('remmin-check-updates', async (event) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) return { available: false, error: 'no window' };
     const updater = portableUpdater || updateManager;
@@ -339,8 +364,9 @@ function startAutoUpdater() {
         const { autoUpdater } = require('electron-updater');
         updateManager = installAutoUpdater({
             autoUpdater,
-            dialog,
-            getWindow: () => mainWindow
+            getWindow: () => mainWindow,
+            onUpdate: (info) => sendToRenderer('remmin-update-available', info),
+            onDownloadError: (error) => sendToRenderer('remmin-update-error', { message: error && error.message ? error.message : String(error) })
         });
     } catch (error) {
         console.warn(`Auto-update could not be started: ${error.message}`);
@@ -355,8 +381,9 @@ function startUpdates() {
     if (fs.existsSync(path.join(appDir, 'PORTABLE.txt'))) {
         logCrash(`update mode: portable (${appDir})`);
         portableUpdater = installPortableUpdater({
-            dialog,
             getWindow: () => mainWindow,
+            onUpdate: (info) => sendToRenderer('remmin-update-available', info),
+            onDownloadError: (error) => sendToRenderer('remmin-update-error', { message: error && error.message ? error.message : String(error) }),
             logger: { warn: (m) => logCrash(m) },
             helperLogPath: CRASH_LOG || undefined,
             quit: () => app.quit(),

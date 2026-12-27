@@ -1809,5 +1809,14 @@ I18N.add('ko', {
     "Press Ctrl+V to paste": "Ctrl+V를 눌러 붙여넣기",
     "Open in private window": "비공개 창에서 열기",
     "Link copied. Open a private tab in your browser and paste it there": "링크를 복사했습니다. 브라우저에서 비공개 탭을 열고 붙여 넣으세요",
-    "Link copied. Press {0r} for a private window, then {1r} and Enter": "링크를 복사했습니다. {0r}를 눌러 비공개 창을 연 다음 {1r}와 Enter를 누르세요"
+    "Link copied. Press {0r} for a private window, then {1r} and Enter": "링크를 복사했습니다. {0r}를 눌러 비공개 창을 연 다음 {1r}와 Enter를 누르세요",
+    "Startup (desktop app)": "시작 (데스크톱 앱)",
+    "When enabled, Windows starts Remmin automatically when you sign in. You can also change this via Task Manager → Startup apps.": "사용하도록 설정하면 Windows에 로그인할 때 Remmin이 자동으로 시작됩니다. 작업 관리자 → 시작 앱에서도 변경할 수 있습니다.",
+    "Start Remmin automatically when Windows starts": "Windows 시작 시 Remmin 자동 시작",
+    "New version available": "새 버전 사용 가능",
+    "New version available: {0}": "새 버전 사용 가능: {0}",
+    "Download and restart": "다운로드 후 다시 시작",
+    "Downloading…": "다운로드 중…",
+    "Dismiss": "닫기",
+    "The desktop app checks for new versions itself (at startup and every 4 hours). When a new version is found, a small message appears at the top left, next to the logo, with a Download and restart button. New versions are built and published automatically after every commit to GitHub. This button checks right now.": "데스크톱 앱은 스스로 새 버전을 확인합니다(시작 시 및 4시간마다). 새 버전이 발견되면 왼쪽 위, 로고 옆에 작은 메시지가 나타나며 다운로드 후 다시 시작 버튼이 있습니다. 새 버전은 GitHub에 커밋할 때마다 자동으로 빌드되고 게시됩니다. 이 버튼은 지금 확인합니다."
 });

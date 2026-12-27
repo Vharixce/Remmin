@@ -1809,5 +1809,14 @@ I18N.add('fr', {
     "Press Ctrl+V to paste": "Appuyez sur Ctrl+V pour coller",
     "Open in private window": "Ouvrir dans une fenêtre privée",
     "Link copied. Open a private tab in your browser and paste it there": "Lien copié. Ouvrez un onglet privé dans votre navigateur et collez-le",
-    "Link copied. Press {0r} for a private window, then {1r} and Enter": "Lien copié. Appuyez sur {0r} pour une fenêtre privée, puis {1r} et Entrée"
+    "Link copied. Press {0r} for a private window, then {1r} and Enter": "Lien copié. Appuyez sur {0r} pour une fenêtre privée, puis {1r} et Entrée",
+    "Startup (desktop app)": "Démarrage (application de bureau)",
+    "When enabled, Windows starts Remmin automatically when you sign in. You can also change this via Task Manager → Startup apps.": "Lorsqu'elle est activée, Windows démarre Remmin automatiquement à l'ouverture de session. Vous pouvez aussi modifier ce réglage via le Gestionnaire des tâches → Applications de démarrage.",
+    "Start Remmin automatically when Windows starts": "Démarrer Remmin automatiquement au démarrage de Windows",
+    "New version available": "Nouvelle version disponible",
+    "New version available: {0}": "Nouvelle version disponible : {0}",
+    "Download and restart": "Télécharger et redémarrer",
+    "Downloading…": "Téléchargement…",
+    "Dismiss": "Fermer",
+    "The desktop app checks for new versions itself (at startup and every 4 hours). When a new version is found, a small message appears at the top left, next to the logo, with a Download and restart button. New versions are built and published automatically after every commit to GitHub. This button checks right now.": "L'application de bureau recherche elle-même les nouvelles versions (au démarrage et toutes les 4 heures). Quand une nouvelle version est trouvée, un petit message apparaît en haut à gauche, à côté du logo, avec un bouton Télécharger et redémarrer. Les nouvelles versions sont compilées et publiées automatiquement après chaque commit sur GitHub. Ce bouton vérifie maintenant."
 });

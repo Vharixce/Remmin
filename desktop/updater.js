@@ -5,8 +5,9 @@ const DEFAULT_STARTUP_DELAY_MS = 5000;
 
 function installAutoUpdater({
     autoUpdater,
-    dialog,
     getWindow = () => null,
+    onUpdate = null,        // ({ version }) → show the small update message next to the logo
+    onDownloadError = null, // (error) → the Download and restart button failed
     logger = console,
     checkIntervalMs = DEFAULT_CHECK_INTERVAL_MS,
     startupDelayMs = DEFAULT_STARTUP_DELAY_MS,
@@ -15,17 +16,18 @@ function installAutoUpdater({
     setIntervalFn = setInterval,
     clearIntervalFn = clearInterval
 }) {
-    if (!autoUpdater || !dialog) throw new Error('Auto-update requires autoUpdater and dialog');
+    if (!autoUpdater) throw new Error('Auto-update requires autoUpdater');
 
     let disposed = false;
     let checking = false;
-    let downloaded = false;
-    let promptedVersion = null;
+    let downloading = false;
+    let availableVersion = null; // the newest version a check has found
+    let notifiedVersion = null;  // already shown in the renderer: once per version per run
     let lastReportedError = null;
     let startupTimer = null;
     let intervalTimer = null;
 
-    autoUpdater.autoDownload = false; // ask first: the user chooses Download in the update dialog
+    autoUpdater.autoDownload = false; // the user chooses Download and restart in the app itself
     autoUpdater.autoInstallOnAppQuit = true;
     autoUpdater.autoRunAppAfterInstall = true;
     autoUpdater.allowPrerelease = false;
@@ -43,66 +45,46 @@ function installAutoUpdater({
     };
     const onError = (error) => reportError(error);
 
-    const promptForRestart = async (version) => {
-        const options = {
-            type: 'info',
-            title: 'Remmin update ready',
-            message: version ? `Remmin ${version} is ready to install.` : 'A Remmin update is ready to install.',
-            detail: 'Restart Remmin now to finish the update. Your notes and settings stay on this device.',
-            buttons: ['Restart now', 'Later'],
-            defaultId: 0,
-            cancelId: 1,
-            noLink: true
-        };
-        try {
-            const window = getWindow();
-            const parent = window && (typeof window.isDestroyed !== 'function' || !window.isDestroyed()) ? window : null;
-            const { response } = parent
-                ? await dialog.showMessageBox(parent, options)
-                : await dialog.showMessageBox(options);
-            if (response === 0 && downloaded && !disposed) autoUpdater.quitAndInstall(true, true);
-        } catch (error) {
-            if (promptedVersion === version) promptedVersion = null;
-            reportError(error);
+    const progress = (value) => {
+        const window = getWindow();
+        if (window && (typeof window.isDestroyed !== 'function' || !window.isDestroyed()) && typeof window.setProgressBar === 'function') {
+            window.setProgressBar(value);
         }
     };
 
-    let promptedAvailable = null;
-    const promptForDownload = async (version) => {
-        const options = {
-            type: 'info',
-            title: 'Remmin update available',
-            message: version ? `Remmin ${version} is available.` : 'A Remmin update is available.',
-            detail: 'Download it now? Your notes and settings stay on this device. The update installs the next time you restart Remmin.',
-            buttons: ['Download', 'Later'],
-            defaultId: 0,
-            cancelId: 1,
-            noLink: true
-        };
-        try {
-            const window = getWindow();
-            const parent = window && (typeof window.isDestroyed !== 'function' || !window.isDestroyed()) ? window : null;
-            const { response } = parent
-                ? await dialog.showMessageBox(parent, options)
-                : await dialog.showMessageBox(options);
-            if (response === 0 && !disposed) autoUpdater.downloadUpdate().catch(reportError);
-        } catch (error) {
-            promptedAvailable = null;
-            reportError(error);
+    // the Download and restart button: download now, install as soon as it is ready
+    const downloadAndInstall = () => {
+        if (disposed || downloading) return;
+        if (!availableVersion) {
+            if (onDownloadError) onDownloadError(new Error('no update has been found yet'));
+            return;
         }
+        downloading = true;
+        progress(0);
+        autoUpdater.downloadUpdate().catch((error) => {
+            downloading = false;
+            progress(-1);
+            reportError(error);
+            if (onDownloadError) onDownloadError(error);
+        });
     };
+
     const onUpdateAvailable = (info) => {
         const version = info && info.version ? info.version : '';
-        if (promptedAvailable === version) return;
-        promptedAvailable = version;
-        void promptForDownload(version);
+        if (!version) return;
+        availableVersion = version;
+        if (notifiedVersion === version) return; // the X dismisses until the next start
+        notifiedVersion = version;
+        if (onUpdate) onUpdate({ version });
     };
-    const onUpdateDownloaded = (info) => {
-        downloaded = true;
-        const version = info && info.version ? info.version : '';
-        if (promptedVersion === version) return;
-        promptedVersion = version;
-        void promptForRestart(version);
+    const onDownloadProgress = (p) => {
+        if (p && typeof p.percent === 'number') progress(Math.max(0, Math.min(1, p.percent / 100)));
+    };
+    const onUpdateDownloaded = () => {
+        downloading = false;
+        progress(-1);
+        // Download and restart was already chosen in the app: install straight away.
+        if (!disposed) autoUpdater.quitAndInstall(true, true);
     };
 
     const checkNow = async () => {
@@ -123,6 +105,7 @@ function installAutoUpdater({
 
     autoUpdater.on('error', onError);
     autoUpdater.on('update-available', onUpdateAvailable);
+    autoUpdater.on('download-progress', onDownloadProgress);
     autoUpdater.on('update-downloaded', onUpdateDownloaded);
 
     if (startupDelayMs != null) {
@@ -138,6 +121,7 @@ function installAutoUpdater({
 
     return {
         checkNow,
+        downloadAndInstall,
         dispose() {
             if (disposed) return;
             disposed = true;
@@ -148,6 +132,7 @@ function installAutoUpdater({
             if (typeof autoUpdater.removeListener === 'function') {
                 // Keep error handling alive for an installer failure during quit.
                 autoUpdater.removeListener('update-available', onUpdateAvailable);
+                autoUpdater.removeListener('download-progress', onDownloadProgress);
                 autoUpdater.removeListener('update-downloaded', onUpdateDownloaded);
             }
         }

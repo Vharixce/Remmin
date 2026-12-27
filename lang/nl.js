@@ -1840,5 +1840,14 @@ I18N.add('nl', {
     "Your own account server. Notes and media are encrypted on this device before sync.": "Je eigen accountserver. Notities en media worden op dit apparaat versleuteld vóór synchronisatie.",
     "The login password authenticates your account. The separate encryption passphrase never leaves this device; use at least 12 characters and do not reuse the login password.": "Het inlogwachtwoord authenticeert je account. De aparte encryptiewachtwoordzin verlaat dit apparaat nooit; gebruik minimaal 12 tekens en hergebruik het inlogwachtwoord niet.",
     "This recovery key can unlock the same account data if you forget the encryption passphrase. Store it offline, separately from this device and the server.": "Deze herstelsleutel kan dezelfde accountdata ontgrendelen als je de encryptiewachtwoordzin vergeet. Bewaar hem offline, gescheiden van dit apparaat en de server.",
-    "Account E2EE pauses legacy GitHub/server sync. Plaintext email reminders are incompatible. Existing local notes are synced after unlock; local data and old remote copies are not erased.": "Account-E2EE pauzeert de oude GitHub-/serversynchronisatie. Plaintext e-mailherinneringen zijn hiermee niet compatibel. Bestaande lokale notities worden na ontgrendelen gesynchroniseerd; lokale data en oude remote kopieën worden niet gewist."
+    "Account E2EE pauses legacy GitHub/server sync. Plaintext email reminders are incompatible. Existing local notes are synced after unlock; local data and old remote copies are not erased.": "Account-E2EE pauzeert de oude GitHub-/serversynchronisatie. Plaintext e-mailherinneringen zijn hiermee niet compatibel. Bestaande lokale notities worden na ontgrendelen gesynchroniseerd; lokale data en oude remote kopieën worden niet gewist.",
+    "Startup (desktop app)": "Opstarten (desktop-app)",
+    "When enabled, Windows starts Remmin automatically when you sign in. You can also change this via Task Manager → Startup apps.": "Als dit aan staat, start Windows Remmin automatisch wanneer je je aanmeldt. Je kunt dit ook wijzigen via Taakbeheer → Opstart-apps.",
+    "Start Remmin automatically when Windows starts": "Remmin automatisch starten wanneer Windows opstart",
+    "New version available": "Nieuwe versie beschikbaar",
+    "New version available: {0}": "Nieuwe versie beschikbaar: {0}",
+    "Download and restart": "Downloaden en opnieuw starten",
+    "Downloading…": "Downloaden…",
+    "Dismiss": "Sluiten",
+    "The desktop app checks for new versions itself (at startup and every 4 hours). When a new version is found, a small message appears at the top left, next to the logo, with a Download and restart button. New versions are built and published automatically after every commit to GitHub. This button checks right now.": "De desktop-app controleert zelf op nieuwe versies (bij het opstarten en elke 4 uur). Als een nieuwe versie wordt gevonden, verschijnt linksboven een klein berichtje naast het logo, met een knop Downloaden en opnieuw starten. Nieuwe versies worden na elke commit naar GitHub automatisch gebouwd en gepubliceerd. Met deze knop controleer je nu."
 });

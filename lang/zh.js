@@ -1809,5 +1809,14 @@ I18N.add('zh', {
     "Press Ctrl+V to paste": "按 Ctrl+V 粘贴",
     "Open in private window": "在隐私窗口中打开",
     "Link copied. Open a private tab in your browser and paste it there": "链接已复制。请在浏览器中打开隐私标签页并粘贴",
-    "Link copied. Press {0r} for a private window, then {1r} and Enter": "链接已复制。按 {0r} 打开隐私窗口，然后按 {1r} 和 Enter"
+    "Link copied. Press {0r} for a private window, then {1r} and Enter": "链接已复制。按 {0r} 打开隐私窗口，然后按 {1r} 和 Enter",
+    "Startup (desktop app)": "启动（桌面应用）",
+    "When enabled, Windows starts Remmin automatically when you sign in. You can also change this via Task Manager → Startup apps.": "启用后，Windows 登录时会自动启动 Remmin。也可以通过任务管理器 → 启动应用更改此设置。",
+    "Start Remmin automatically when Windows starts": "Windows 启动时自动启动 Remmin",
+    "New version available": "有新版本可用",
+    "New version available: {0}": "有新版本可用：{0}",
+    "Download and restart": "下载并重启",
+    "Downloading…": "正在下载…",
+    "Dismiss": "关闭",
+    "The desktop app checks for new versions itself (at startup and every 4 hours). When a new version is found, a small message appears at the top left, next to the logo, with a Download and restart button. New versions are built and published automatically after every commit to GitHub. This button checks right now.": "桌面应用会自行检查新版本（启动时以及每 4 小时）。发现新版本时，左上角 Logo 旁会出现一条小消息，带有下载并重启按钮。每次提交到 GitHub 后都会自动构建和发布新版本。此按钮立即检查。"
 });

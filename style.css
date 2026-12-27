@@ -2806,6 +2806,34 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
 .sidebar-title .sidebar-logo { height: 26px; width: auto; flex: none; display: block; user-select: none; }
 .sidebar-title span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* the small update message directly under the sidebar header (next to the logo), desktop app only */
+.update-badge {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(var(--primary-rgb), .10);
+    flex-shrink: 0;
+}
+.update-badge[hidden] { display: none; }
+.update-badge-row { display: flex; align-items: center; gap: 8px; }
+.update-badge-text { flex: 1; min-width: 0; font-size: 12px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.update-badge-close { background: none; border: 0; color: var(--text-dim); cursor: pointer; font-size: 14px; line-height: 1; padding: 2px 5px; border-radius: 4px; flex: none; }
+.update-badge-close:hover { color: var(--text); background: var(--hover); }
+.update-badge-download {
+    align-self: flex-start;
+    font-size: 12px;
+    padding: 4px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--primary);
+    background: transparent;
+    color: var(--primary-light);
+    cursor: pointer;
+}
+.update-badge-download:hover { background: rgba(var(--primary-rgb), .18); }
+.update-badge-download:disabled { opacity: .55; cursor: default; }
+
 /* Project: boxes on the right you can add / rename, dropdowns with options */
 .pj-side { max-height: calc(100vh - var(--modebar-h, 48px) - 24px); overflow-y: auto; }
 .pj-box-head { display: flex; align-items: center; gap: 4px; }

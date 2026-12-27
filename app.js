@@ -422,7 +422,8 @@ RemminStore.ready.then(async () => {
             mode: 'text',
             drawMode: 'draw',
             webPicType: '', // a picture dragged from a website: the file type to keep ('' = the smallest file)
-            closeToTray: true // desktop app: hide to the system tray when the X button is clicked
+            closeToTray: true, // desktop app: hide to the system tray when the X button is clicked
+            openAtLogin: false // desktop app: start Remmin automatically when Windows starts
         },
         alarms: {},
         // Deleted note/folder ids with the time they were deleted, so a sync
@@ -23938,6 +23939,8 @@ RemminStore.ready.then(async () => {
             $('webPicType').value = PIC_TYPES[state.prefs.webPicType] ? state.prefs.webPicType : '';
             const trayBox = $('closeToTray');
             if (trayBox) trayBox.checked = state.prefs.closeToTray !== false;
+            const loginBox = $('openAtLogin');
+            if (loginBox) loginBox.checked = state.prefs.openAtLogin === true;
         }
     }
     // Preferences: the language of the site and the colour theme (both on this device only)
@@ -23978,12 +23981,26 @@ RemminStore.ready.then(async () => {
             const section = $('traySection');
             if (section) section.hidden = true; // in the browser there is no system tray
         } else {
-            // push the saved preference to the Electron main process (default: on)
-            window.remminDesktop.setCloseToTray(state.prefs.closeToTray !== false);
+            // the saved preference is pushed to the Electron main process after load() (start section below)
             $('closeToTray').addEventListener('change', () => {
                 state.prefs.closeToTray = $('closeToTray').checked;
                 savePrefs();
                 window.remminDesktop.setCloseToTray(state.prefs.closeToTray);
+            });
+        }
+    }
+
+    /* ---- start with Windows (desktop app only, default off) ---- */
+    if ($('openAtLogin')) {
+        if (!window.remminDesktop || !window.remminDesktop.setOpenAtLogin) {
+            const section = $('startupSection');
+            if (section) section.hidden = true; // in the browser there is no login item
+        } else {
+            // the saved preference is pushed to the Electron main process after load() (start section below)
+            $('openAtLogin').addEventListener('change', () => {
+                state.prefs.openAtLogin = $('openAtLogin').checked;
+                savePrefs();
+                window.remminDesktop.setOpenAtLogin(state.prefs.openAtLogin);
             });
         }
     }
@@ -24570,12 +24587,40 @@ RemminStore.ready.then(async () => {
         });
     }
 
-    /* ---- app updates (installed desktop app only) ---- */
+    /* ---- app updates (desktop app only) ----
+     * A new version shows as a small message at the top left, next to the logo, with a
+     * Download and restart button and an X — no popup dialogs. The updater in the Electron
+     * main process finds the version and does the download; the page only shows the message
+     * and forwards the button clicks. */
     if ($('checkUpdatesBtn')) {
         if (!window.remminDesktop || !window.remminDesktop.checkForUpdates) {
             const section = $('updateSection');
             if (section) section.hidden = true; // in the browser there is no updater
         } else {
+            const badge = $('updateBadge'), badgeText = $('updateBadgeText'), downloadBtn = $('updateDownloadBtn');
+            let badgeVersion = null;
+            const showUpdateBadge = (version) => {
+                if (version) badgeVersion = version;
+                badgeText.textContent = badgeVersion ? `New version available: ${badgeVersion}` : 'New version available';
+                downloadBtn.disabled = false;
+                downloadBtn.textContent = 'Download and restart';
+                badge.hidden = false;
+            };
+            if (window.remminDesktop.onUpdateAvailable) {
+                window.remminDesktop.onUpdateAvailable((info) => showUpdateBadge(info && info.version));
+            }
+            if (window.remminDesktop.onUpdateError) {
+                window.remminDesktop.onUpdateError((info) => {
+                    toast(`Update failed: ${info && info.message ? info.message : 'unknown error'}`);
+                    if (!badge.hidden) showUpdateBadge(); // back to the available state, so it can be retried
+                });
+            }
+            downloadBtn.addEventListener('click', () => {
+                downloadBtn.disabled = true;
+                downloadBtn.textContent = 'Downloading…';
+                window.remminDesktop.downloadUpdate();
+            });
+            $('updateDismissBtn').addEventListener('click', () => { badge.hidden = true; });
             $('checkUpdatesBtn').addEventListener('click', async () => {
                 const btn = $('checkUpdatesBtn'), status = $('updateStatus');
                 btn.disabled = true;
@@ -24584,7 +24629,7 @@ RemminStore.ready.then(async () => {
                     const r = await window.remminDesktop.checkForUpdates();
                     if (r.dev) { status.textContent = 'Only in the installed app'; toast('Update checks only work in the installed desktop app'); }
                     else if (r.error) { status.textContent = 'Check failed'; toast(`Update check failed: ${r.error}`); }
-                    else if (r.available) { status.textContent = `Remmin ${r.current} — version ${r.version} available`; toast(`Remmin ${r.version} is available: choose Download in the dialog`); }
+                    else if (r.available) { status.textContent = `Remmin ${r.current} — version ${r.version} available`; showUpdateBadge(r.version); toast(`Remmin ${r.version} is available: use the message at the top left`); }
                     else { status.textContent = `Remmin ${r.current} — up to date`; toast(`Remmin ${r.current} is up to date`); }
                 } catch (err) {
                     status.textContent = 'Check failed';
@@ -28390,6 +28435,11 @@ RemminStore.ready.then(async () => {
     /* ---------------- start ---------------- */
 
     await load();
+    // the saved desktop preferences only exist now: push them to the Electron main process
+    if (window.remminDesktop) {
+        if (window.remminDesktop.setCloseToTray) window.remminDesktop.setCloseToTray(state.prefs.closeToTray !== false);
+        if (window.remminDesktop.setOpenAtLogin) window.remminDesktop.setOpenAtLogin(state.prefs.openAtLogin === true);
+    }
     applyLayout();
     // the note that was open last time (if it still exists), otherwise the newest
     state.currentNoteId = (noteById(state.prefs.lastNoteId) ? state.prefs.lastNoteId : null) || sortedNotes(state.notes)[0]?.id || null;

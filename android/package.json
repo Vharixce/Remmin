@@ -1,6 +1,6 @@
 {
   "name": "remmin-android",
-  "version": "2.2.2",
+  "version": "2.2.3",
   "private": true,
   "description": "Capacitor Android shell for Remmin with live updates from GitHub releases",
   "scripts": {

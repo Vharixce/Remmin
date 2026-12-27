@@ -24262,6 +24262,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'Desktop: the always-listening wake word now works in the .exe as well — where the browser’s built-in recognizer is unavailable it uses the Dictate speech-to-text, but only when it hears a voice',
         'Android: alarms now also ring when the app is closed or the phone is locked (with sound and vibration), and a new Alarms tab in Settings shows what the phone needs',
         'Android: fixed silent text-to-speech in the app (more reliable audio playback and visible error messages), and the wake words now understand variants like “start dictating” and “stop remming”',
         'Calendar: the red “now” line in the Week and Day view now moves every 5 minutes and whenever you open or focus the app (it used to stay where it was drawn until you clicked a day)',
@@ -24354,7 +24355,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Remmin 2.2.2: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Remmin 2.2.3: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)
@@ -24690,7 +24691,7 @@ RemminStore.ready.then(async () => {
     /* ---- listening ---- */
     const dict = { recorder: null, stream: null, chunks: [], startedAt: 0, timer: null, ctx: null, analyser: null, raf: 0, busy: false, cancelled: false, abort: null, pending: null,
         history: [], handsfree: false, watchdog: null, heardSpeech: false, lastSpeechAt: 0,
-        wakeRec: null, wakeOn: false, wakeWanted: false, wakeMuted: false, wakeBuf: '', wakeFails: 0 };
+        wakeRec: null, wakeOn: false, wakeWanted: false, wakeMuted: false, wakeBuf: '', wakeFails: 0, wakeEngine: null };
     function setDictateStatus(text, mode) { // mode: idle | recording | busy
         $('dictateStatus').textContent = text;
         const b = $('dictateRecBtn');
@@ -24720,15 +24721,34 @@ RemminStore.ready.then(async () => {
     }
 
     /* ---- hands-free: always listening for the wake phrase ----
-     * The wake phrase is watched with the browser's built-in speech recognition (Chrome, Edge,
-     * the desktop app); the commands themselves still go to the chosen AI provider. While a
+     * The wake phrase is watched with the browser's built-in speech recognition where that works;
+     * where it has no speech service (the Electron app) the Dictate pipeline watches instead.
+     * The commands themselves still go to the chosen AI provider. While a
      * Dictate session runs (recording, thinking, speaking) the watcher is suspended, so it never
      * hears itself. A turn that is only the stop phrase ends the conversation; after an answer
      * Remmin listens again, so a question can be answered ("the top one"). */
     const WAKE_PHRASES = ['hey remmin', 'start remmin', 'start dictate', 'start dictee'];
     const STOP_PHRASES = ['stop remmin', 'stop dictate', 'stop dictee'];
     const WAKE_LOCALE = { en: 'en-US', nl: 'nl-NL', de: 'de-DE', fr: 'fr-FR', es: 'es-ES', ja: 'ja-JP', ko: 'ko-KR', zh: 'zh-CN' };
-    function wakeSupported() { return !!(window.SpeechRecognition || window.webkitSpeechRecognition); }
+    // Where the wake phrase is recognized. The browser's built-in recognizer is free, but it needs
+    // Google's speech service, which e.g. the Electron app does not have (it fails with "network").
+    // There the wake word runs on the Dictate pipeline instead: the microphone stays open and only
+    // a snippet with actual voice goes to the provider's speech-to-text (silence costs nothing).
+    const WAKE_ENGINE_KEY = 'remmin.wakeEngine.v1';
+    function wakeSrBroken() { try { return RemminStore.get(WAKE_ENGINE_KEY) === 'sr-broken'; } catch (_) { return false; } }
+    function pickWakeEngine() {
+        if (dict.wakeEngine) return dict.wakeEngine;
+        if (!wakeSrBroken() && (window.SpeechRecognition || window.webkitSpeechRecognition)) return (dict.wakeEngine = 'sr');
+        if (window.MediaRecorder && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) return (dict.wakeEngine = 'vad');
+        return null;
+    }
+    // the built-in recognizer has no speech service here: remember it and use the Dictate pipeline
+    function wakeSrUnavailable() {
+        try { RemminStore.set(WAKE_ENGINE_KEY, 'sr-broken'); } catch (_) {}
+        dict.wakeEngine = 'vad';
+        dict.wakeFails = 0;
+    }
+    function wakeSupported() { return !!pickWakeEngine(); }
     // whole-word phrase match on folded text ("Hey Remmin!" → " hey remmin ")
     function wakeMatch(text, phrases) {
         const t = ` ${fold(text).replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim()} `;
@@ -24752,7 +24772,7 @@ RemminStore.ready.then(async () => {
         return null;
     }
     function wakeWantedNow() {
-        return dictateCfg().wake === true && !dict.wakeMuted && !!dictateService() && wakeSupported() &&
+        return dictateCfg().wake === true && !dict.wakeMuted && !!dictateService() && !!pickWakeEngine() &&
             !dict.recorder && !dict.busy && !dictSpeech.on && !dict.handsfree;
     }
     function updateWakeWatch() {
@@ -24762,6 +24782,12 @@ RemminStore.ready.then(async () => {
         else if (!want && dict.wakeOn) stopWakeRec();
     }
     function startWakeRec() {
+        const engine = pickWakeEngine();
+        if (engine === 'vad') { startWakeVad(); return; }
+        if (engine !== 'sr') return;
+        startWakeSr();
+    }
+    function startWakeSr() {
         const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
         let rec;
         try { rec = new SR(); } catch (_) { return; }
@@ -24784,8 +24810,14 @@ RemminStore.ready.then(async () => {
         rec.onerror = (e) => {
             const err = e && e.error;
             if (err === 'no-speech' || err === 'aborted') return; // normal: onend restarts
+            if (err === 'network' || err === 'service-not-allowed') {
+                // no speech service behind the built-in recognizer here (e.g. in the Electron
+                // app): remember it and let onend restart the watcher on the Dictate pipeline
+                wakeSrUnavailable();
+                return;
+            }
             dict.wakeFails += 1;
-            if (err === 'not-allowed' || err === 'service-not-allowed' || dict.wakeFails >= 5) {
+            if (err === 'not-allowed' || err === 'audio-capture' || dict.wakeFails >= 5) {
                 dict.wakeMuted = true;
                 stopWakeRec();
                 toast('Hands-free listening stopped. Enable it again in the AI settings.');
@@ -24810,7 +24842,126 @@ RemminStore.ready.then(async () => {
             rec.onend = rec.onresult = rec.onerror = null;
             try { rec.abort(); } catch (_) {}
         }
+        stopWakeVad();
     }
+    /* ---- wake engine "vad": the Dictate pipeline as the wake word ----
+     * Used where the built-in recognizer has no speech service (the Electron app). The
+     * microphone stays open with a level meter; only when it hears voice does a short snippet
+     * go to the provider's speech-to-text, and the transcript is checked for the wake phrase.
+     * Silence never leaves the device and costs nothing. */
+    const wakeVad = { on: false, stream: null, ctx: null, analyser: null, timer: null,
+        rec: null, chunks: [], busy: false, heardVoice: false, lastVoiceAt: 0, startedAt: 0,
+        cooldownUntil: 0, fails: 0 };
+    const WAKE_VAD_THRESHOLD = 12;   // peak 0–128, the same scale dictWatchdog uses (> 10)
+    const WAKE_VAD_MAX_MS = 8000;    // a snippet is at most 8 s
+    function wakeVadPeak() {
+        if (!wakeVad.analyser) return 0;
+        const buf = new Uint8Array(wakeVad.analyser.fftSize);
+        wakeVad.analyser.getByteTimeDomainData(buf);
+        let peak = 0;
+        for (let i = 0; i < buf.length; i++) peak = Math.max(peak, Math.abs(buf[i] - 128));
+        return peak;
+    }
+    async function startWakeVad() {
+        if (wakeVad.on || !wakeWantedNow()) return;
+        dict.wakeOn = true; // wanted; the stream below may still fail
+        try {
+            wakeVad.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+        } catch (_) {
+            dict.wakeOn = false;
+            dict.wakeMuted = true;
+            toast('Hands-free listening stopped: no access to the microphone. Enable it again in the AI settings.');
+            return;
+        }
+        if (!dict.wakeWanted) { stopWakeVad(); return; } // turned off while the mic was opening
+        wakeVad.on = true;
+        dict.wakeOn = true;
+        wakeVad.fails = 0;
+        wakeVad.cooldownUntil = Date.now() + 800; // let the microphone settle (and any echo die down)
+        try {
+            wakeVad.ctx = new (window.AudioContext || window.webkitAudioContext)();
+            wakeVad.analyser = wakeVad.ctx.createAnalyser();
+            wakeVad.analyser.fftSize = 512;
+            if (wakeVad.ctx.state === 'suspended') wakeVad.ctx.resume().catch(() => {});
+            wakeVad.ctx.createMediaStreamSource(wakeVad.stream).connect(wakeVad.analyser);
+        } catch (_) { /* without a level meter the engine cannot hear voice */ }
+        clearInterval(wakeVad.timer);
+        wakeVad.timer = setInterval(wakeVadTick, 200);
+    }
+    function stopWakeVad() {
+        wakeVad.on = false;
+        dict.wakeOn = false;
+        clearInterval(wakeVad.timer);
+        wakeVad.timer = null;
+        if (wakeVad.rec && wakeVad.rec.state !== 'inactive') { try { wakeVad.rec.stop(); } catch (_) {} }
+        wakeVad.rec = null;
+        wakeVad.busy = false;
+        if (wakeVad.ctx) { wakeVad.ctx.close().catch(() => {}); wakeVad.ctx = null; }
+        wakeVad.analyser = null;
+        if (wakeVad.stream) { wakeVad.stream.getTracks().forEach((t) => t.stop()); wakeVad.stream = null; }
+    }
+    function wakeVadTick() {
+        if (!wakeVad.on) return;
+        if (!wakeWantedNow()) { stopWakeVad(); return; } // dictate runs or Remmin speaks: stay out of the way
+        if (wakeVad.ctx && wakeVad.ctx.state === 'suspended') wakeVad.ctx.resume().catch(() => {});
+        const now = Date.now();
+        if (wakeVad.busy || now < wakeVad.cooldownUntil) return;
+        const peak = wakeVadPeak();
+        if (wakeVad.rec) {
+            if (peak > WAKE_VAD_THRESHOLD) { wakeVad.heardVoice = true; wakeVad.lastVoiceAt = now; }
+            const silent = wakeVad.heardVoice && now - wakeVad.lastVoiceAt > 1200 && now - wakeVad.startedAt > 700;
+            if (silent || now - wakeVad.startedAt > WAKE_VAD_MAX_MS) stopWakeVadSnippet();
+            return;
+        }
+        if (peak > WAKE_VAD_THRESHOLD) startWakeVadSnippet(now);
+    }
+    function startWakeVadSnippet(now) {
+        if (!wakeVad.stream || !window.MediaRecorder) return;
+        const mime = pickVoiceMime();
+        let rec;
+        try { rec = new MediaRecorder(wakeVad.stream, mime ? { mimeType: mime } : {}); } catch (_) { rec = new MediaRecorder(wakeVad.stream); }
+        wakeVad.rec = rec;
+        wakeVad.chunks = [];
+        wakeVad.heardVoice = false;
+        wakeVad.lastVoiceAt = now;
+        wakeVad.startedAt = now;
+        rec.ondataavailable = (e) => { if (e.data && e.data.size) wakeVad.chunks.push(e.data); };
+        rec.onstop = () => { wakeVad.rec = null; runWakeVadSnippet(); };
+        try { rec.start(); } catch (_) { wakeVad.rec = null; }
+    }
+    function stopWakeVadSnippet() {
+        const rec = wakeVad.rec;
+        if (rec && rec.state !== 'inactive') { try { rec.stop(); } catch (_) { wakeVad.rec = null; } }
+    }
+    async function runWakeVadSnippet() {
+        const chunks = wakeVad.chunks, heard = wakeVad.heardVoice, ms = Date.now() - wakeVad.startedAt;
+        wakeVad.chunks = [];
+        wakeVad.cooldownUntil = Date.now() + 500;
+        if (!heard || ms < 500 || !chunks.length || !wakeVad.on) return; // silence or a cough: nothing is sent
+        const svc = dictateService();
+        if (!svc) return;
+        const blob = new Blob(chunks, { type: chunks[0].type || 'audio/webm' });
+        wakeVad.busy = true;
+        try {
+            const text = await dictateTranscribe(svc, blob);
+            wakeVad.fails = 0;
+            if (!wakeVad.on || !dict.wakeWanted) return;
+            const intent = wakeIntent(text);
+            if (intent === 'stop') onStopPhrase();
+            else if (intent === 'wake') onWakePhrase();
+        } catch (_) {
+            wakeVad.fails += 1;
+            wakeVad.cooldownUntil = Date.now() + 2000;
+            if (wakeVad.fails >= 3) {
+                dict.wakeMuted = true;
+                stopWakeRec();
+                toast('Hands-free listening stopped: speech-to-text did not work. Check the AI settings.');
+            }
+        } finally {
+            wakeVad.busy = false;
+        }
+    }
+
     function onWakePhrase() {
         if (dict.recorder || dict.busy || dict.handsfree) return;
         stopWakeRec();
@@ -29124,7 +29275,7 @@ RemminStore.ready.then(async () => {
         setTimeout(() => syncAll(autoProviders(), { silent: true }), 400);
     }
     window.Remmin = { exportData, importData, refreshNowLine,
-        dictateWake: { wakeMatch, wakeIntent, dictateOrdinalPick, wakeSupported, WAKE_PHRASES, STOP_PHRASES },
+        dictateWake: { wakeMatch, wakeIntent, dictateOrdinalPick, wakeSupported, WAKE_PHRASES, STOP_PHRASES, pickWakeEngine, wakeSrUnavailable },
         nativeAlarms: { upcomingAlarmRings, buildNativeRings, nativeAlarmSignature } }; // (smoke test hook)
 }, (err) => {
     // the notes are on this device, but the browser does not give them now: don't start with an empty app

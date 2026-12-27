@@ -186,7 +186,9 @@ function createWindow() {
             sandbox: true,
             // keep timers and audio running while the window is hidden to the tray:
             // alarms, the update check and the hands-free wake word must keep working
-            backgroundThrottling: false
+            backgroundThrottling: false,
+            // the wake-word level meter and spoken answers must start without a click first
+            autoplayPolicy: 'no-user-gesture-required'
         }
     });
     mainWindow = browserWindow;

@@ -1254,8 +1254,8 @@
                 <div class="settings-title" style="margin-top:20px; font-size:15px;">3. Hands-free (always listening)</div>
                 <div class="settings-sub">Remmin can keep listening for a wake phrase, so you can start Dictate with your voice, without pressing the button.</div>
                 <label class="check-row"><input type="checkbox" id="dictateWake"> Always listen for the wake phrase</label>
-                <div class="settings-sub">Start: say “Hey Remmin”, “Start Remmin” or “Start dictate”. Stop: say “Stop Remmin” or “Stop dictate”. After an answer Remmin keeps listening, so you can reply to a question, for example “the top one”. The wake phrase is recognized by the built-in speech recognition of your browser (Chrome, Edge or the desktop app); your commands themselves go only to your chosen AI service. When this is off, the ● button is the only way to start.</div>
-                <div class="settings-sub" id="dictateWakeSupport" hidden>This browser has no built-in speech recognition. Hands-free works in Chrome, Edge and the Remmin desktop app.</div>
+                <div class="settings-sub">Start: say “Hey Remmin”, “Start Remmin” or “Start dictate”. Stop: say “Stop Remmin” or “Stop dictate”. After an answer Remmin keeps listening, so you can reply to a question, for example “the top one”. The wake phrase is recognized by your browser's built-in speech recognition where available; otherwise, like in the desktop app, by your AI provider's speech-to-text — only when it hears a voice, so silence costs nothing. Your commands themselves go only to your chosen AI service. When this is off, the ● button is the only way to start.</div>
+                <div class="settings-sub" id="dictateWakeSupport" hidden>This browser cannot record audio, so hands-free listening is not available here.</div>
 
                 <!-- === Section 4: Advanced === -->
                 <details class="dictate-advanced" style="margin-top:20px;">
@@ -1334,7 +1334,7 @@
                 <div class="settings-sub" data-i18n-html>The broadcast text scrolls along the top of the site, between Calendar and Settings. Write <b>XXX</b> where the summary of the latest patch should go. Leave it empty to hide it. It is synced to your other devices.</div>
                 <div class="plan-row">
                     <label for="broadcastInput">Broadcast text</label>
-                    <input type="text" id="broadcastInput" maxlength="300" autocomplete="off" placeholder="Broadcast: Remmin 2.2.2: XXX">
+                    <input type="text" id="broadcastInput" maxlength="300" autocomplete="off" placeholder="Broadcast: Remmin 2.2.3: XXX">
                 </div>
                 <div class="modal-actions"><button class="btn btn-primary" id="broadcastSave" type="button">Save</button></div>
             </div>

@@ -24262,6 +24262,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'Portable updates: the update helper no longer opens a PowerShell window, and the restarted Remmin runs fully detached, so closing a leftover window can no longer close Remmin',
         'Desktop: the always-listening wake word now works in the .exe as well — where the browser’s built-in recognizer is unavailable it uses the Dictate speech-to-text, but only when it hears a voice',
         'Android: alarms now also ring when the app is closed or the phone is locked (with sound and vibration), and a new Alarms tab in Settings shows what the phone needs',
         'Android: fixed silent text-to-speech in the app (more reliable audio playback and visible error messages), and the wake words now understand variants like “start dictating” and “stop remming”',
@@ -24355,7 +24356,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Remmin 2.2.3: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Remmin 2.2.4: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)

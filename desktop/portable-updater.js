@@ -31,13 +31,22 @@ function newer(a, b) {
     return false;
 }
 
-// cmd's start command releases PowerShell from Electron's Windows job object. A direct
-// detached PowerShell child is still killed when Electron exits; this launcher survives.
+// The helper must survive Remmin quitting (a direct detached child does not always do),
+// and it must not open ANY console window. cmd start / powershell -WindowStyle Hidden still
+// shows a window on machines where Windows Terminal is the default console host (Terminal
+// ignores both). wscript.exe is a GUI app: it allocates no console, and WScript.Shell.Run
+// with window style 0 keeps the PowerShell window hidden there too. Verified on a Windows
+// Terminal machine: no window appears, the env vars arrive, and the helper survives the
+// parent exiting. The script path travels as a VBS argument, so spaces need no escaping.
+const vbsPathFor = (scriptPath) => scriptPath.replace(/\.ps1$/i, '') + '.vbs';
 function buildHelperCommand({ scriptPath, zipPath, appDir, exeName, logPath, readyPath, parentPid, env = process.env }) {
+    const vbsPath = vbsPathFor(scriptPath);
+    fs.writeFileSync(vbsPath,
+        'CreateObject("WScript.Shell").Run "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File """ & WScript.Arguments(0) & """", 0, False\r\n');
     return {
-        command: 'cmd.exe',
-        args: ['/c', 'start', '', '/b', 'powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass',
-            '-WindowStyle', 'Hidden', '-File', scriptPath],
+        vbsPath,
+        command: 'wscript.exe',
+        args: ['//nologo', '//B', vbsPath, scriptPath],
         options: {
             stdio: 'ignore',
             detached: true,
@@ -50,7 +59,8 @@ function buildHelperCommand({ scriptPath, zipPath, appDir, exeName, logPath, rea
                 REMMIN_UPDATE_EXE: exeName,
                 REMMIN_UPDATE_LOG: logPath,
                 REMMIN_UPDATE_READY: readyPath,
-                REMMIN_UPDATE_PARENT_PID: String(parentPid)
+                REMMIN_UPDATE_PARENT_PID: String(parentPid),
+                REMMIN_UPDATE_VBS: vbsPath
             }
         }
     };
@@ -156,7 +166,7 @@ function installPortableUpdater({ getWindow = () => null, logger = console, quit
                 scriptPath, zipPath, appDir, exeName,
                 logPath: helperLogPath, readyPath, parentPid: process.pid
             });
-            log('starting the visible apply helper');
+            log('starting the apply helper (progress window, no console window)');
             const child = spawn(helper.command, helper.args, helper.options);
             helperStarted = true;
             child.on('error', (error) => log(`helper spawn error: ${error.message}`));
@@ -174,7 +184,7 @@ function installPortableUpdater({ getWindow = () => null, logger = console, quit
             const message = String((error && error.message) || error);
             log(`update failed: ${message}`);
             if (!helperStarted) {
-                for (const file of [zipPath, scriptPath, readyPath]) {
+                for (const file of [zipPath, scriptPath, readyPath, scriptPath && vbsPathFor(scriptPath)]) {
                     if (file) { try { fs.unlinkSync(file); } catch (_) { /* ignore */ } }
                 }
             }

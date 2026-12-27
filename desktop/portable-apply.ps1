@@ -4,7 +4,8 @@ param(
     [string]$ExeName = $env:REMMIN_UPDATE_EXE,
     [string]$LogPath = $env:REMMIN_UPDATE_LOG,
     [string]$ReadyPath = $env:REMMIN_UPDATE_READY,
-    [int]$ParentProcessId = $env:REMMIN_UPDATE_PARENT_PID
+    [int]$ParentProcessId = $env:REMMIN_UPDATE_PARENT_PID,
+    [string]$VbsPath = $env:REMMIN_UPDATE_VBS
 )
 
 $ErrorActionPreference = 'Stop'
@@ -20,6 +21,20 @@ function Test-AppProcessRunning {
         $_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)
     }
     return @($running).Count -gt 0
+}
+
+function Start-RemminDetached([string]$Exe, [string]$Dir) {
+    # Start Remmin through cmd's start with NO console at all (CreateNoWindow): the fresh
+    # Remmin is not a child of this helper's console, so closing a leftover window or
+    # killing the helper can never take the new Remmin down with it. Verified with paths
+    # containing spaces; the GUI app keeps running after this script exits.
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = 'cmd.exe'
+    $psi.Arguments = '/c start "" /D "{0}" "{1}"' -f $Dir, $Exe
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.WorkingDirectory = $Dir
+    [System.Diagnostics.Process]::Start($psi) | Out-Null
 }
 
 Write-UpdateLog "helper started (PID $PID)"
@@ -163,8 +178,8 @@ try {
 
     Show-Status 'Update installed. Restarting Remmin...' 98
     $exePath = Join-Path $AppDir $ExeName
-    $started = Start-Process -FilePath $exePath -WorkingDirectory $AppDir -PassThru
-    Write-UpdateLog "update installed; relaunched Remmin (PID $($started.Id))"
+    Start-RemminDetached -Exe $exePath -Dir $AppDir
+    Write-UpdateLog 'update installed; relaunched Remmin (detached from the helper)'
     Show-Status 'Update complete. Remmin is restarting.' 100 'Remmin will appear shortly.'
     Start-Sleep -Milliseconds 1500
     [System.Windows.Forms.Application]::DoEvents()
@@ -173,6 +188,7 @@ try {
     Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $ZipPath -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $ReadyPath -Force -ErrorAction SilentlyContinue
+    if ($VbsPath) { Remove-Item -LiteralPath $VbsPath -Force -ErrorAction SilentlyContinue }
     Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
     exit 0
 } catch {
@@ -191,9 +207,9 @@ try {
         $exePath = Join-Path $AppDir $ExeName
         if ((Test-Path $exePath) -and -not (Test-AppProcessRunning)) {
             try {
-                Start-Process -FilePath $exePath -WorkingDirectory $AppDir
+                Start-RemminDetached -Exe $exePath -Dir $AppDir
                 $restarted = $true
-                Write-UpdateLog 'restarted the previous Remmin version'
+                Write-UpdateLog 'restarted the previous Remmin version (detached)'
             } catch {
                 Write-UpdateLog "could not restart Remmin: $($_.Exception.Message)"
             }
@@ -201,6 +217,7 @@ try {
     }
 
     if ($ReadyPath) { Remove-Item -LiteralPath $ReadyPath -Force -ErrorAction SilentlyContinue }
+    if ($VbsPath) { Remove-Item -LiteralPath $VbsPath -Force -ErrorAction SilentlyContinue }
     if ($form) {
         $statusLabel.Text = if ($swapCompleted) { 'Update installed, but Remmin could not be restarted.' } elseif ($restarted) { 'Update failed. Remmin was restored and restarted.' } else { 'The update could not be completed.' }
         $detailLabel.Text = $message

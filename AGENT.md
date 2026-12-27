@@ -56,7 +56,7 @@ Plain HTML/CSS/JS — no build step, no npm. Open `index.html` to run.
   (`package.json` pins @capacitor/core|cli|android 9.2.1 + @capgo/capacitor-updater 9.1.9,
   `capacitor.config.json` appId `app.remmin.android`, webDir `web`, plugin config
   `autoUpdate: false` + `statsUrl: ""` = fully manual mode, no Capgo cloud), `android/android/`
-  is the generated native Gradle project (commit it; minSdk 26, compileSdk/targetSdk 36 (Google's stable SDK repository tops out at android-36; the Capacitor template asked for 37, which does not exist there),
+  is the generated native Gradle project (commit it; minSdk 26, compileSdk/targetSdk 37 (the API 37 platform ships as platforms;android-37.0/.1/.2 — minor versions; androidx.core 1.19.1 requires minCompileSdk 37, verified in its AAR metadata),
   AGP 9.4.1, Gradle 9.8.2), `android/web/` is the generated staging dir (gitignored, rebuilt by
   `sync-web.js`), `android/node_modules/` is gitignored (CI uses `npm ci` with the committed
   `package-lock.json`). `android/sync-web.js` stages the web files (same list as the desktop

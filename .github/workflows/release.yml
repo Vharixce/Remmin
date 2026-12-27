@@ -170,7 +170,7 @@ jobs:
           fi
           echo "sdkmanager: $SM"
           yes | "$SM" --licenses > /dev/null || true
-          "$SM" "platforms;android-36" "build-tools;36.0.0"
+          "$SM" "platforms;android-37.0" "platforms;android-37.1" "platforms;android-37.2" "build-tools;37.0.0"
           # gradle finds the SDK through ANDROID_HOME or local.properties: set both
           echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
           echo "sdk.dir=$ANDROID_HOME" > "$GITHUB_WORKSPACE/android/android/local.properties"

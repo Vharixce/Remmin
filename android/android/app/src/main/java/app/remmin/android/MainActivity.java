@@ -14,14 +14,14 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
-    protected void onResume() {
+    public void onResume() {
         super.onResume();
         // while Remmin is in front the app itself rings its alarms (checkAlarms in app.js)
         RemminAlarmsPlugin.setAppInForeground(true);
     }
 
     @Override
-    protected void onPause() {
+    public void onPause() {
         RemminAlarmsPlugin.setAppInForeground(false);
         super.onPause();
     }

@@ -242,7 +242,7 @@ public class AlarmService extends Service {
             }
             if (vibrator == null || !vibrator.hasVibrator()) return;
             if (Build.VERSION.SDK_INT >= 33) {
-                vibrator.vibrate(effect, VibrationAttributes.builder()
+                vibrator.vibrate(effect, new VibrationAttributes.Builder()
                     .setUsage(VibrationAttributes.USAGE_ALARM).build());
             } else {
                 vibrator.vibrate(effect, new AudioAttributes.Builder()

@@ -1825,6 +1825,7 @@ I18N.add('ko', {
     "Downloading…": "다운로드 중…",
     "Dismiss": "닫기",
     "The desktop app checks for new versions itself (at startup and every 4 hours). When a new version is found, a small message appears at the top left, next to the logo, with a Download and restart button. New versions are built and published automatically after every commit to GitHub. This button checks right now.": "데스크톱 앱은 스스로 새 버전을 확인합니다(시작 시 및 4시간마다). 새 버전이 발견되면 왼쪽 위, 로고 옆에 작은 메시지가 나타나며 다운로드 후 다시 시작 버튼이 있습니다. 새 버전은 GitHub에 커밋할 때마다 자동으로 빌드되고 게시됩니다. 이 버튼은 지금 확인합니다.",
+    "The tick you hear when clicking buttons is now an octave lower (half the frequency)": "버튼을 클릭할 때 나는 틱 소리가 한 옥타브 낮아졌습니다(주파수의 절반)",
     "Calendar: the Month / Week / Day buttons are now one joined row, like the Note + Calendar tabs above them": "캘린더: 월 / 주 / 일 버튼이 위쪽 노트 + 캘린더 탭처럼 하나로 연결된 줄로 바뀌었습니다",
     "Dictate: find notes by name and hear what is inside, open a note, add text to a note or change its title, and delete a note (Remmin asks which one when several notes fit)": "받아쓰기: 이름으로 노트를 찾고 내용을 읽어 주고, 노트를 열고, 노트에 텍스트를 추가하거나 제목을 바꾸고, 노트를 삭제합니다(여러 노트가 해당되면 어떤 것인지 묻습니다)",
     "Settings → Preferences: Grey is now the standard colour theme; purple and the other colours stay available": "설정 → 환경설정: 회색이 이제 기본 색상 테마입니다. 보라색과 다른 색상도 계속 사용할 수 있습니다",

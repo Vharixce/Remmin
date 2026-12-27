@@ -1167,6 +1167,7 @@
                 <button class="settings-tab" data-tab="pass" role="tab" type="button">Private Note Pass</button>
                 <button class="settings-tab" data-tab="admin" role="tab" type="button">Admin Panel</button>
                 <button class="settings-tab" data-tab="dictate" role="tab" type="button">🎙️ Dictate (AI)</button>
+                <button class="settings-tab" data-tab="alarms" role="tab" type="button" id="alarmsTab" hidden>Alarms</button>
             </div>
             <div class="settings-section" data-settings-panel="dictate" hidden>
                 <div class="settings-title">🎙️ AI & Speech</div>
@@ -1275,6 +1276,15 @@
                     <button class="btn btn-primary" id="dictateSave" type="button">Save</button>
                 </div>
             </div>
+            <div class="settings-section" data-settings-panel="alarms" hidden>
+                <div class="settings-title">Alarms on this phone</div>
+                <div class="settings-sub">Alarms ring even when Remmin is closed, the screen is off or the phone is locked — with sound and vibration, like other alarm apps. While Remmin is open, the alarm appears in the app as usual.</div>
+                <div id="nativeAlarmStatus"></div>
+                <div class="modal-actions">
+                    <button class="btn" id="nativeAlarmTest" type="button">Test alarm in 10 seconds</button>
+                </div>
+                <div class="settings-sub">When Remmin is closed, the phone's standard alarm sound is used. Custom alarm sounds and spoken titles play while Remmin is open.</div>
+            </div>
             <div class="settings-section" data-settings-panel="prefs" hidden>
                 <div class="settings-title">Colour theme</div>
                 <div class="theme-options" id="themeOptions" role="radiogroup" aria-label="Colour theme"></div>
@@ -1324,7 +1334,7 @@
                 <div class="settings-sub" data-i18n-html>The broadcast text scrolls along the top of the site, between Calendar and Settings. Write <b>XXX</b> where the summary of the latest patch should go. Leave it empty to hide it. It is synced to your other devices.</div>
                 <div class="plan-row">
                     <label for="broadcastInput">Broadcast text</label>
-                    <input type="text" id="broadcastInput" maxlength="300" autocomplete="off" placeholder="Broadcast: Remmin 2.2.1: XXX">
+                    <input type="text" id="broadcastInput" maxlength="300" autocomplete="off" placeholder="Broadcast: Remmin 2.2.2: XXX">
                 </div>
                 <div class="modal-actions"><button class="btn btn-primary" id="broadcastSave" type="button">Save</button></div>
             </div>

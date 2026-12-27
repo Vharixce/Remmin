@@ -23952,6 +23952,7 @@ RemminStore.ready.then(async () => {
         renderBroadcast(); // phones: the broadcast scrolls at the top of Settings (it needs to be on screen to measure)
     }
     function showSettingsTab(tab) {
+        if (tab === 'alarms' && !nativeAlarms()) tab = 'holidays';
         state.settingsTab = tab;
         document.querySelectorAll('.settings-tab').forEach((b) => {
             const on = b.dataset.tab === tab;
@@ -23962,6 +23963,7 @@ RemminStore.ready.then(async () => {
         if (tab === 'pass') updatePassPanel();
         if (tab === 'admin') $('broadcastInput').value = broadcastText();
         if (tab === 'dictate') { dictateDraft = null; fillDictateSettings(); }
+        if (tab === 'alarms') refreshNativeAlarmStatus();
         if (tab === 'prefs') {
             $('webPicType').value = PIC_TYPES[state.prefs.webPicType] ? state.prefs.webPicType : '';
             const trayBox = $('closeToTray');
@@ -24260,6 +24262,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'Android: alarms now also ring when the app is closed or the phone is locked (with sound and vibration), and a new Alarms tab in Settings shows what the phone needs',
         'Android: fixed silent text-to-speech in the app (more reliable audio playback and visible error messages), and the wake words now understand variants like “start dictating” and “stop remming”',
         'Calendar: the red “now” line in the Week and Day view now moves every 5 minutes and whenever you open or focus the app (it used to stay where it was drawn until you clicked a day)',
         'Dictate can now be hands-free: say “Hey Remmin” to start, “Stop Remmin” to stop, and answer follow-up questions like “the top one” in a real conversation (toggle in AI settings → Dictate)',
@@ -24351,7 +24354,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Remmin 2.2.1: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Remmin 2.2.2: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)
@@ -26422,6 +26425,13 @@ RemminStore.ready.then(async () => {
     });
 
     document.querySelectorAll('.settings-tab').forEach((b) => b.addEventListener('click', () => showSettingsTab(b.dataset.tab)));
+    const nativeAlarmTestBtn = $('nativeAlarmTest');
+    if (nativeAlarmTestBtn) nativeAlarmTestBtn.addEventListener('click', async () => {
+        const plugin = nativeAlarms();
+        if (!plugin) return;
+        try { await plugin.test(); toast('Test alarm scheduled — lock the phone and wait'); }
+        catch (_) { toast('Could not schedule the test alarm'); }
+    });
     $('settingsClose').addEventListener('click', closeModals);
     $('settingsBackdrop').addEventListener('click', closeModals);
 
@@ -27837,6 +27847,7 @@ RemminStore.ready.then(async () => {
             }
 
             if (runtime.nextAt === null || runtime.nextAt > now) return;
+            if (nativeRinging.has(note.id)) return; // the phone is ringing this one right now
 
             // rang a minute without Stop / Snooze: it snoozes by itself (the Final Alarm and the last ring just end)
             if (runtime.ringing) {
@@ -27872,6 +27883,184 @@ RemminStore.ready.then(async () => {
         });
 
         if (changed) saveAlarms();
+        syncNativeAlarms();
+    }
+
+    /* ---- Android: alarms that also ring while Remmin is closed or the phone is locked ----
+     * The phone schedule is a projection of the app's own alarm state: every upcoming ring of
+     * every alarm-enabled note (plus open snoozes) goes to the native RemminAlarms plugin,
+     * which schedules exact alarms. While Remmin is in front the app rings as usual and the
+     * native receiver stays quiet; when the app is closed, backgrounded or the screen is off,
+     * the native side rings with sound, vibration and a full-screen Stop / Snooze screen. */
+    const nativeAlarms = () => (isNativePlatform() && window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.RemminAlarms)
+        ? Capacitor.Plugins.RemminAlarms : null;
+    const nativeRinging = new Set(); // noteIds the phone is ringing right now
+    let nativeLastSignature = null;
+
+    const NATIVE_RING_HORIZON_MS = 35 * 86400000; // how far ahead occurrence rings are scheduled
+    const NATIVE_RINGS_PER_NOTE = 16;
+    const NATIVE_RINGS_MAX = 100;
+
+    // the next ring moments of one note (ms), mirroring latestAlarm() but looking forwards
+    function upcomingAlarmRings(note, now) {
+        const early = note.alarmEarlyMin || 0;
+        const out = [];
+        let occ = nextOccurrence(note, now);
+        let guard = 0;
+        while (occ && out.length < NATIVE_RINGS_PER_NOTE && guard++ < NATIVE_RINGS_PER_NOTE * 4) {
+            const at = shiftEarly(occ, early, -1).getTime();
+            if (at > now && at - now <= NATIVE_RING_HORIZON_MS && !out.includes(at)) out.push(at);
+            occ = nextOccurrence(note, occ.getTime());
+        }
+        return out.sort((a, b) => a - b);
+    }
+
+    // everything the phone should ring: occurrence rings + snoozes that are still open
+    function buildNativeRings(notes, alarms, now) {
+        const rings = [];
+        (notes || []).forEach((note) => {
+            if (!note.alarmEnabled || !note.scheduledAt) return;
+            const title = (String(note.title || '').trim() || 'Untitled').slice(0, 80);
+            const snoozeMin = Math.max(1, Number(note.alarmSnoozeMinutes) || 10);
+            upcomingAlarmRings(note, now).forEach((at) => rings.push({
+                noteId: note.id, title, dueTime: at, at, snoozeMin, snoozes: 0, kind: 'occurrence'
+            }));
+            const rt = alarms && alarms[note.id];
+            if (rt && rt.nextAt && rt.nextAt > now) rings.push({
+                noteId: note.id, title, dueTime: rt.dueTime, at: rt.nextAt,
+                snoozeMin: Math.max(1, Number(rt.snoozePick) || snoozeMin), snoozes: rt.snoozes || 0, kind: 'snooze'
+            });
+        });
+        rings.sort((a, b) => a.at - b.at);
+        return rings.slice(0, NATIVE_RINGS_MAX);
+    }
+
+    // cheap fingerprint of everything that can move a ring, so the 5-secondly checkAlarms
+    // only recomputes and re-syncs when something actually changed
+    function nativeAlarmSignature() {
+        const parts = [];
+        state.notes.forEach((n) => {
+            if (!n.alarmEnabled || !n.scheduledAt) return;
+            parts.push([n.id, n.title, n.scheduledAt, n.alarmEarlyMin || 0, n.alarmSnoozeMinutes || 10,
+                n.repeatMode || '', (n.repeatWeekdays || []).join(''), n.repeatEndDate || '',
+                (n.skipDates || []).join(',')].join('|'));
+        });
+        Object.keys(state.alarms).forEach((id) => {
+            const r = state.alarms[id];
+            if (r) parts.push(['rt', id, r.dueTime, r.nextAt, r.snoozes || 0, r.snoozePick || 0].join('|'));
+        });
+        return parts.join('\n');
+    }
+
+    function syncNativeAlarms(force = false) {
+        const plugin = nativeAlarms();
+        if (!plugin) return;
+        const signature = nativeAlarmSignature();
+        if (!force && signature === nativeLastSignature) return;
+        nativeLastSignature = signature;
+        let rings = [];
+        try { rings = buildNativeRings(state.notes, state.alarms, Date.now()); } catch (_) { return; }
+        try {
+            const p = plugin.sync({ rings });
+            if (p && p.catch) p.catch(() => {});
+        } catch (_) {}
+    }
+
+    // marks alarms the phone handled while Remmin was not in front, so the app does not ring them again
+    function applyNativeAlarmState(st) {
+        if (!st) return;
+        let changed = false;
+        const now = Date.now();
+        let toasts = 0;
+        (st.handled || []).forEach((h) => {
+            if (!h || !noteById(h.noteId)) return;
+            const r = state.alarms[h.noteId];
+            if (r && r.dueTime === h.dueTime) {
+                if (r.nextAt !== null || r.ringing) { r.nextAt = null; delete r.ringing; changed = true; }
+            } else if (!r) {
+                state.alarms[h.noteId] = { dueTime: h.dueTime, rings: 0, nextAt: null };
+                changed = true;
+            }
+            if (h.at && now - h.at < 12 * 3600000 && toasts < 3 && h.title) {
+                toasts++;
+                toast(`⏰ ${h.title} rang while Remmin was closed`, { key: 'native-alarm-' + h.noteId + '-' + h.dueTime });
+            }
+        });
+        (st.snoozes || []).forEach((s2) => {
+            if (!s2 || !noteById(s2.noteId)) return;
+            const r = state.alarms[s2.noteId];
+            if (r && r.dueTime === s2.dueTime && r.nextAt === s2.at) return;
+            state.alarms[s2.noteId] = Object.assign({}, r && r.dueTime === s2.dueTime ? r : { rings: 0 },
+                { dueTime: s2.dueTime, nextAt: s2.at, snoozes: s2.snoozes || 0 });
+            changed = true;
+        });
+        nativeRinging.clear();
+        (st.ringing || []).forEach((id) => nativeRinging.add(id));
+        if (changed) saveAlarms();
+    }
+
+    async function initNativeAlarms() {
+        const plugin = nativeAlarms();
+        if (!plugin) return;
+        try {
+            const st = await plugin.getState();
+            applyNativeAlarmState(st);
+        } catch (_) {}
+        syncNativeAlarms(true);
+    }
+
+    function listenNativeAlarmEvents() {
+        const plugin = nativeAlarms();
+        if (!plugin || typeof plugin.addListener !== 'function') return;
+        try {
+            plugin.addListener('alarmEvent', (ev) => {
+                if (!ev || !ev.noteId) return;
+                if (ev.type === 'ring') { nativeRinging.add(ev.noteId); return; }
+                if (ev.type !== 'end') return;
+                nativeRinging.delete(ev.noteId);
+                const r = state.alarms[ev.noteId];
+                if ((ev.action === 'snoozed' || ev.action === 'auto-snooze') && ev.nextAt) {
+                    state.alarms[ev.noteId] = Object.assign({}, r && r.dueTime === ev.dueTime ? r : { rings: 0 },
+                        { dueTime: ev.dueTime, nextAt: ev.nextAt, snoozes: ev.snoozes || 0 });
+                    saveAlarms();
+                } else if (r && r.dueTime === ev.dueTime && (ev.action === 'stopped' || ev.action === 'timeout' || ev.action === 'replaced')) {
+                    r.nextAt = null; delete r.ringing;
+                    saveAlarms();
+                }
+                syncNativeAlarms(true);
+            });
+        } catch (_) {}
+    }
+
+    async function refreshNativeAlarmStatus() {
+        const box = $('nativeAlarmStatus');
+        const plugin = nativeAlarms();
+        if (!box) return;
+        box.textContent = '';
+        if (!plugin) return;
+        let st = null;
+        try { st = await plugin.getState(); } catch (_) {}
+        const st2 = (st && st.status) || {};
+        const rows = [
+            ['exact', st2.exact, 'Exact alarms: allowed', 'Exact alarms: not allowed — tap to allow'],
+            ['notifications', st2.notifications, 'Notifications: allowed', 'Notifications: blocked — tap to allow'],
+            ['fullscreen', st2.fullScreen, 'Full-screen alarm: allowed', 'Full-screen alarm: not allowed — tap to allow (sound and vibration still work)'],
+            ['dnd', st2.dnd, 'Do Not Disturb access: granted', 'Do Not Disturb access: not granted — tap to grant (needed to ring in Do Not Disturb)'],
+            ['battery', st2.battery, 'Battery optimization: off for Remmin', 'Battery optimization: on — tap to exempt Remmin (recommended)']
+        ];
+        rows.forEach((row) => {
+            const kind = row[0], ok = row[1];
+            const el = document.createElement('div');
+            el.className = 'settings-sub';
+            el.style.cursor = 'pointer';
+            const mark = document.createElement('span');
+            mark.textContent = ok ? '✓ ' : '✗ ';
+            const label = document.createElement('span');
+            label.textContent = ok ? row[2] : row[3];
+            el.append(mark, label);
+            el.addEventListener('click', () => { try { plugin.openSettings({ kind }); } catch (_) {} });
+            box.appendChild(el);
+        });
     }
 
     // final: snoozed ALARM_MAX_SNOOZES times already, so this is the Final Alarm (it can only be stopped)
@@ -28898,13 +29087,17 @@ RemminStore.ready.then(async () => {
     // Browsers only allow sound after a user interaction: unlock it on the first click
     document.addEventListener('pointerdown', () => { getAudioContext(); }, { once: true });
 
+    listenNativeAlarmEvents();
+    const alarmsTabBtn = document.querySelector('.settings-tab[data-tab="alarms"]');
+    if (alarmsTabBtn) alarmsTabBtn.hidden = !nativeAlarms();
+    await initNativeAlarms();
     checkAlarms();
     setInterval(checkAlarms, 5000);
 
     window.addEventListener('beforeunload', flushEditor);
     // phones often close a page without beforeunload: save when it goes to the background
     const saveAll = () => { flushEditor(); storeNotes(true); RemminStore.flush(); };
-    document.addEventListener('visibilitychange', () => { if (document.hidden) saveAll(); });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) saveAll(); else initNativeAlarms(); });
     window.addEventListener('pagehide', saveAll);
     window.addEventListener('resize', () => {
         fitCanvas();
@@ -28931,7 +29124,8 @@ RemminStore.ready.then(async () => {
         setTimeout(() => syncAll(autoProviders(), { silent: true }), 400);
     }
     window.Remmin = { exportData, importData, refreshNowLine,
-        dictateWake: { wakeMatch, wakeIntent, dictateOrdinalPick, wakeSupported, WAKE_PHRASES, STOP_PHRASES } }; // (smoke test hook)
+        dictateWake: { wakeMatch, wakeIntent, dictateOrdinalPick, wakeSupported, WAKE_PHRASES, STOP_PHRASES },
+        nativeAlarms: { upcomingAlarmRings, buildNativeRings, nativeAlarmSignature } }; // (smoke test hook)
 }, (err) => {
     // the notes are on this device, but the browser does not give them now: don't start with an empty app
     console.error('IndexedDB does not open:', err);

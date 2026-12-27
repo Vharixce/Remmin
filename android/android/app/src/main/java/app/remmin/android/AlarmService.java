@@ -1,0 +1,347 @@
+package app.remmin.android;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.media.AudioAttributes;
+import android.media.AudioManager;
+import android.media.MediaPlayer;
+import android.media.RingtoneManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.os.VibrationAttributes;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.os.VibratorManager;
+import androidx.core.app.NotificationCompat;
+
+/**
+ * Rings an alarm while Remmin is not in front: alarm sound at full alarm volume, repeating
+ * vibration, a wake lock, and a full-screen Stop / Snooze screen over the lock screen.
+ * After a minute without an answer it snoozes by itself (at most 5 times, then it ends).
+ */
+public class AlarmService extends Service {
+    public static final String ACTION_RING = "app.remmin.android.RING";
+    public static final String ACTION_STOP = "app.remmin.android.STOP";
+    public static final String ACTION_SNOOZE = "app.remmin.android.SNOOZE";
+    static final int NOTIFICATION_ID = 1001;
+    static final String CHANNEL_ID = "remmin_alarms";
+    private static final long RING_MS = 60 * 1000;
+    private static final int MAX_SNOOZES = 5;
+
+    static PowerManager.WakeLock handoff; // wake lock passed on from AlarmReceiver
+    private static AlarmRow current;      // the ring that is sounding right now
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private PowerManager.WakeLock wakeLock;
+    private MediaPlayer player;
+    private Vibrator vibrator;
+    private AudioManager audio;
+    private int previousVolume = -1;
+
+    private final Runnable timeout = new Runnable() {
+        @Override public void run() { onRingTimeout(); }
+    };
+
+    static AlarmRow currentRow() { return current; }
+
+    @Override
+    public IBinder onBind(Intent intent) { return null; }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        String action = intent != null ? intent.getAction() : null;
+        if (ACTION_STOP.equals(action)) {
+            finishRing("stopped", 0, AlarmRow.fromIntent(intent));
+            return START_NOT_STICKY;
+        }
+        if (ACTION_SNOOZE.equals(action)) {
+            snoozeFromAction(AlarmRow.fromIntent(intent));
+            return START_NOT_STICKY;
+        }
+        AlarmRow row = AlarmRow.fromIntent(intent);
+        if (row == null) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        startRinging(row);
+        return START_NOT_STICKY;
+    }
+
+    private void startRinging(AlarmRow row) {
+        if (current != null) {
+            AlarmRow old = current;
+            current = null;
+            cleanupRing(old, "replaced", 0);
+        }
+        current = row;
+        createChannel(this);
+        Notification notification = buildNotification(this, row);
+        try {
+            // called first, within seconds of startForegroundService, or the system kills the service
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+            } else {
+                startForeground(NOTIFICATION_ID, notification);
+            }
+        } catch (Exception ignored) {}
+        acquireWakeLock();
+        if (handoff != null) {
+            try { handoff.release(); } catch (Exception ignored) {}
+            handoff = null;
+        }
+        maxAlarmVolume();
+        startSound();
+        startVibration();
+        // Show the full-screen alarm directly (works while the exact alarm has the app
+        // allowlisted); the notification's full-screen intent is the fallback path.
+        try {
+            Intent a = new Intent(this, AlarmActivity.class);
+            row.putExtras(a);
+            a.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(a);
+        } catch (Exception ignored) {}
+        handler.removeCallbacks(timeout);
+        handler.postDelayed(timeout, RING_MS);
+        RemminAlarmsPlugin.notifyEvent(RemminAlarmsPlugin.ringEvent(row));
+    }
+
+    private void onRingTimeout() {
+        AlarmRow row = current;
+        if (row == null) return;
+        if (row.snoozes < MAX_SNOOZES) {
+            long at = scheduleSnooze(row);
+            finishRing("auto-snooze", at, row);
+        } else {
+            finishRing("timeout", 0, row);
+        }
+    }
+
+    private void snoozeFromAction(AlarmRow fromIntent) {
+        AlarmRow row = current != null ? current : fromIntent;
+        if (row == null) {
+            stopSelf();
+            return;
+        }
+        if (row.snoozes >= MAX_SNOOZES) {
+            finishRing("stopped", 0, row);
+            return;
+        }
+        long at = scheduleSnooze(row);
+        finishRing("snoozed", at, row);
+    }
+
+    private long scheduleSnooze(AlarmRow row) {
+        long at = System.currentTimeMillis() + Math.max(1, row.snoozeMin) * 60000L;
+        AlarmRow snooze = new AlarmRow(AlarmScheduler.requestCodeFor(row.noteId, at, "snooze"),
+            row.noteId, row.title, row.dueTime, at, row.snoozeMin, row.snoozes + 1, "snooze");
+        AlarmStore.putRow(this, snooze);
+        AlarmScheduler.schedule(this, snooze);
+        return at;
+    }
+
+    private void finishRing(String action, long snoozeAt, AlarmRow row) {
+        AlarmRow r = current != null ? current : row;
+        current = null;
+        cleanupRing(r, action, snoozeAt);
+        stopSelf();
+    }
+
+    /** Stops sound, vibration, wake lock and the notification, and reports the outcome. */
+    private void cleanupRing(AlarmRow row, String action, long snoozeAt) {
+        handler.removeCallbacks(timeout);
+        stopSound();
+        stopVibration();
+        releaseWakeLock();
+        restoreVolume();
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            nm.cancel(NOTIFICATION_ID);
+        } catch (Exception ignored) {}
+        if (row != null) {
+            boolean answered = "stopped".equals(action) || "timeout".equals(action) || "replaced".equals(action);
+            if (answered && !"test".equals(row.kind)) {
+                AlarmStore.addHandled(this, row.noteId, row.dueTime, row.title);
+            }
+            RemminAlarmsPlugin.notifyEvent(RemminAlarmsPlugin.endEvent(row, action, snoozeAt));
+        }
+    }
+
+    /* ---- sound: the phone's alarm tone, looping, at full alarm volume ---- */
+
+    private void maxAlarmVolume() {
+        try {
+            audio = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            int max = audio.getStreamMaxVolume(AudioManager.STREAM_ALARM);
+            previousVolume = audio.getStreamVolume(AudioManager.STREAM_ALARM);
+            if (previousVolume < max) audio.setStreamVolume(AudioManager.STREAM_ALARM, max, 0);
+        } catch (Exception e) {
+            previousVolume = -1;
+        }
+    }
+
+    private void restoreVolume() {
+        try {
+            if (audio != null && previousVolume >= 0) {
+                audio.setStreamVolume(AudioManager.STREAM_ALARM, previousVolume, 0);
+            }
+        } catch (Exception ignored) {}
+        previousVolume = -1;
+    }
+
+    private void startSound() {
+        stopSound();
+        try {
+            Uri uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+            if (uri == null) uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+            if (uri == null) uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+            if (uri == null) return;
+            player = new MediaPlayer();
+            player.setDataSource(this, uri);
+            player.setAudioAttributes(new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build());
+            player.setLooping(true);
+            player.prepare();
+            player.start();
+        } catch (Exception e) {
+            stopSound();
+        }
+    }
+
+    private void stopSound() {
+        if (player != null) {
+            try { player.stop(); } catch (Exception ignored) {}
+            try { player.release(); } catch (Exception ignored) {}
+            player = null;
+        }
+    }
+
+    /* ---- vibration: a repeating alarm pattern ---- */
+
+    private void startVibration() {
+        stopVibration();
+        try {
+            long[] pattern = {0, 500, 250, 500, 250, 800};
+            VibrationEffect effect = VibrationEffect.createWaveform(pattern, 1);
+            if (Build.VERSION.SDK_INT >= 31) {
+                VibratorManager vm = (VibratorManager) getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+                vibrator = vm != null ? vm.getDefaultVibrator() : null;
+            } else {
+                vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+            }
+            if (vibrator == null || !vibrator.hasVibrator()) return;
+            if (Build.VERSION.SDK_INT >= 33) {
+                vibrator.vibrate(effect, VibrationAttributes.builder()
+                    .setUsage(VibrationAttributes.USAGE_ALARM).build());
+            } else {
+                vibrator.vibrate(effect, new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM).build());
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void stopVibration() {
+        if (vibrator != null) {
+            try { vibrator.cancel(); } catch (Exception ignored) {}
+            vibrator = null;
+        }
+    }
+
+    /* ---- wake lock ---- */
+
+    private void acquireWakeLock() {
+        try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "remmin:alarmring");
+            wakeLock.setReferenceCounted(false);
+            wakeLock.acquire(10 * 60 * 1000L);
+        } catch (Exception ignored) {}
+    }
+
+    private void releaseWakeLock() {
+        if (wakeLock != null) {
+            try { wakeLock.release(); } catch (Exception ignored) {}
+            wakeLock = null;
+        }
+    }
+
+    /* ---- notification channel and the alarm notification (shared with the fallback path) ---- */
+
+    static void createChannel(Context ctx) {
+        try {
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm.getNotificationChannel(CHANNEL_ID) != null) return;
+            NotificationChannel ch = new NotificationChannel(CHANNEL_ID, "Alarms", NotificationManager.IMPORTANCE_HIGH);
+            ch.setDescription("Remmin alarms");
+            Uri sound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+            ch.setSound(sound, new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build());
+            ch.enableVibration(true);
+            ch.setVibrationPattern(new long[]{0, 500, 250, 500, 250, 800});
+            ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+            ch.setBypassDnd(true); // takes effect once the user grants Do Not Disturb access
+            ch.setShowBadge(false);
+            nm.createNotificationChannel(ch);
+        } catch (Exception ignored) {}
+    }
+
+    static Notification buildNotification(Context ctx, AlarmRow row) {
+        createChannel(ctx);
+        int base = (row.rc & 0x0fffffff) * 10;
+
+        Intent full = new Intent(ctx, AlarmActivity.class);
+        row.putExtras(full);
+        full.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        PendingIntent fullPi = PendingIntent.getActivity(ctx, row.rc, full,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+        Intent stop = new Intent(ctx, AlarmService.class).setAction(ACTION_STOP);
+        row.putExtras(stop);
+        PendingIntent stopPi = PendingIntent.getService(ctx, base + 1, stop,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+        Intent open = new Intent(ctx, MainActivity.class);
+        PendingIntent openPi = PendingIntent.getActivity(ctx, base + 3, open,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+        String time = android.text.format.DateFormat.getTimeFormat(ctx).format(new java.util.Date(row.dueTime));
+        NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(row.title)
+            .setContentText(time)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setContentIntent(openPi)
+            .setFullScreenIntent(fullPi, true)
+            .addAction(0, "Stop", stopPi);
+        if (row.snoozes < MAX_SNOOZES) {
+            Intent sn = new Intent(ctx, AlarmService.class).setAction(ACTION_SNOOZE);
+            row.putExtras(sn);
+            PendingIntent snoozePi = PendingIntent.getService(ctx, base + 2, sn,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            b.addAction(0, "Snooze " + row.snoozeMin + " min", snoozePi);
+        }
+        return b.build();
+    }
+
+    /** Last resort when the foreground service cannot be started: still make noise and vibrate. */
+    static void postFallbackNotification(Context ctx, AlarmRow row) {
+        try {
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            nm.notify(NOTIFICATION_ID, buildNotification(ctx, row));
+        } catch (Exception ignored) {}
+    }
+}

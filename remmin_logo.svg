@@ -30,8 +30,8 @@
      inkscape:deskcolor="#505050"
      inkscape:document-units="mm"
      inkscape:zoom="1.76"
-     inkscape:cx="15.625"
-     inkscape:cy="78.125"
+     inkscape:cx="17.329545"
+     inkscape:cy="41.193182"
      inkscape:window-width="1920"
      inkscape:window-height="1009"
      inkscape:window-x="-8"
@@ -795,7 +795,10 @@
        id="circle278-50-9-4-1"
        cx="704.25531"
        cy="59.858898"
-       r="10.921247" /><path
+       r="10.921247"
+       inkscape:export-filename="remmin_logo"
+       inkscape:export-xdpi="96"
+       inkscape:export-ydpi="96" /><path
        style="fill:#bfbfbf;fill-opacity:1;stroke:none;stroke-width:0.2;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:none;stroke-opacity:1"
        d="m 699.95151,65.680257 0.62012,0.09396 2.55618,-9.379937 1.97985,-7.613764 -4.29188,7.029111 z"
        id="path8-0-4" /><circle

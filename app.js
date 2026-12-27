@@ -24239,6 +24239,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'Dictate can now be hands-free: say “Hey Remmin” to start, “Stop Remmin” to stop, and answer follow-up questions like “the top one” in a real conversation (toggle in AI settings → Dictate)',
         'Remmin now also runs as an Android app: install the APK from the GitHub release, and the app updates itself from new releases',
         'The tick you hear when clicking buttons is now an octave lower (half the frequency)',
         'Calendar: the Month / Week / Day buttons are now one joined row, like the Note + Calendar tabs above them',
@@ -24327,7 +24328,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Remmin 2.1.8: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Remmin 2.1.9: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)
@@ -24423,6 +24424,7 @@ RemminStore.ready.then(async () => {
         out.speak = speak;
         out.v = 2;
         out.voice = DICTATE_VOICES.includes(c.voice) ? c.voice : 'nova';
+        out.wake = c.wake === true; // hands-free: always listen for the wake phrase
         return out;
     }
     // the chosen service with its key and models, or null without a key
@@ -24459,6 +24461,8 @@ RemminStore.ready.then(async () => {
         $('dictateKeyRemove').disabled = !dictateCfg()[p].key;
         $('dictateSpeak').value = dictateDraft.speak;
         $('dictateVoice').value = dictateDraft.voice;
+        $('dictateWake').checked = dictateDraft.wake === true;
+        $('dictateWakeSupport').hidden = wakeSupported();
         updateDictateSpeakUi();
         if (typeof fillMistralSettings === 'function') fillMistralSettings();
     }
@@ -24477,6 +24481,7 @@ RemminStore.ready.then(async () => {
         v.chat = $('dictateChatModel').value.trim();
         dictateDraft.speak = $('dictateSpeak').value;
         dictateDraft.voice = $('dictateVoice').value;
+        dictateDraft.wake = $('dictateWake').checked;
     }
     $('dictateSpeak').addEventListener('change', () => { readDictateForm(); updateDictateSpeakUi(); });
     $('dictateVoiceTry').addEventListener('click', () => {
@@ -24495,6 +24500,8 @@ RemminStore.ready.then(async () => {
     $('dictateSave').addEventListener('click', () => {
         readDictateForm();
         RemminStore.set(DICTATE_KEY, JSON.stringify(dictateDraft));
+        dict.wakeMuted = false; // saving re-enables the wake watcher (also after a stop phrase)
+        updateWakeWatch();
         const svc = dictateService();
         fillDictateSettings();
         if (!svc) { toast('Saved. Enter an API key to use Dictate'); return; }
@@ -24655,7 +24662,9 @@ RemminStore.ready.then(async () => {
     }
 
     /* ---- listening ---- */
-    const dict = { recorder: null, stream: null, chunks: [], startedAt: 0, timer: null, ctx: null, analyser: null, raf: 0, busy: false, cancelled: false, abort: null, pending: null };
+    const dict = { recorder: null, stream: null, chunks: [], startedAt: 0, timer: null, ctx: null, analyser: null, raf: 0, busy: false, cancelled: false, abort: null, pending: null,
+        history: [], handsfree: false, watchdog: null, heardSpeech: false, lastSpeechAt: 0,
+        wakeRec: null, wakeOn: false, wakeWanted: false, wakeMuted: false, wakeBuf: '', wakeFails: 0 };
     function setDictateStatus(text, mode) { // mode: idle | recording | busy
         $('dictateStatus').textContent = text;
         const b = $('dictateRecBtn');
@@ -24670,6 +24679,8 @@ RemminStore.ready.then(async () => {
     function releaseDictate() {
         clearInterval(dict.timer);
         dict.timer = null;
+        clearInterval(dict.watchdog);
+        dict.watchdog = null;
         cancelAnimationFrame(dict.raf);
         dict.analyser = null;
         if (dict.ctx) { dict.ctx.close().catch(() => {}); dict.ctx = null; }
@@ -24681,6 +24692,171 @@ RemminStore.ready.then(async () => {
     function stopDictate(cancel = false) {
         if (dict.recorder && dict.recorder.state !== 'inactive') { dict.cancelled = cancel; dict.recorder.stop(); } else releaseDictate();
     }
+
+    /* ---- hands-free: always listening for the wake phrase ----
+     * The wake phrase is watched with the browser's built-in speech recognition (Chrome, Edge,
+     * the desktop app); the commands themselves still go to the chosen AI provider. While a
+     * Dictate session runs (recording, thinking, speaking) the watcher is suspended, so it never
+     * hears itself. A turn that is only the stop phrase ends the conversation; after an answer
+     * Remmin listens again, so a question can be answered ("the top one"). */
+    const WAKE_PHRASES = ['hey remmin', 'start remmin', 'start dictate', 'start dictee'];
+    const STOP_PHRASES = ['stop remmin', 'stop dictate', 'stop dictee'];
+    const WAKE_LOCALE = { en: 'en-US', nl: 'nl-NL', de: 'de-DE', fr: 'fr-FR', es: 'es-ES', ja: 'ja-JP', ko: 'ko-KR', zh: 'zh-CN' };
+    function wakeSupported() { return !!(window.SpeechRecognition || window.webkitSpeechRecognition); }
+    // whole-word phrase match on folded text ("Hey Remmin!" → " hey remmin ")
+    function wakeMatch(text, phrases) {
+        const t = ` ${fold(text).replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim()} `;
+        return phrases.some((p) => t.includes(` ${p} `));
+    }
+    function wakeWantedNow() {
+        return dictateCfg().wake === true && !dict.wakeMuted && !!dictateService() && wakeSupported() &&
+            !dict.recorder && !dict.busy && !dictSpeech.on && !dict.handsfree;
+    }
+    function updateWakeWatch() {
+        const want = wakeWantedNow();
+        dict.wakeWanted = want;
+        if (want && !dict.wakeOn) startWakeRec();
+        else if (!want && dict.wakeOn) stopWakeRec();
+    }
+    function startWakeRec() {
+        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+        let rec;
+        try { rec = new SR(); } catch (_) { return; }
+        dict.wakeRec = rec;
+        dict.wakeOn = true;
+        dict.wakeBuf = '';
+        rec.continuous = true;
+        rec.interimResults = true;
+        const code = String(document.documentElement.lang || 'en').split('-')[0];
+        rec.lang = WAKE_LOCALE[code] || 'en-US';
+        rec.onresult = (e) => {
+            dict.wakeFails = 0;
+            let text = '';
+            for (let i = e.resultIndex; i < e.results.length; i++) text += ` ${e.results[i][0].transcript}`;
+            dict.wakeBuf = `${dict.wakeBuf} ${text}`.slice(-300);
+            if (wakeMatch(dict.wakeBuf, STOP_PHRASES)) { onStopPhrase(); return; }
+            if (wakeMatch(dict.wakeBuf, WAKE_PHRASES)) onWakePhrase();
+        };
+        rec.onerror = (e) => {
+            const err = e && e.error;
+            if (err === 'no-speech' || err === 'aborted') return; // normal: onend restarts
+            dict.wakeFails += 1;
+            if (err === 'not-allowed' || err === 'service-not-allowed' || dict.wakeFails >= 5) {
+                dict.wakeMuted = true;
+                stopWakeRec();
+                toast('Hands-free listening stopped. Enable it again in the AI settings.');
+            }
+        };
+        rec.onend = () => {
+            dict.wakeOn = false;
+            dict.wakeRec = null;
+            if (dict.wakeWanted) {
+                const wait = Math.min(500 * (1 << Math.min(dict.wakeFails, 4)), 8000);
+                setTimeout(() => { if (dict.wakeWanted && !dict.wakeOn) startWakeRec(); }, wait);
+            }
+        };
+        try { rec.start(); } catch (_) { dict.wakeOn = false; dict.wakeRec = null; }
+    }
+    function stopWakeRec() {
+        dict.wakeWanted = false;
+        const rec = dict.wakeRec;
+        dict.wakeRec = null;
+        dict.wakeOn = false;
+        if (rec) {
+            rec.onend = rec.onresult = rec.onerror = null;
+            try { rec.abort(); } catch (_) {}
+        }
+    }
+    function onWakePhrase() {
+        if (dict.recorder || dict.busy || dict.handsfree) return;
+        stopWakeRec();
+        dict.handsfree = true;
+        dict.history = [];
+        dict.pending = null;
+        primeDictateAudio(); // in a plain browser this may need one click first; the desktop app allows it
+        if (!$('dictateModal').classList.contains('active')) openDictate();
+        else startDictate();
+    }
+    function onStopPhrase() {
+        // said while only watching: switch the always-listening microphone off for this session
+        dict.wakeMuted = true;
+        stopWakeRec();
+        toast('Hands-free listening stopped. Enable it again in the AI settings.');
+    }
+    function endHandsfree(reason) {
+        dict.handsfree = false;
+        dict.history = [];
+        if (reason === 'stop') toast('Dictate stopped. Say “Hey Remmin” to start again.');
+        closeDictate();
+    }
+    // after an answer: wait until the spoken answer has finished, then listen for the follow-up
+    async function scheduleHandsfreeTurn() {
+        if (!dict.handsfree) return;
+        await Promise.race([whenDictateSpeechDone(), new Promise((r) => setTimeout(r, 20000))]);
+        if (!dict.handsfree || dict.recorder || dict.busy) return;
+        if (!$('dictateModal').classList.contains('active')) return;
+        startDictate();
+    }
+    function whenDictateSpeechDone() {
+        if (!dictSpeech.on) return Promise.resolve();
+        return new Promise((res) => dictSpeech.waiters.push(res));
+    }
+    function rememberDictateTurn(text, reply) {
+        dict.history.push({ u: String(text).slice(0, 500), a: String(reply || '').slice(0, 500) });
+        if (dict.history.length > 8) dict.history = dict.history.slice(-8);
+    }
+    // the peak of the microphone, 0–128 (the level bar uses the same analyser)
+    function dictPeak() {
+        if (!dict.analyser) return 0;
+        const buf = new Uint8Array(dict.analyser.fftSize);
+        dict.analyser.getByteTimeDomainData(buf);
+        let peak = 0;
+        for (let i = 0; i < buf.length; i++) peak = Math.max(peak, Math.abs(buf[i] - 128));
+        return peak;
+    }
+    // hands-free only: stop the turn when the user pauses; end the conversation after 30 s without speech
+    function dictWatchdog() {
+        if (!dict.handsfree || !dict.recorder) { clearInterval(dict.watchdog); dict.watchdog = null; return; }
+        const now = Date.now();
+        if (dictPeak() > 10) { dict.heardSpeech = true; dict.lastSpeechAt = now; }
+        if (dict.heardSpeech && now - dict.lastSpeechAt > 1500 && now - dict.startedAt > 800) { stopDictate(); return; }
+        if (!dict.heardSpeech && now - dict.startedAt > 30000) endHandsfree('timeout');
+    }
+    // "which one?" answered with an order word or a click: carry out the pending action on that candidate
+    async function resolvePending(id, heard) {
+        const pending = dict.pending, note = noteById(id);
+        dict.pending = null;
+        if (!pending || !note) return;
+        const r = await dictateLookupDo(pending.a, note);
+        if (r.changed) { saveNotes(); renderTree(); if (state.prefs.activeTab === 'calendar') renderCalendar(); }
+        dictateShow(r.say || '', r.html, '');
+        if (heard) rememberDictateTurn(heard, r.say || '');
+        if (r.say) await speakDictate(r.say, '');
+        if (r.openId && noteById(r.openId)) { closeDictate(); setTab('note'); selectNote(r.openId); }
+    }
+    // "the top one", "the second", "number three", "the last one" → the index of the candidate.
+    // Keys are pre-folded (fold() strips diacritics); only short answers qualify, so real commands
+    // are never hijacked, and this only runs while a "which one?" is pending.
+    const DICT_ORDINALS = {
+        first: 0, '1st': 0, top: 0, upper: 0, bovenste: 0, eerste: 0, premiere: 0, premier: 0, primero: 0, primera: 0, erste: 0, oberste: 0, one: 0, een: 0,
+        second: 1, '2nd': 1, twee: 1, tweede: 1, two: 1, deux: 1, deuxieme: 1, segundo: 1, segunda: 1, zweite: 1,
+        third: 2, '3rd': 2, drie: 2, derde: 2, three: 2, troisieme: 2, tercero: 2, tercera: 2, dritte: 2,
+        fourth: 3, '4th': 3, vier: 3, vierde: 3, four: 3, quatrieme: 3, cuarto: 3, cuarta: 3, vierte: 3,
+        fifth: 4, '5th': 4, vijf: 4, vijfde: 4, five: 4, cinquieme: 4, quinto: 4, quinta: 4, funfte: 4,
+        last: -1, laatste: -1, letzte: -1, bottom: -1, onderste: -1, unterste: -1, derniere: -1, ultimo: -1, ultima: -1
+    };
+    function dictateOrdinalPick(text, count) {
+        const words = fold(text).replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean);
+        if (words.length > 6) return -1;
+        for (const w of words) {
+            if (w in DICT_ORDINALS) {
+                const idx = DICT_ORDINALS[w];
+                return idx < 0 ? count - 1 : (idx < count ? idx : -1);
+            }
+        }
+        return -1;
+    }
+
     async function startDictate() {
         if (dict.recorder || dict.busy) return;
         stopDictateSpeech();
@@ -24716,7 +24892,14 @@ RemminStore.ready.then(async () => {
         };
         rec.start();
         dict.startedAt = Date.now();
-        setDictateStatus('Listening… press ■ when you are done', 'recording');
+        setDictateStatus(dict.handsfree ? 'Listening… (stops when you pause)' : 'Listening… press ■ when you are done', 'recording');
+        if (dict.handsfree) { // hands-free: stop the turn when the user pauses; end after 30 s without speech
+            dict.heardSpeech = false;
+            dict.lastSpeechAt = Date.now();
+            clearInterval(dict.watchdog);
+            dict.watchdog = setInterval(dictWatchdog, 250);
+        }
+        updateWakeWatch(); // the wake watcher stays off while the microphone records
         dict.timer = setInterval(() => {
             const ms = Date.now() - dict.startedAt, s = Math.floor(ms / 1000);
             $('dictateTimer').textContent = `${Math.floor(s / 60)}:${pad(s % 60)}`;
@@ -24727,6 +24910,7 @@ RemminStore.ready.then(async () => {
             dict.ctx = new (window.AudioContext || window.webkitAudioContext)();
             dict.analyser = dict.ctx.createAnalyser();
             dict.analyser.fftSize = 512;
+            if (dict.ctx.state === 'suspended') dict.ctx.resume().catch(() => {}); // hands-free starts without a click
             dict.ctx.createMediaStreamSource(dict.stream).connect(dict.analyser);
             const buf = new Uint8Array(dict.analyser.fftSize);
             const tick = () => {
@@ -24760,13 +24944,16 @@ RemminStore.ready.then(async () => {
         startDictate(); // one tap: it listens right away
     }
     function closeDictate() {
+        dict.handsfree = false;
+        dict.history = [];
         stopDictateSpeech();
         stopDictate(true);
         if (dict.abort) dict.abort.abort();
         dict.pending = null;
         $('dictateModal').classList.remove('active');
+        updateWakeWatch();
     }
-    $('dictateBtn').addEventListener('click', openDictate);
+    $('dictateBtn').addEventListener('click', () => { dict.handsfree = false; dict.history = []; dict.pending = null; openDictate(); });
     $('dictateRecBtn').addEventListener('click', () => { if (dict.recorder) stopDictate(); else startDictate(); });
     $('dictateClose').addEventListener('click', closeDictate);
     $('dictateDone').addEventListener('click', closeDictate);
@@ -24781,7 +24968,7 @@ RemminStore.ready.then(async () => {
     });
 
     /* ---- reading the answer aloud: the OpenAI voice, or the voice of the browser ---- */
-    const dictSpeech = { el: null, url: '', on: false, token: 0, primed: false };
+    const dictSpeech = { el: null, url: '', on: false, token: 0, primed: false, waiters: [] };
     // browsers only play sound that follows a click: start (silent) playing in the click, the answer plays later in the same element
     function primeDictateAudio() {
         if (!dictSpeech.el) dictSpeech.el = new Audio();
@@ -24798,6 +24985,12 @@ RemminStore.ready.then(async () => {
         dictSpeech.on = on;
         const b = document.querySelector('#dictateResult .dictate-say');
         if (b) { b.textContent = on ? '⏹' : '🔊'; b.title = on ? 'Stop' : 'Read aloud'; }
+        if (!on) { // the spoken answer finished: release the hands-free follow-up listener
+            const w = dictSpeech.waiters;
+            dictSpeech.waiters = [];
+            w.forEach((f) => { try { f(); } catch (_) {} });
+        }
+        updateWakeWatch(); // the wake watcher stays off while Remmin speaks (it must not hear itself)
     }
     function stopDictateSpeech() {
         dictSpeech.token++;
@@ -25756,17 +25949,28 @@ RemminStore.ready.then(async () => {
             'Rules: "title" is short (at most about 8 words), in the language the user spoke, starting with a capital; longer details, lists and dictated text go in "text".',
             '"folder" is exactly one of the folder names above when the user names a folder (match loosely), otherwise null. Times are 24-hour.',
             'Several requests in one command give several actions. If the command is unclear or asks for something else, give "actions": [] and say so in "reply".',
-            '"reply" is one short, friendly sentence in the "lang" language, saying what was done.'
+            '"reply" is one short, friendly sentence in the "lang" language, saying what was done.',
+            'CONVERSATION: the messages before the last user message are earlier turns of the same conversation. Use them for follow-ups ("yes", "the top one", "add milk too"): a short answer can refer to what was said or asked before.'
         ].join('\n');
     }
     async function dictateInterpret(svc, text) {
+        const messages = [
+            { role: 'system', content: dictatePrompt() },
+            { role: 'system', content: `Today is ${dictateToday()}. The last user message is the user's command, in their own language.` }
+        ];
+        // the earlier turns of this conversation, so follow-ups ("the top one", "yes") make sense
+        dict.history.slice(-8).forEach((h) => {
+            messages.push({ role: 'user', content: h.u });
+            if (h.a) messages.push({ role: 'assistant', content: h.a });
+        });
+        if (dict.pending && dict.pending.titles && dict.pending.titles.length) {
+            messages.push({ role: 'system', content:
+                `The user was just asked "Which note do you mean?" The candidates, in order: ${dict.pending.titles.map((t, i) => `${i + 1}. ${t}`).join('; ')}. ` +
+                `If the user's command points to one of them (an order word like "the first", "the top one", "number two", or a (partial) title), carry out the pending "${(dict.pending.a && dict.pending.a.type) || ''}" action on that note and use its exact full title as the query. Otherwise treat the command as a new, unrelated command.` });
+        }
+        messages.push({ role: 'user', content: text });
         const data = await dictateWithModels(svc, 'chat', svc.chatModels, (model) => dictateFetch(svc, '/chat/completions', {
-            model,
-            messages: [
-                { role: 'system', content: dictatePrompt() },
-                { role: 'system', content: `Today is ${dictateToday()}. The next message is the user's command, in their own language.` },
-                { role: 'user', content: text }
-            ],
+            model, messages,
             response_format: { type: 'json_object' }
         }));
         const raw = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
@@ -25878,12 +26082,14 @@ RemminStore.ready.then(async () => {
         if (data.notes) lines.push('NOTES: notes the user asked about; "text" is the content of the note. Tell what is in them when the user asks. A note titled "(a private note)" is private: say that it is private and do not invent content for it.');
         lines.push(dictateLangRule(lang));
         lines.push(`Information (JSON): ${JSON.stringify(data)}`);
+        const messages = [{ role: 'system', content: lines.join('\n') }];
+        dict.history.slice(-8).forEach((h) => {
+            messages.push({ role: 'user', content: h.u });
+            if (h.a) messages.push({ role: 'assistant', content: h.a });
+        });
+        messages.push({ role: 'user', content: question });
         const res = await dictateWithModels(svc, 'chat', svc.chatModels, (model) => dictateFetch(svc, '/chat/completions', {
-            model,
-            messages: [
-                { role: 'system', content: lines.join('\n') },
-                { role: 'user', content: question }
-            ]
+            model, messages
         }));
         const raw = res && res.choices && res.choices[0] && res.choices[0].message && res.choices[0].message.content;
         return (Array.isArray(raw) ? raw.map((p) => (p && p.text) || '').join('') : String(raw || '')).replace(/[*_#`]/g, '').trim().slice(0, 1500);
@@ -26020,7 +26226,7 @@ RemminStore.ready.then(async () => {
             } else if (a.type === 'open' || a.type === 'edit' || a.type === 'delete') {
                 const { note, matches } = dictateOneNote(a.query);
                 if (!note) {
-                    if (matches.length > 1) { if (!dict.pending) dict.pending = { a }; tell(I18N.tr('Which note do you mean?')); }
+                    if (matches.length > 1) { dict.pending = { a, ids: matches.slice(0, 8).map((n) => n.id), titles: matches.slice(0, 8).map(dictateTitle) }; tell(I18N.tr('Which note do you mean?')); }
                     else tell(dictateNoMatch(a.query));
                     parts.push(dictateWhichHtml(matches, a.query));
                     continue;
@@ -26057,7 +26263,7 @@ RemminStore.ready.then(async () => {
         const svc = dictateService();
         if (!svc) { closeDictate(); openDictate(); return; }
         dict.busy = true;
-        dict.pending = null; // a "which one?" from an earlier command no longer applies
+        // dict.pending (a "which one?") survives this turn: the follow-up can resolve it by voice or click
         const abort = new AbortController();
         dict.abort = abort;
         $('dictateExamples').hidden = true;
@@ -26072,6 +26278,21 @@ RemminStore.ready.then(async () => {
             }
             text = String(text || '').trim().slice(0, 4000);
             if (!text) { setDictateStatus('Nothing was heard: press ● and try again', 'idle'); return; }
+            // hands-free: a turn that is only the stop phrase ends the conversation
+            if (dict.handsfree && audio && wakeMatch(text, STOP_PHRASES) && fold(text).split(/\s+/).filter(Boolean).length <= 5) {
+                endHandsfree('stop');
+                return;
+            }
+            // "which one?" answered with an order word ("the top one", "number two"): pick that candidate
+            if (dict.pending && dict.pending.ids && dict.pending.ids.length) {
+                const pickIdx = dictateOrdinalPick(text, dict.pending.ids.length);
+                if (pickIdx >= 0) {
+                    $('dictateHeard').textContent = `“${text}”`;
+                    $('dictateHeard').hidden = false;
+                    await resolvePending(dict.pending.ids[pickIdx], text);
+                    return;
+                }
+            }
             $('dictateHeard').textContent = `“${text}”`;
             $('dictateHeard').hidden = false;
             $('dictateText').value = '';
@@ -26099,8 +26320,9 @@ RemminStore.ready.then(async () => {
                 }
             }
             dictateShow(reply, done.parts, replyLang);
-            setDictateStatus('Done. Press ● for another command', 'idle');
-            if (reply && audio) speakDictate(reply, replyLang); // spoken command: spoken answer (typed: press 🔊)
+            setDictateStatus(dict.handsfree ? 'Done. Listening for your answer…' : 'Done. Press ● for another command', 'idle');
+            if (text) rememberDictateTurn(text, reply);
+            if (reply && audio) await speakDictate(reply, replyLang); // spoken command: spoken answer (typed: press 🔊)
             if (done.openId && noteById(done.openId)) { setTab('note'); selectNote(done.openId); } // "open": the note opens behind this panel
         } catch (err) {
             if (abort.signal.aborted || (err && err.name === 'AbortError')) return;
@@ -26117,6 +26339,8 @@ RemminStore.ready.then(async () => {
         } finally {
             dict.busy = false;
             if (dict.abort === abort) dict.abort = null;
+            updateWakeWatch();
+            if (dict.handsfree && !abort.signal.aborted) scheduleHandsfreeTurn(); // listen for the follow-up
         }
     }
     // open a note from the result
@@ -26131,15 +26355,7 @@ RemminStore.ready.then(async () => {
         const pick = e.target.closest('[data-dictate-pick]');
         if (pick) {
             // "which one?": the click chooses the note for the pending open / edit / delete
-            const pending = dict.pending, note = noteById(pick.dataset.dictatePick);
-            dict.pending = null;
-            if (!pending || !note) return;
-            (async () => {
-                const r = await dictateLookupDo(pending.a, note);
-                if (r.changed) { saveNotes(); renderTree(); if (state.prefs.activeTab === 'calendar') renderCalendar(); }
-                dictateShow(r.say || '', r.html, '');
-                if (r.openId && noteById(r.openId)) { closeDictate(); setTab('note'); selectNote(r.openId); }
-            })().catch(() => {});
+            resolvePending(pick.dataset.dictatePick, '').catch(() => {});
             return;
         }
         const b = e.target.closest('[data-note-id]');
@@ -28642,6 +28858,7 @@ RemminStore.ready.then(async () => {
     renderBroadcast();
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(renderBroadcast);
     restoreOpenMinis(); // the mini-views that were open before the reload
+    updateWakeWatch(); // hands-free: watch for the wake phrase when it is enabled
     if (window.RemminAccount) {
         window.RemminAccount.init({
             onChange: accountChanged,
@@ -28657,7 +28874,8 @@ RemminStore.ready.then(async () => {
     if (autoProviders().length) {
         setTimeout(() => syncAll(autoProviders(), { silent: true }), 400);
     }
-    window.Remmin = { exportData, importData };
+    window.Remmin = { exportData, importData,
+        dictateWake: { wakeMatch, dictateOrdinalPick, wakeSupported, WAKE_PHRASES, STOP_PHRASES } }; // (smoke test hook)
 }, (err) => {
     // the notes are on this device, but the browser does not give them now: don't start with an empty app
     console.error('IndexedDB does not open:', err);

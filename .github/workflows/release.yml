@@ -117,23 +117,6 @@ jobs:
             echo "No APK for v$VERSION yet; building."
           fi
 
-      - uses: actions/setup-node@v4
-        if: steps.check.outputs.apk == 'false'
-        with:
-          node-version: 24 # @capacitor/cli 9 requires node >= 24
-
-      - uses: actions/setup-java@v4
-        if: steps.check.outputs.apk == 'false'
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Install the Android SDK platform
-        if: steps.check.outputs.apk == 'false'
-        run: |
-          yes | sdkmanager --licenses > /dev/null
-          sdkmanager "platforms;android-37" "build-tools;37.0.0"
-
       - name: Check the signing secrets
         if: steps.check.outputs.apk == 'false'
         env:
@@ -152,6 +135,24 @@ jobs:
         env:
           KEYSTORE: ${{ secrets.REMMIN_KEYSTORE }}
         run: echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/remmin-release.p12"
+
+      - uses: actions/setup-node@v4
+        if: steps.check.outputs.apk == 'false'
+        with:
+          node-version: 24 # @capacitor/cli 9 requires node >= 24
+
+      - uses: actions/setup-java@v4
+        if: steps.check.outputs.apk == 'false'
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install the Android SDK platform
+        if: steps.check.outputs.apk == 'false'
+        run: |
+          # "yes" dies with SIGPIPE once sdkmanager stops reading; pipefail would fail the step
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-37" "build-tools;37.0.0"
 
       - name: Install dependencies
         if: steps.check.outputs.apk == 'false'

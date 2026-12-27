@@ -183,7 +183,10 @@ function createWindow() {
             preload: path.join(__dirname, 'preload.js'),
             contextIsolation: true,
             nodeIntegration: false,
-            sandbox: true
+            sandbox: true,
+            // keep timers and audio running while the window is hidden to the tray:
+            // alarms, the update check and the hands-free wake word must keep working
+            backgroundThrottling: false
         }
     });
     mainWindow = browserWindow;

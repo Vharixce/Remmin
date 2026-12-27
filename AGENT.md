@@ -129,6 +129,25 @@ Plain HTML/CSS/JS — no build step, no npm. Open `index.html` to run.
   itself (note titles are never put in the prompt); `open`/`edit`/`delete` only act on one clear
   title match — with several matches the user picks a candidate in the result list
   (`dict.pending`). Private notes are never read to the AI (hidden like in the agenda data).
+- **Hands-free Dictate (wake phrase + conversation)**: optional (AI settings → Dictate →
+  "Always listen for the wake phrase", default off; saved as `wake` in the Dictate config).
+  The wake phrase is watched with the browser's built-in speech recognition
+  (`webkitSpeechRecognition`, continuous + interim results; Chrome/Edge/Electron only — the
+  settings show a warning otherwise): "Hey Remmin" / "Start Remmin" / "Start dictate" (+
+  "dictee") starts a session, "Stop Remmin" / "Stop dictate" ends it; said while only
+  watching, a stop phrase mutes the watcher for the session. The watcher (`updateWakeWatch` /
+  `startWakeRec` in app.js) is suspended while recording, thinking or speaking, so it never
+  hears itself; it restarts on `onend` with backoff and mutes after 5 failures or a permission
+  error. A hands-free session (`dict.handsfree`) auto-stops a turn after 1.5 s of silence
+  (`dictWatchdog` + the analyser peak) and ends after 30 s without speech; after each answer it
+  waits for the spoken answer to finish (`dictSpeech.waiters`) and listens again. The stop
+  phrase is also detected in the transcribed turn itself (≤5 words). Conversation:
+  `dict.history` (last 8 turns) is added to the `dictateInterpret`/`dictateAnswer` prompts; a
+  pending "which one?" keeps its candidates (`dict.pending.ids`/`.titles`), is offered to the
+  AI as context, and short order-word answers ("the top one", "de bovenste", "number two", …
+  en/nl/de/fr/es) resolve it app-side via `dictateOrdinalPick` → `resolvePending` (shared with
+  the click pick). `desktop/main.js` sets `backgroundThrottling: false` so timers and audio
+  keep running while the window is hidden to the tray.
 - The old local Piper runtime and voice picker are removed. On startup, app.js deletes only the
   legacy Piper preference and OPFS voice models; notes and other settings are not touched.
 

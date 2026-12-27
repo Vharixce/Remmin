@@ -48,7 +48,10 @@ Plain HTML/CSS/JS — no build step, no npm. Open `index.html` to run.
   APK with `gradlew assembleRelease -PremminVersion=<version>` and uploads both to the same
   release with `gh release upload`. It needs four repo secrets: `REMMIN_KEYSTORE` (base64 of the
   .p12), `REMMIN_KEYSTORE_PASSWORD`, `REMMIN_KEY_ALIAS`, `REMMIN_KEY_PASSWORD`; without them the
-  job fails with a clear message. Pushes without a version bump only run the quick existence
+  job fails with a clear message. All four are configured on the repo since 2026-12-27
+  (added via the API with the user's stored git credential, with permission) — do NOT ask the
+  user to add them again. The first signed APK (Remmin-2.2.0.apk) is verified: its v2
+  certificate matches the local keystore exactly. Pushes without a version bump only run the quick existence
   check, no build. Settings → Preferences has a **Check for updates** button
   (`remmin-check-updates` IPC via `desktop/preload.js`), hidden in the browser where no updater
   exists.

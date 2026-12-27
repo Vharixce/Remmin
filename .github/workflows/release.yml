@@ -150,9 +150,30 @@ jobs:
       - name: Install the Android SDK platform
         if: steps.check.outputs.apk == 'false'
         run: |
-          # "yes" dies with SIGPIPE once sdkmanager stops reading; pipefail would fail the step
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platforms;android-37" "build-tools;37.0.0"
+          set -x
+          # the runner image does not put sdkmanager on PATH (and may not have the SDK at all):
+          # look in the known places, otherwise install the command line tools ourselves
+          export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SM=""
+          for c in "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+                   "/opt/android/sdk/cmdline-tools/latest/bin/sdkmanager" \
+                   "/usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager"; do
+            [ -x "$c" ] && SM="$c" && break
+          done
+          if [ -z "$SM" ]; then
+            echo "sdkmanager not found; installing the command line tools into $ANDROID_HOME"
+            mkdir -p "$ANDROID_HOME/cmdline-tools/latest"
+            curl -sSL -o /tmp/cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+            unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-tools
+            cp -r /tmp/cmdline-tools/cmdline-tools/. "$ANDROID_HOME/cmdline-tools/latest/"
+            SM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          echo "sdkmanager: $SM"
+          yes | "$SM" --licenses > /dev/null || true
+          "$SM" "platforms;android-37" "build-tools;37.0.0"
+          # gradle finds the SDK through ANDROID_HOME or local.properties: set both
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "sdk.dir=$ANDROID_HOME" > "$GITHUB_WORKSPACE/android/android/local.properties"
 
       - name: Install dependencies
         if: steps.check.outputs.apk == 'false'

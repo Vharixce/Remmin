@@ -1838,6 +1838,8 @@ I18N.add('zh', {
     "Done. Listening for your answer…": "完成。正在等待你的回答…",
     "Dictate can now be hands-free: say “Hey Remmin” to start, “Stop Remmin” to stop, and answer follow-up questions like “the top one” in a real conversation (toggle in AI settings → Dictate)": "Dictate 现支持免提：说“Hey Remmin”开始、“Stop Remmin”停止，还能像“最上面那个”这样进行真正的对话追问（AI 设置 → Dictate 中的开关）",
     "Calendar: the red “now” line in the Week and Day view now moves every 5 minutes and whenever you open or focus the app (it used to stay where it was drawn until you clicked a day)": "日历：周视图和日视图中的红色“现在”线现在每 5 分钟更新一次，并在打开或聚焦应用时更新（之前要点击某天才会移动）",
+    "Android: fixed silent text-to-speech in the app (more reliable audio playback and visible error messages), and the wake words now understand variants like “start dictating” and “stop remming”": "Android：修复应用内文字转语音无声的问题（更可靠的音频播放和可见的错误提示），唤醒词现在也能识别“start dictating”“stop remming”等变体",
+    "No speech voices found on this device: install a voice in the Android text-to-speech settings, or use the AI voice in AI settings.": "在此设备上未找到语音：请在 Android 文字转语音设置中安装语音，或在 AI 设置中使用 AI 语音。",
     "The tick you hear when clicking buttons is now an octave lower (half the frequency)": "点击按钮时的咔哒声现在低了一个八度（频率减半）",
     "Calendar: the Month / Week / Day buttons are now one joined row, like the Note + Calendar tabs above them": "日历：“月 / 周 / 日”按钮现在连成一排，与上方的“笔记 + 日历”标签页相同",
     "Dictate: find notes by name and hear what is inside, open a note, add text to a note or change its title, and delete a note (Remmin asks which one when several notes fit)": "口述：按名称查找笔记并朗读其中的内容，打开笔记，向笔记添加文本或更改其标题，以及删除笔记（有多篇符合时，Remmin 会询问是哪一篇）",

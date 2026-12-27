@@ -24260,6 +24260,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'Android: fixed silent text-to-speech in the app (more reliable audio playback and visible error messages), and the wake words now understand variants like “start dictating” and “stop remming”',
         'Calendar: the red “now” line in the Week and Day view now moves every 5 minutes and whenever you open or focus the app (it used to stay where it was drawn until you clicked a day)',
         'Dictate can now be hands-free: say “Hey Remmin” to start, “Stop Remmin” to stop, and answer follow-up questions like “the top one” in a real conversation (toggle in AI settings → Dictate)',
         'Remmin now also runs as an Android app: install the APK from the GitHub release, and the app updates itself from new releases',
@@ -24350,7 +24351,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Remmin 2.2.0: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Remmin 2.2.1: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)
@@ -24730,6 +24731,23 @@ RemminStore.ready.then(async () => {
         const t = ` ${fold(text).replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim()} `;
         return phrases.some((p) => t.includes(` ${p} `));
     }
+    // What the user probably meant. Speech recognition renders the name and "dictate" in many
+    // ways ("Remmin", "remming", "remin", "dictate", "dictating", "dictee"), so match word stems
+    // near each other instead of exact phrases; word order does not matter ("remmin stop" works).
+    function wakeIntent(text) {
+        const words = fold(text).replace(/[^a-z0-9]+/g, ' ').split(' ').filter(Boolean);
+        const isName = (w) => /^rem+in(g)?$/.test(w) || /^dictat(e|ing|ion|ions)?$/.test(w) || w === 'dictee';
+        const isStop = (w) => w === 'stop' || w === 'stoppen' || w === 'halt' || w === 'genoeg';
+        const isWake = (w) => w === 'hey' || w === 'hoi' || w === 'hallo' || w === 'start' || w === 'starten' || w === 'begin' || w === 'luister';
+        for (let i = 0; i < words.length; i++) {
+            if (!isName(words[i])) continue;
+            for (let j = Math.max(0, i - 3); j <= Math.min(words.length - 1, i + 3); j++) {
+                if (isStop(words[j])) return 'stop';
+                if (isWake(words[j])) return 'wake';
+            }
+        }
+        return null;
+    }
     function wakeWantedNow() {
         return dictateCfg().wake === true && !dict.wakeMuted && !!dictateService() && wakeSupported() &&
             !dict.recorder && !dict.busy && !dictSpeech.on && !dict.handsfree;
@@ -24756,8 +24774,9 @@ RemminStore.ready.then(async () => {
             let text = '';
             for (let i = e.resultIndex; i < e.results.length; i++) text += ` ${e.results[i][0].transcript}`;
             dict.wakeBuf = `${dict.wakeBuf} ${text}`.slice(-300);
-            if (wakeMatch(dict.wakeBuf, STOP_PHRASES)) { onStopPhrase(); return; }
-            if (wakeMatch(dict.wakeBuf, WAKE_PHRASES)) onWakePhrase();
+            const intent = wakeIntent(dict.wakeBuf);
+            if (intent === 'stop') { onStopPhrase(); return; }
+            if (intent === 'wake') onWakePhrase();
         };
         rec.onerror = (e) => {
             const err = e && e.error;
@@ -25025,6 +25044,7 @@ RemminStore.ready.then(async () => {
         const u = new SpeechSynthesisUtterance(text);
         const want = (lang || document.documentElement.lang || 'en').toLowerCase();
         const voices = speechSynthesis.getVoices();
+        if (isNativePlatform() && !voices.length) toast('No speech voices found on this device: install a voice in the Android text-to-speech settings, or use the AI voice in AI settings.');
         const voice = voices.find((v) => v.lang.toLowerCase().startsWith(want) && /natural|online|google/i.test(v.name)) ||
             voices.find((v) => v.lang.toLowerCase().startsWith(want));
         if (voice) { u.voice = voice; u.lang = voice.lang; } else if (lang) u.lang = lang;
@@ -25035,6 +25055,8 @@ RemminStore.ready.then(async () => {
         return true;
     }
     // opts: { mode, voice, svc } (default: the saved settings), report: say it when it can't be heard
+    // true inside the Capacitor APK (Android); false in the browser, on Pages and on the desktop
+    const isNativePlatform = () => !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
     async function speakDictate(text, lang, opts = {}) {
         text = String(text || '').trim();
         if (!text) return;
@@ -25061,24 +25083,36 @@ RemminStore.ready.then(async () => {
                 if (!dictSpeech.el) dictSpeech.el = new Audio();
                 const el = dictSpeech.el;
                 if (dictSpeech.url) URL.revokeObjectURL(dictSpeech.url);
-                dictSpeech.url = URL.createObjectURL(blob);
-                el.src = dictSpeech.url;
+                if (isNativePlatform()) {
+                    // Android's WebView can stay silent on blob: audio; a data: URL plays reliably
+                    dictSpeech.url = '';
+                    el.src = await new Promise((res, rej) => {
+                        const r = new FileReader();
+                        r.onload = () => res(r.result);
+                        r.onerror = () => rej(r.error || new Error('Could not read the audio'));
+                        r.readAsDataURL(blob);
+                    });
+                } else {
+                    dictSpeech.url = URL.createObjectURL(blob);
+                    el.src = dictSpeech.url;
+                }
                 el.onended = () => setDictateSaying(false);
                 await el.play();
                 return;
             } catch (err) {
                 if (token !== dictSpeech.token) return;
                 setDictateSaying(false);
-                if (err && err.name === 'NotAllowedError') { if (opts.report !== false) toast('Press 🔊 to hear the answer'); return; }
-                // no AI voice (e.g. the key may not use it): the browser's voice
-                if (opts.report) toast(`The ${pid === 'mistral' ? 'Mistral' : 'AI'} voice did not work${err && err.message ? `: ${err.message}` : ''}. The browser voice is used.`);
+                if (err && err.name === 'NotAllowedError') { if (opts.report !== false || isNativePlatform()) toast('Press 🔊 to hear the answer'); return; }
+                // no AI voice (e.g. the key may not use it): the browser's voice.
+                // On the phone the failure used to be silent — say what happened so it can be fixed.
+                if (opts.report || isNativePlatform()) toast(`The ${pid === 'mistral' ? 'Mistral' : 'AI'} voice did not work${err && err.message ? `: ${err.message}` : ''}. The browser voice is used.`);
             }
         } else if (opts.report) {
             toast(pid === 'mistral' ? 'The Mistral voice needs a Mistral API key: add it in AI settings. The browser voice reads now.'
                 : 'The AI voice needs an OpenAI key: add it in AI settings. The browser voice reads now.',
                 { label: 'AI settings', onClick: () => openSettings('dictate') });
         }
-        if (!speakWithBrowser(text, lang) && opts.report) toast('This browser cannot read aloud');
+        if (!speakWithBrowser(text, lang) && (opts.report || isNativePlatform())) toast('This browser cannot read aloud');
     }
     if (window.speechSynthesis) speechSynthesis.getVoices(); // (starts loading the voices)
 
@@ -26301,7 +26335,7 @@ RemminStore.ready.then(async () => {
             text = String(text || '').trim().slice(0, 4000);
             if (!text) { setDictateStatus('Nothing was heard: press ● and try again', 'idle'); return; }
             // hands-free: a turn that is only the stop phrase ends the conversation
-            if (dict.handsfree && audio && wakeMatch(text, STOP_PHRASES) && fold(text).split(/\s+/).filter(Boolean).length <= 5) {
+            if (dict.handsfree && audio && wakeIntent(text) === 'stop' && fold(text).split(/\s+/).filter(Boolean).length <= 6) {
                 endHandsfree('stop');
                 return;
             }
@@ -28897,7 +28931,7 @@ RemminStore.ready.then(async () => {
         setTimeout(() => syncAll(autoProviders(), { silent: true }), 400);
     }
     window.Remmin = { exportData, importData, refreshNowLine,
-        dictateWake: { wakeMatch, dictateOrdinalPick, wakeSupported, WAKE_PHRASES, STOP_PHRASES } }; // (smoke test hook)
+        dictateWake: { wakeMatch, wakeIntent, dictateOrdinalPick, wakeSupported, WAKE_PHRASES, STOP_PHRASES } }; // (smoke test hook)
 }, (err) => {
     // the notes are on this device, but the browser does not give them now: don't start with an empty app
     console.error('IndexedDB does not open:', err);

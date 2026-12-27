@@ -1838,6 +1838,8 @@ I18N.add('ja', {
     "Done. Listening for your answer…": "完了。返答を待っています…",
     "Dictate can now be hands-free: say “Hey Remmin” to start, “Stop Remmin” to stop, and answer follow-up questions like “the top one” in a real conversation (toggle in AI settings → Dictate)": "Dictate がハンズフリーに対応：「Hey Remmin」で開始、「Stop Remmin」で停止し、「一番上」のような追質問にも本当の会話で答えられます（AI 設定 → Dictate のスイッチ）",
     "Calendar: the red “now” line in the Week and Day view now moves every 5 minutes and whenever you open or focus the app (it used to stay where it was drawn until you clicked a day)": "カレンダー: 週表示と日表示の赤い「現在」ラインが 5 分ごと、およびアプリを開く・フォーカスするたびに更新されるようになりました（以前は日をクリックするまで動きませんでした）",
+    "Android: fixed silent text-to-speech in the app (more reliable audio playback and visible error messages), and the wake words now understand variants like “start dictating” and “stop remming”": "Android: アプリ内の無音の音声読み上げを修正（より確実な音声再生とエラー表示）。ウェイクワードは「start dictating」「stop remming」などの変形も理解するようになりました",
+    "No speech voices found on this device: install a voice in the Android text-to-speech settings, or use the AI voice in AI settings.": "このデバイスに音声が見つかりません: Android のテキスト読み上げ設定で音声をインストールするか、AI 設定で AI 音声を使用してください。",
     "The tick you hear when clicking buttons is now an octave lower (half the frequency)": "ボタンを押したときのティック音が 1 オクターブ低くなりました（周波数の半分）",
     "Calendar: the Month / Week / Day buttons are now one joined row, like the Note + Calendar tabs above them": "カレンダー：月 / 週 / 日ボタンが、上のノート＋カレンダータブと同じく、ひとつにつながった並びになりました",
     "Dictate: find notes by name and hear what is inside, open a note, add text to a note or change its title, and delete a note (Remmin asks which one when several notes fit)": "ディクテーション：名前でノートを検索して中身を読み上げ、ノートを開き、ノートにテキストを追加したりタイトルを変更したり、ノートを削除できます（複数該当する場合はどれか尋ねます）",

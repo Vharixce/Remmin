@@ -24239,6 +24239,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'Calendar: the Month / Week / Day buttons are now one joined row, like the Note + Calendar tabs above them',
         'Dictate: find notes by name and hear what is inside, open a note, add text to a note or change its title, and delete a note (Remmin asks which one when several notes fit)',
         'Settings → Preferences: Grey is now the standard colour theme; purple and the other colours stay available',
         'Desktop app: "Start Remmin automatically when Windows starts" in Settings → Preferences, and a new version shows as a small message next to the logo with a Download and restart button (no more popup)',
@@ -24324,7 +24325,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Remmin 2.1.5: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Remmin 2.1.6: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)

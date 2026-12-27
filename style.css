@@ -3730,6 +3730,13 @@ button.dictate-agenda:hover { border-color: var(--primary); }
 #tabNote:hover, #tabCalendar:hover { z-index: 2; }
 @media (max-width: 760px) { #tabCalendar { margin-left: -5px; } } /* (the gap is 4px on a phone) */
 
+/* Month / Week / Day: one joined row of buttons, the same as Note + Calendar (round corners only on the outside, the borders overlap into one line) */
+.cal-views .cal-view-btn { position: relative; }
+.cal-views .cal-view-btn:not(:last-child) { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.cal-views .cal-view-btn:not(:first-child) { border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: -5px; } /* -(gap 4px) - 1px shared border */
+.cal-views .cal-view-btn.active { z-index: 1; }
+.cal-views .cal-view-btn:hover { z-index: 2; }
+
 /* Draw: a board without edges, as big as the Collage board */
 #drawContainer { position: relative; height: max(454px, calc((100dvh - 230px) * 1.08)); touch-action: none; }
 #drawCanvas { height: 100%; }

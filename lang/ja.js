@@ -1825,6 +1825,7 @@ I18N.add('ja', {
     "Downloading…": "ダウンロード中…",
     "Dismiss": "閉じる",
     "The desktop app checks for new versions itself (at startup and every 4 hours). When a new version is found, a small message appears at the top left, next to the logo, with a Download and restart button. New versions are built and published automatically after every commit to GitHub. This button checks right now.": "デスクトップアプリは新しいバージョンを自動的に確認します（起動時と 4 時間ごと）。新しいバージョンが見つかると、左上、ロゴの横に小さなメッセージが表示され、ダウンロードして再起動ボタンが表示されます。新しいバージョンは GitHub へのコミットごとに自動的にビルドおよび公開されます。このボタンで今すぐ確認します。",
+    "Calendar: the Month / Week / Day buttons are now one joined row, like the Note + Calendar tabs above them": "カレンダー：月 / 週 / 日ボタンが、上のノート＋カレンダータブと同じく、ひとつにつながった並びになりました",
     "Dictate: find notes by name and hear what is inside, open a note, add text to a note or change its title, and delete a note (Remmin asks which one when several notes fit)": "ディクテーション：名前でノートを検索して中身を読み上げ、ノートを開き、ノートにテキストを追加したりタイトルを変更したり、ノートを削除できます（複数該当する場合はどれか尋ねます）",
     "Settings → Preferences: Grey is now the standard colour theme; purple and the other colours stay available": "設定 → 環境設定：グレーが標準のカラーテーマになりました。紫やその他の色も引き続き利用できます",
     "Desktop app: \"Start Remmin automatically when Windows starts\" in Settings → Preferences, and a new version shows as a small message next to the logo with a Download and restart button (no more popup)": "デスクトップアプリ：「Windows の起動時に Remmin を自動的に開始する」が設定 → 環境設定に追加され、新しいバージョンはポップアップではなく、ロゴの横の小さなメッセージと「ダウンロードして再起動」ボタンで表示されます",

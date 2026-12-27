@@ -1818,5 +1818,8 @@ I18N.add('ja', {
     "Download and restart": "ダウンロードして再起動",
     "Downloading…": "ダウンロード中…",
     "Dismiss": "閉じる",
-    "The desktop app checks for new versions itself (at startup and every 4 hours). When a new version is found, a small message appears at the top left, next to the logo, with a Download and restart button. New versions are built and published automatically after every commit to GitHub. This button checks right now.": "デスクトップアプリは新しいバージョンを自動的に確認します（起動時と 4 時間ごと）。新しいバージョンが見つかると、左上、ロゴの横に小さなメッセージが表示され、ダウンロードして再起動ボタンが表示されます。新しいバージョンは GitHub へのコミットごとに自動的にビルドおよび公開されます。このボタンで今すぐ確認します。"
+    "The desktop app checks for new versions itself (at startup and every 4 hours). When a new version is found, a small message appears at the top left, next to the logo, with a Download and restart button. New versions are built and published automatically after every commit to GitHub. This button checks right now.": "デスクトップアプリは新しいバージョンを自動的に確認します（起動時と 4 時間ごと）。新しいバージョンが見つかると、左上、ロゴの横に小さなメッセージが表示され、ダウンロードして再起動ボタンが表示されます。新しいバージョンは GitHub へのコミットごとに自動的にビルドおよび公開されます。このボタンで今すぐ確認します。",
+    "Settings → Preferences: Grey is now the standard colour theme; purple and the other colours stay available": "設定 → 環境設定：グレーが標準のカラーテーマになりました。紫やその他の色も引き続き利用できます",
+    "Desktop app: \"Start Remmin automatically when Windows starts\" in Settings → Preferences, and a new version shows as a small message next to the logo with a Download and restart button (no more popup)": "デスクトップアプリ：「Windows の起動時に Remmin を自動的に開始する」が設定 → 環境設定に追加され、新しいバージョンはポップアップではなく、ロゴの横の小さなメッセージと「ダウンロードして再起動」ボタンで表示されます",
+    "New Remmin logo: a teal circle with a white feather, on the tab, at the top of the Explorer and as the Windows icon": "新しい Remmin ロゴ：白い羽根のあるティール色の円。タブ、Explorer の上部、Windows アイコンに表示されます"
 });

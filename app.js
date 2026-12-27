@@ -457,10 +457,10 @@ RemminStore.ready.then(async () => {
 //test2
     const $ = (id) => document.getElementById(id);
     /* ---- colour theme (Settings → Preferences): the colours are in style.css, :root[data-theme="…"] ----
-     * Kept on this device; index.html already sets it before the first paint. Purple is the standard (no data-theme) */
+     * Kept on this device; index.html already sets it before the first paint. Grey is the standard (no data-theme) */
     const THEMES = ['purple', 'red', 'orange', 'yellow', 'green', 'cyan', 'blue', 'magenta', 'grey'];
     const THEME_DOTS = { purple: '#7c6ff0', red: '#e5484d', orange: '#ee7a2b', yellow: '#e6b93a', green: '#3dba6f', cyan: '#25b9cf', blue: '#3f7ef0', magenta: '#d048bb', grey: '#7f8694' };
-    const themeNow = () => (THEMES.includes(document.documentElement.dataset.theme) ? document.documentElement.dataset.theme : 'purple');
+    const themeNow = () => (THEMES.includes(document.documentElement.dataset.theme) ? document.documentElement.dataset.theme : 'grey');
     let themeColors = {};
     // a colour of the theme, for what is drawn on a canvas
     function themeColor(name) {
@@ -468,10 +468,10 @@ RemminStore.ready.then(async () => {
         return themeColors[name];
     }
     function setTheme(name) {
-        if (name === 'purple') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = name;
+        if (name === 'grey') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = name;
         themeColors = {};
         document.querySelector('meta[name="theme-color"]').content = themeColor('--bg');
-        try { if (name === 'purple') localStorage.removeItem('remmin-theme'); else localStorage.setItem('remmin-theme', name); } catch (_) { /* only now */ }
+        try { if (name === 'grey') localStorage.removeItem('remmin-theme'); else localStorage.setItem('remmin-theme', name); } catch (_) { /* only now */ }
     }
     // the volume audio / video starts at when you open it (in %), unless you set one for it
     const DEF_VOL = 25;
@@ -24233,6 +24233,9 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'Settings → Preferences: Grey is now the standard colour theme; purple and the other colours stay available',
+        'Desktop app: "Start Remmin automatically when Windows starts" in Settings → Preferences, and a new version shows as a small message next to the logo with a Download and restart button (no more popup)',
+        'New Remmin logo: a teal circle with a white feather, on the tab, at the top of the Explorer and as the Windows icon',
         'New in Settings → Preferences: 9 colour themes and 8 languages. Voice notes: "Turn into text" opens a Transcribe window with what was said. Project: drop an item anywhere below a short column. Grid: the pen only draws a line once you are at its middle, and ⟳ turns the whole canvas with everything on it',
         'Notes: the File Drive is now the Workspace, the first tab of a note, and every window is saved in it (in its own colour, above the files). Add windows with + (also several Text, Collage, Draw, Project or Transcribe windows, each with its own name); open one from the Workspace to get a tab, × closes the tab (it stays in the Workspace). Scheduled is above the tabs',
         'Private notes: the pass can always be typed and "Open" always works again (it got stuck after opening a note with pictures), and a sync no longer empties the pass while you type it',
@@ -24314,7 +24317,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Remmin 1.1: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Remmin 2.1.4: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)

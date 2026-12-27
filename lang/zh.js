@@ -1818,5 +1818,8 @@ I18N.add('zh', {
     "Download and restart": "下载并重启",
     "Downloading…": "正在下载…",
     "Dismiss": "关闭",
-    "The desktop app checks for new versions itself (at startup and every 4 hours). When a new version is found, a small message appears at the top left, next to the logo, with a Download and restart button. New versions are built and published automatically after every commit to GitHub. This button checks right now.": "桌面应用会自行检查新版本（启动时以及每 4 小时）。发现新版本时，左上角 Logo 旁会出现一条小消息，带有下载并重启按钮。每次提交到 GitHub 后都会自动构建和发布新版本。此按钮立即检查。"
+    "The desktop app checks for new versions itself (at startup and every 4 hours). When a new version is found, a small message appears at the top left, next to the logo, with a Download and restart button. New versions are built and published automatically after every commit to GitHub. This button checks right now.": "桌面应用会自行检查新版本（启动时以及每 4 小时）。发现新版本时，左上角 Logo 旁会出现一条小消息，带有下载并重启按钮。每次提交到 GitHub 后都会自动构建和发布新版本。此按钮立即检查。",
+    "Settings → Preferences: Grey is now the standard colour theme; purple and the other colours stay available": "设置 → 偏好设置：灰色现在是默认颜色主题；紫色和其他颜色仍然可用",
+    "Desktop app: \"Start Remmin automatically when Windows starts\" in Settings → Preferences, and a new version shows as a small message next to the logo with a Download and restart button (no more popup)": "桌面应用：设置 → 偏好设置中新增了“Windows 启动时自动启动 Remmin”，新版本不再弹出窗口，而是在 Logo 旁显示一条小消息，带有“下载并重启”按钮",
+    "New Remmin logo: a teal circle with a white feather, on the tab, at the top of the Explorer and as the Windows icon": "Remmin 新 Logo：带白色羽毛的青绿色圆圈，显示在标签页、资源管理器顶部以及 Windows 图标上"
 });

@@ -5,26 +5,26 @@
 }
 
 :root {
-    --bg: #12121a;
-    --panel: #1a1a24;
-    --card: #17171f;
-    --border: #2f2f3a;
+    --bg: #161616;
+    --panel: #1f1f1f;
+    --card: #1b1b1b;
+    --border: #343435;
     --text: #e6e6e6;
-    --text-dim: #a0a0b0;
-    --primary: #7c6ff0;
-    --primary-rgb: 124, 111, 240;
-    --on-primary: #fff;            /* text on a button in the theme colour */
-    --primary-soft: #8b7cf6;
-    --primary-light: #a99ff8;
-    --primary-strong: #7c3aed;
-    --bg-rgb: 18, 18, 26;
-    --panel-rgb: 26, 26, 36;
-    --card-rgb: 23, 23, 31;
-    --night: #1e1b3a; --night-line: #3b3670; --night-ink: #c7c4f5;
-    --emoji: normal; --emoji-on: --emoji-on-primary;
+    --text-dim: #a8a8a9;
+    --primary: #7f8694;
+    --primary-rgb: 127, 134, 148;
+    --on-primary: #ffffff;            /* text on a button in the theme colour */
+    --primary-soft: #a3a7ae;
+    --primary-light: #c3c6cb;
+    --primary-strong: #7f8694;
+    --bg-rgb: 22, 22, 22;
+    --panel-rgb: 31, 31, 31;
+    --card-rgb: 27, 27, 27;
+    --night: #292a2b; --night-line: #515255; --night-ink: #dadbdd;
+    --emoji: --emoji-grey; --emoji-on: --emoji-on-grey;
     --gold: #f5c542;
     --danger: #f87171;
-    --hover: #2a2a36;
+    --hover: #2f2f30;
     --sidebar-width: 260px;
     /* how things move: --ease for changes in place, --ease-out for things that come in */
     --ease: cubic-bezier(.4, 0, .2, 1);
@@ -32,7 +32,13 @@
 }
 
 /* ---------- colour themes (Settings → Preferences) ----------
-   Purple (above) is the standard. A theme only changes these colours; what you coloured yourself stays the same. */
+   Grey (above) is the standard. A theme only changes these colours; what you coloured yourself stays the same. */
+:root[data-theme="purple"] {
+    --bg: #12121a; --bg-rgb: 18, 18, 26; --panel: #1a1a24; --card: #17171f; --border: #2f2f3a; --hover: #2a2a36; --text-dim: #a0a0b0;
+    --primary: #7c6ff0; --primary-rgb: 124, 111, 240; --on-primary: #fff; --primary-soft: #8b7cf6; --primary-light: #a99ff8; --primary-strong: #7c3aed;
+    --night: #1e1b3a; --night-line: #3b3670; --night-ink: #c7c4f5;
+    --emoji: normal; --emoji-on: --emoji-on-primary;
+}
 :root[data-theme="red"] {
     --bg: #191213; --bg-rgb: 25, 18, 19; --panel: #241a1b; --card: #1f1717; --border: #3b2e2f; --hover: #36292a; --text-dim: #b0a0a1;
     --primary: #e5484d; --primary-rgb: 229, 72, 77; --on-primary: #ffffff; --primary-soft: #e9676c; --primary-light: #f7979a; --primary-strong: #e5484d;
@@ -75,12 +81,6 @@
     --night: #391b35; --night-line: #6f3767; --night-ink: #f1c6ea;
     --emoji: --emoji-magenta; --emoji-on: --emoji-on-magenta;
 }
-:root[data-theme="grey"] {
-    --bg: #161616; --bg-rgb: 22, 22, 22; --panel: #1f1f1f; --card: #1b1b1b; --border: #343435; --hover: #2f2f30; --text-dim: #a8a8a9;
-    --primary: #7f8694; --primary-rgb: 127, 134, 148; --on-primary: #ffffff; --primary-soft: #a3a7ae; --primary-light: #c3c6cb; --primary-strong: #7f8694;
-    --night: #292a2b; --night-line: #515255; --night-ink: #dadbdd;
-    --emoji: --emoji-grey; --emoji-on: --emoji-on-grey;
-}
 
 /* RGB companions keep translucent surfaces in the same colour family as each theme. */
 :root[data-theme="red"] { --panel-rgb: 36, 26, 27; --card-rgb: 31, 23, 23; }
@@ -90,7 +90,7 @@
 :root[data-theme="cyan"] { --panel-rgb: 26, 35, 36; --card-rgb: 23, 30, 31; }
 :root[data-theme="blue"] { --panel-rgb: 26, 30, 36; --card-rgb: 23, 26, 31; }
 :root[data-theme="magenta"] { --panel-rgb: 36, 26, 34; --card-rgb: 31, 23, 30; }
-:root[data-theme="grey"] { --panel-rgb: 31, 31, 31; --card-rgb: 27, 27, 27; }
+:root[data-theme="purple"] { --panel-rgb: 26, 26, 36; --card-rgb: 23, 23, 31; }
 
 /* ---------- our own emojis ----------
    A small colour font with every emoji / icon the site uses, in the colour of the theme.

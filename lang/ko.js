@@ -1818,5 +1818,8 @@ I18N.add('ko', {
     "Download and restart": "다운로드 후 다시 시작",
     "Downloading…": "다운로드 중…",
     "Dismiss": "닫기",
-    "The desktop app checks for new versions itself (at startup and every 4 hours). When a new version is found, a small message appears at the top left, next to the logo, with a Download and restart button. New versions are built and published automatically after every commit to GitHub. This button checks right now.": "데스크톱 앱은 스스로 새 버전을 확인합니다(시작 시 및 4시간마다). 새 버전이 발견되면 왼쪽 위, 로고 옆에 작은 메시지가 나타나며 다운로드 후 다시 시작 버튼이 있습니다. 새 버전은 GitHub에 커밋할 때마다 자동으로 빌드되고 게시됩니다. 이 버튼은 지금 확인합니다."
+    "The desktop app checks for new versions itself (at startup and every 4 hours). When a new version is found, a small message appears at the top left, next to the logo, with a Download and restart button. New versions are built and published automatically after every commit to GitHub. This button checks right now.": "데스크톱 앱은 스스로 새 버전을 확인합니다(시작 시 및 4시간마다). 새 버전이 발견되면 왼쪽 위, 로고 옆에 작은 메시지가 나타나며 다운로드 후 다시 시작 버튼이 있습니다. 새 버전은 GitHub에 커밋할 때마다 자동으로 빌드되고 게시됩니다. 이 버튼은 지금 확인합니다.",
+    "Settings → Preferences: Grey is now the standard colour theme; purple and the other colours stay available": "설정 → 환경설정: 회색이 이제 기본 색상 테마입니다. 보라색과 다른 색상도 계속 사용할 수 있습니다",
+    "Desktop app: \"Start Remmin automatically when Windows starts\" in Settings → Preferences, and a new version shows as a small message next to the logo with a Download and restart button (no more popup)": "데스크톱 앱: 설정 → 환경설정에 “Windows 시작 시 Remmin 자동 시작”이 추가되었고, 새 버전은 팝업 대신 로고 옆의 작은 메시지와 “다운로드 후 다시 시작” 버튼으로 표시됩니다",
+    "New Remmin logo: a teal circle with a white feather, on the tab, at the top of the Explorer and as the Windows icon": "새 Remmin 로고: 흰색 깃털이 있는 청록색 원으로, 탭, Explorer 상단 및 Windows 아이콘에 표시됩니다"
 });

@@ -131,6 +131,17 @@ Plain HTML/CSS/JS — no build step, no npm. Open `index.html` to run.
   Een patch die al boven 9 staat (bijv. 2.0.19) rolt bij de volgende update eveneens om (→ 2.1.0).
 - Doe dit vóór het bouwen van de Windows-installer en vóór het committen van de update.
 
+## Broadcast bij elke update (IMPORTANT — standing user instruction)
+
+- **Werk bij elke update ook de broadcast-tekst bij**, zodat die altijd de patch notes van de
+  nieuwste versie laat zien:
+  - voeg bovenaan `PATCH_HISTORY` in `app.js` een nieuwe eerste regel toe met de belangrijkste
+    wijzigingen van deze update (nieuwste eerst: `PATCH_NOTE = PATCH_HISTORY[0]` wordt via `XXX`
+    in de broadcast getoond; klikken op de broadcast toont de hele geschiedenis);
+  - werk het versienummer in `DEFAULT_BROADCAST` in `app.js` en in de placeholder van
+    `broadcastInput` in `index.html` bij;
+  - voeg de vertaling van de nieuwe regel toe aan alle bestanden in `lang/`.
+
 ## Summary language (standing user instruction)
 
 - The conversation itself may be in Dutch, but **the summary at the end of every task

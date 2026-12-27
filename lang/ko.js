@@ -1837,6 +1837,7 @@ I18N.add('ko', {
     "Listening… (stops when you pause)": "듣는 중… (말을 멈추면 중지)",
     "Done. Listening for your answer…": "완료. 답변을 기다리는 중…",
     "Dictate can now be hands-free: say “Hey Remmin” to start, “Stop Remmin” to stop, and answer follow-up questions like “the top one” in a real conversation (toggle in AI settings → Dictate)": "이제 Dictate를 핸즈프리로 사용할 수 있습니다: “Hey Remmin”로 시작하고 “Stop Remmin”로 중지하며, “맨 위” 같은 후속 질문에 실제 대화로 답할 수 있습니다(AI 설정 → Dictate의 스위치)",
+    "Calendar: the red “now” line in the Week and Day view now moves every 5 minutes and whenever you open or focus the app (it used to stay where it was drawn until you clicked a day)": "캘린더: 주간 및 일간 보기의 빨간 “현재” 선이 이제 5분마다 그리고 앱을 열거나 포커스할 때마다 업데이트됩니다(이전에는 날을 클릭할 때까지 그대로였습니다)",
     "The tick you hear when clicking buttons is now an octave lower (half the frequency)": "버튼을 클릭할 때 나는 틱 소리가 한 옥타브 낮아졌습니다(주파수의 절반)",
     "Calendar: the Month / Week / Day buttons are now one joined row, like the Note + Calendar tabs above them": "캘린더: 월 / 주 / 일 버튼이 위쪽 노트 + 캘린더 탭처럼 하나로 연결된 줄로 바뀌었습니다",
     "Dictate: find notes by name and hear what is inside, open a note, add text to a note or change its title, and delete a note (Remmin asks which one when several notes fit)": "받아쓰기: 이름으로 노트를 찾고 내용을 읽어 주고, 노트를 열고, 노트에 텍스트를 추가하거나 제목을 바꾸고, 노트를 삭제합니다(여러 노트가 해당되면 어떤 것인지 묻습니다)",

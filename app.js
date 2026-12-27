@@ -10776,6 +10776,27 @@ RemminStore.ready.then(async () => {
         host.querySelector('.ct-scroll').scrollTop = scroll;
     }
 
+    // the red "now" line: move it in place instead of re-rendering the grid (a re-render would
+    // disturb a drag). Runs every 5 minutes, when the window becomes visible or gets focus
+    // (opening the app from the tray) — a render draws it fresh anyway.
+    function refreshNowLine() {
+        const host = $('calendarTime');
+        if (!host || host.hidden || state.prefs.activeTab !== 'calendar' || state.prefs.calendarMode === 'clock') return;
+        if (!ctWins.length || !host.querySelector('.ct-scroll')) return;
+        const now = new Date(), H = CT_HOUR;
+        host.querySelectorAll('.ct-col').forEach((col) => {
+            const w = ctWins.find((x) => x.key === col.dataset.date);
+            if (!w) return;
+            let line = col.querySelector('.ct-now');
+            if (!(now >= w.ws && now < w.we)) { if (line) line.remove(); return; }
+            if (!line) { line = document.createElement('div'); line.className = 'ct-now'; col.appendChild(line); }
+            line.style.top = `${(now - w.ws) / 3600000 * H}px`;
+        });
+    }
+    setInterval(() => { if (!document.hidden) refreshNowLine(); }, 5 * 60 * 1000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshNowLine(); });
+    window.addEventListener('focus', () => refreshNowLine());
+
     // the time at a point in a day column (rounded to 15 minutes); grab: px between the pointer and the top of what is dragged
     function ctTimeAt(col, clientY, grab = 0) {
         const w = ctWins.find((x) => x.key === col.dataset.date);
@@ -24239,6 +24260,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'Calendar: the red “now” line in the Week and Day view now moves every 5 minutes and whenever you open or focus the app (it used to stay where it was drawn until you clicked a day)',
         'Dictate can now be hands-free: say “Hey Remmin” to start, “Stop Remmin” to stop, and answer follow-up questions like “the top one” in a real conversation (toggle in AI settings → Dictate)',
         'Remmin now also runs as an Android app: install the APK from the GitHub release, and the app updates itself from new releases',
         'The tick you hear when clicking buttons is now an octave lower (half the frequency)',
@@ -24328,7 +24350,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Remmin 2.1.9: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Remmin 2.2.0: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)
@@ -28874,7 +28896,7 @@ RemminStore.ready.then(async () => {
     if (autoProviders().length) {
         setTimeout(() => syncAll(autoProviders(), { silent: true }), 400);
     }
-    window.Remmin = { exportData, importData,
+    window.Remmin = { exportData, importData, refreshNowLine,
         dictateWake: { wakeMatch, dictateOrdinalPick, wakeSupported, WAKE_PHRASES, STOP_PHRASES } }; // (smoke test hook)
 }, (err) => {
     // the notes are on this device, but the browser does not give them now: don't start with an empty app

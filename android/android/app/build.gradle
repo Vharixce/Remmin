@@ -21,11 +21,13 @@ if (remminVersionCode == null) {
 
 // Release signing reads the keystore from environment variables (CI secrets).
 // Without them the release build stays unsigned, so CI can fail with a clear message.
-def keystorePath = System.getenv('REMMIN_KEYSTORE_PATH')
-def keystorePassword = System.getenv('REMMIN_KEYSTORE_PASSWORD')
-def keyAlias = System.getenv('REMMIN_KEY_ALIAS')
-def keyPassword = System.getenv('REMMIN_KEY_PASSWORD')
-def hasReleaseSigning = keystorePath && keystorePassword && keyAlias && keyPassword
+// (ks* names: a local variable may not share its name with the signing DSL methods,
+// or Groovy calls the String itself — "No signature of method: String.call()")
+def ksPath = System.getenv('REMMIN_KEYSTORE_PATH')
+def ksPassword = System.getenv('REMMIN_KEYSTORE_PASSWORD')
+def ksAlias = System.getenv('REMMIN_KEY_ALIAS')
+def ksKeyPassword = System.getenv('REMMIN_KEY_PASSWORD')
+def hasReleaseSigning = ksPath && ksPassword && ksAlias && ksKeyPassword
 
 android {
     namespace = "app.remmin.android"
@@ -45,11 +47,11 @@ android {
     if (hasReleaseSigning) {
         signingConfigs {
             release {
-                storeFile file(keystorePath)
+                storeFile file(ksPath)
                 storeType 'PKCS12' // the keystore is a .p12 (see AGENT.md)
-                storePassword keystorePassword
-                keyAlias keyAlias
-                keyPassword keyPassword
+                storePassword ksPassword
+                keyAlias ksAlias
+                keyPassword ksKeyPassword
             }
         }
     }

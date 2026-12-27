@@ -14,9 +14,9 @@ def remminVersion = (project.findProperty('remminVersion') ?: System.getenv('REM
 def remminParts = remminVersion.tokenize('.')
 def remminVersionCode = (project.findProperty('remminVersionCode') ?: System.getenv('REMMIN_VERSION_CODE'))?.toString()?.toInteger()
 if (remminVersionCode == null) {
-    remminVersionCode = (remminParts.length > 0 ? remminParts[0].toInteger() : 1) * 10000 +
-            (remminParts.length > 1 ? remminParts[1].toInteger() : 0) * 100 +
-            (remminParts.length > 2 ? remminParts[2].toInteger() : 0)
+    remminVersionCode = (remminParts.size() > 0 ? remminParts[0].toInteger() : 1) * 10000 +
+            (remminParts.size() > 1 ? remminParts[1].toInteger() : 0) * 100 +
+            (remminParts.size() > 2 ? remminParts[2].toInteger() : 0)
 }
 
 // Release signing reads the keystore from environment variables (CI secrets).

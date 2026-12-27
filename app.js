@@ -1541,18 +1541,22 @@ RemminStore.ready.then(async () => {
 
     /* ---- search in the Explorer ---- */
     const fold = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    // the text inside a note: the note itself and its windows (a private note keeps its content to itself)
+    function noteContentParts(note) {
+        if (note.private) return [];
+        const parts = [];
+        // the windows that are shown keep their content in the note; the others in their data
+        [note, ...(Array.isArray(note.wins) ? note.wins.map((w) => (w && w.data) || {}) : [])].forEach((v) => {
+            parts.push(v.content);
+            if (v.project) (v.project.columns || []).forEach((c) => (c.cards || []).forEach((k) => parts.push(k.text)));
+            if (v.collage) (v.collage.items || []).forEach((it) => parts.push(it.title, it.html && htmlToText(it.html)));
+        });
+        if (Array.isArray(note.wins)) note.wins.forEach((w) => w && parts.push(w.name));
+        return parts.filter((p) => typeof p === 'string' && p.trim());
+    }
     function noteMatches(note, words) {
         // private notes: only their title is searched
-        const parts = [note.title];
-        if (!note.private) {
-            // the windows that are shown keep their content in the note; the others in their data
-            [note, ...(Array.isArray(note.wins) ? note.wins.map((w) => (w && w.data) || {}) : [])].forEach((v) => {
-                parts.push(v.content);
-                if (v.project) (v.project.columns || []).forEach((c) => (c.cards || []).forEach((k) => parts.push(k.text)));
-                if (v.collage) (v.collage.items || []).forEach((it) => parts.push(it.title, it.html && htmlToText(it.html)));
-            });
-            if (Array.isArray(note.wins)) note.wins.forEach((w) => w && parts.push(w.name));
-        }
+        const parts = [note.title, ...noteContentParts(note)];
         const folder = state.folders.find((f) => f.id === note.folderId);
         if (folder) parts.push(folder.name);
         const hay = fold(parts.join(' \n '));
@@ -2265,12 +2269,13 @@ RemminStore.ready.then(async () => {
         };
     }
 
-    async function deleteNote(id = state.currentNoteId) {
+    async function deleteNote(id = state.currentNoteId, opts = {}) {
         flushEditor();
         const note = noteById(id);
-        if (!note) return;
-        const ok = await askConfirm('Delete note', `Delete "${note.title.trim() || 'Untitled'}"? This cannot be undone.`, 'Delete');
-        if (!ok || !noteById(id)) return;
+        if (!note) return null;
+        // Dictate deletes without this dialog: the spoken command is the confirmation, and only a single clear title match is deleted
+        const ok = opts.skipConfirm ? true : await askConfirm('Delete note', `Delete "${note.title.trim() || 'Untitled'}"? This cannot be undone.`, 'Delete');
+        if (!ok || !noteById(id)) return null;
         state.notes = state.notes.filter((n) => n.id !== note.id);
         state.deleted.notes[note.id] = new Date().toISOString();
         addToTrash(note);
@@ -2285,6 +2290,7 @@ RemminStore.ready.then(async () => {
         renderTree();
         if (state.prefs.activeTab === 'calendar') renderCalendar();
         toast('Note moved to trash', { label: 'Undo', onClick: () => restoreFromTrash(note.id) });
+        return note;
     }
 
     /* ---------------- trash ---------------- */
@@ -24233,6 +24239,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'Dictate: find notes by name and hear what is inside, open a note, add text to a note or change its title, and delete a note (Remmin asks which one when several notes fit)',
         'Settings → Preferences: Grey is now the standard colour theme; purple and the other colours stay available',
         'Desktop app: "Start Remmin automatically when Windows starts" in Settings → Preferences, and a new version shows as a small message next to the logo with a Download and restart button (no more popup)',
         'New Remmin logo: a teal circle with a white feather, on the tab, at the top of the Explorer and as the Windows icon',
@@ -24317,7 +24324,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Remmin 2.1.4: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Remmin 2.1.5: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)
@@ -24643,7 +24650,7 @@ RemminStore.ready.then(async () => {
     }
 
     /* ---- listening ---- */
-    const dict = { recorder: null, stream: null, chunks: [], startedAt: 0, timer: null, ctx: null, analyser: null, raf: 0, busy: false, cancelled: false, abort: null };
+    const dict = { recorder: null, stream: null, chunks: [], startedAt: 0, timer: null, ctx: null, analyser: null, raf: 0, busy: false, cancelled: false, abort: null, pending: null };
     function setDictateStatus(text, mode) { // mode: idle | recording | busy
         $('dictateStatus').textContent = text;
         const b = $('dictateRecBtn');
@@ -24751,6 +24758,7 @@ RemminStore.ready.then(async () => {
         stopDictateSpeech();
         stopDictate(true);
         if (dict.abort) dict.abort.abort();
+        dict.pending = null;
         $('dictateModal').classList.remove('active');
     }
     $('dictateBtn').addEventListener('click', openDictate);
@@ -25728,9 +25736,18 @@ RemminStore.ready.then(async () => {
             '1. {"type":"plan","title":string,"text":string|null,"date":"YYYY-MM-DD","time":"HH:MM"|null,"endTime":"HH:MM"|null,"durationMinutes":number|null,"alarm":boolean,"folder":string|null,"past":boolean}',
             '   A note in the calendar: for anything with a day or time (appointments, reminders, deadlines, birthdays). "alarm": true when the user asks to be reminded, woken or alerted.',
             '2. {"type":"note","title":string,"text":string|null,"folder":string|null}',
-            '   A note in the Explorer only, without a date: when the user just wants to write something down, or says it should not go in the calendar.',
+            '   A note in the Explorer only, without a date: when the user just wants to write something down, or says it should not go in the calendar. Write the "text" yourself when the user asks for content ("make a note with a packing list for the camping"), otherwise take it from what the user dictated.',
             '3. {"type":"agenda","from":"YYYY-MM-DD","to":"YYYY-MM-DD"}',
             '   The user asks what is planned. One day: from = to. "This week" = Monday to Sunday. At most 31 days.',
+            '4. {"type":"find","query":string}',
+            '   The user wants to find one or more notes, or asks what is in a note ("what is in my shopping list?", "find my notes about tennis"). "query": the words the user used to describe the note, in their own language, as short as possible.',
+            '5. {"type":"open","query":string}',
+            '   The user wants to open an existing note. "query": (a part of) the title the user said.',
+            '6. {"type":"edit","query":string,"title":string|null,"text":string|null}',
+            '   The user wants to change an existing note: a new "title", and/or "text" to ADD at the end of the note ("add milk to my shopping list"). "query": (a part of) the title of the note. Null when the user did not ask for that change.',
+            '7. {"type":"delete","query":string}',
+            '   The user clearly asks to delete, remove or throw away an existing note. "query": (a part of) the title the user said.',
+            'For "find", "open", "edit" and "delete" the app looks up the note itself with the "query": repeat the words the user used, do not invent an exact title. When several notes fit, the app asks which one.',
             'Rules: "title" is short (at most about 8 words), in the language the user spoke, starting with a capital; longer details, lists and dictated text go in "text".',
             '"folder" is exactly one of the folder names above when the user names a folder (match loosely), otherwise null. Times are 24-hour.',
             'Several requests in one command give several actions. If the command is unclear or asks for something else, give "actions": [] and say so in "reply".',
@@ -25845,22 +25862,25 @@ RemminStore.ready.then(async () => {
             ? `LANGUAGE: answer only in ${name} ("${lang}"), the language of the question. Also translate the day and month names of the entries (they are in English) into ${name}.`
             : 'LANGUAGE: answer in exactly the language of the user\'s question. The entries and these instructions are in English: translate day and month names into the language of the question.';
     }
-    async function dictateAnswer(svc, question, agenda, lang) {
-        const data = await dictateWithModels(svc, 'chat', svc.chatModels, (model) => dictateFetch(svc, '/chat/completions', {
+    async function dictateAnswer(svc, question, data, lang) {
+        const lines = [
+            'You are the voice of the notes and calendar app "Remmin". Answer the user\'s question using ONLY the information below.',
+            `TODAY is ${dictateToday()}.`,
+            'It is read aloud and shown as text: plain sentences, no markdown, no lists with dashes, short (at most about 4 sentences; with many entries, mention the most important and say how many there are).',
+            'Say days the natural way ("on Friday", "tomorrow"), times as they are written (14:00).'
+        ];
+        if (data.agenda) lines.push('AGENDA: what is planned, per day. A "memo" is a small reminder without a fixed time. If nothing is planned, say so kindly.');
+        if (data.notes) lines.push('NOTES: notes the user asked about; "text" is the content of the note. Tell what is in them when the user asks. A note titled "(a private note)" is private: say that it is private and do not invent content for it.');
+        lines.push(dictateLangRule(lang));
+        lines.push(`Information (JSON): ${JSON.stringify(data)}`);
+        const res = await dictateWithModels(svc, 'chat', svc.chatModels, (model) => dictateFetch(svc, '/chat/completions', {
             model,
             messages: [
-                { role: 'system', content: [
-                    'You are the voice of the notes and calendar app "Remmin". Answer the user\'s question about their agenda, using ONLY the entries below.',
-                    `TODAY is ${dictateToday()}.`,
-                    'It is read aloud and shown as text: plain sentences, no markdown, no lists with dashes, short (at most about 4 sentences; with many entries, mention the most important and say how many there are).',
-                    'Say days the natural way ("on Friday", "tomorrow"), times as they are written (14:00). A "memo" is a small reminder without a fixed time. If nothing is planned, say so kindly.',
-                    dictateLangRule(lang),
-                    `Entries (JSON): ${JSON.stringify(agenda)}`
-                ].join('\n') },
+                { role: 'system', content: lines.join('\n') },
                 { role: 'user', content: question }
             ]
         }));
-        const raw = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+        const raw = res && res.choices && res.choices[0] && res.choices[0].message && res.choices[0].message.content;
         return (Array.isArray(raw) ? raw.map((p) => (p && p.text) || '').join('') : String(raw || '')).replace(/[*_#`]/g, '').trim().slice(0, 1500);
     }
     function dictateAgendaHtml(a) {
@@ -25883,21 +25903,130 @@ RemminStore.ready.then(async () => {
         if (!out.length) out.push(`<div class="dictate-sub">Nothing planned from ${escapeHtml(dictateDay(from))} to ${escapeHtml(dictateDay(to))}</div>`);
         return `<div class="dictate-agenda-box"><div class="dictate-agenda-count">📅 ${total} note${total === 1 ? '' : 's'} planned</div>${out.join('')}</div>`;
     }
-    function dictateCarryOut(out) {
+    /* ---- looking notes up: find / open / edit / delete ---- */
+    const dictateWords = (q) => fold(String(q || '')).split(/\s+/).filter(Boolean);
+    // notes whose title contains all the words (private notes too: only their title is looked at)
+    function dictateTitleMatches(query) {
+        const words = dictateWords(query);
+        if (!words.length) return [];
+        return sortedNotes(state.notes.filter((n) => words.every((w) => fold(n.title).includes(w))));
+    }
+    // what a "find" looks for: title and content, like the search in the Explorer
+    function dictateFindNotes(query) {
+        const words = dictateWords(query);
+        if (!words.length) return [];
+        return sortedNotes(state.notes.filter((n) => noteMatches(n, words))).slice(0, 8);
+    }
+    // one clear note for open/edit/delete: an exact title wins, otherwise there must be exactly one match
+    function dictateOneNote(query) {
+        const matches = dictateTitleMatches(query);
+        if (!matches.length) return { note: null, matches };
+        const want = fold(String(query || '').trim());
+        const exact = matches.filter((n) => fold(n.title.trim()) === want);
+        if (exact.length === 1) return { note: exact[0], matches };
+        return matches.length === 1 ? { note: matches[0], matches } : { note: null, matches };
+    }
+    const dictateTitle = (n) => (n.title.trim() || 'Untitled').replace(/^📝\s*/, '').slice(0, 120);
+    const dictateNoMatch = (query) => I18N.tr(`No note found for "${String(query || '').trim()}"`);
+    // the notes a "find" found: clickable, like the agenda list
+    function dictateFoundHtml(found, query) {
+        if (!found.length) return `<div class="dictate-error">⚠️ ${escapeHtml(dictateNoMatch(query))}</div>`;
+        return `<div class="dictate-agenda-box"><div class="dictate-agenda-count">🔍 ${escapeHtml(I18N.tr(`${found.length} note${found.length === 1 ? '' : 's'} found`))}</div>` +
+            found.map((n) => `<button type="button" class="dictate-agenda" data-note-id="${n.id}">` +
+                `<span class="dictate-agenda-time">📄</span> ${escapeHtml(markTitle(n, n.title) || 'Untitled')}</button>`).join('') + '</div>';
+    }
+    // no clear note: nothing found, or "which one?" — clicking a candidate carries out the pending action on it
+    function dictateWhichHtml(matches, query) {
+        if (!matches.length) return `<div class="dictate-error">⚠️ ${escapeHtml(dictateNoMatch(query))}</div>`;
+        return `<div class="dictate-agenda-box"><div class="dictate-agenda-count">${escapeHtml(I18N.tr('Which note do you mean?'))}</div>` +
+            matches.slice(0, 8).map((n) => `<button type="button" class="dictate-agenda" data-dictate-pick="${n.id}">` +
+                `<span class="dictate-agenda-time">📄</span> ${escapeHtml(markTitle(n, n.title) || 'Untitled')}</button>`).join('') + '</div>';
+    }
+    // what is in the found notes, for the AI to answer from (private notes hidden, like the agenda)
+    function dictateFoundData(notes) {
+        let budget = 12000;
+        return notes.map((n) => {
+            const text = noteContentParts(n).join('\n').slice(0, Math.max(0, Math.min(2500, budget)));
+            budget -= text.length;
+            return { title: n.private ? '(a private note)' : dictateTitle(n), ...(text ? { text } : {}) };
+        });
+    }
+    // carry out "open" / "edit" / "delete" on the one note that is clearly meant.
+    // say: an app-side message that replaces the AI's reply (the AI cannot know whether the note was found)
+    async function dictateLookupDo(a, note) {
+        const title = dictateTitle(note);
+        if (a.type === 'open') {
+            const say = I18N.tr(`Opened "${title}"`);
+            return { openId: note.id, say, html: `<div class="dictate-item"><span class="dictate-icon">📄</span>` +
+                `<div class="dictate-main"><div class="dictate-title">${escapeHtml(markTitle(note, note.title) || 'Untitled')}</div><div class="dictate-sub">${escapeHtml(say)}</div></div></div>` };
+        }
+        if (note.private) {
+            const say = I18N.tr(`"${title}" is private: change or delete it in the app itself`);
+            return { say, html: `<div class="dictate-error">⚠️ ${escapeHtml(say)}</div>` };
+        }
+        if (a.type === 'delete') {
+            const gone = await deleteNote(note.id, { skipConfirm: true });
+            if (!gone) { const say = dictateNoMatch(a.query); return { say, html: `<div class="dictate-error">⚠️ ${escapeHtml(say)}</div>` }; }
+            return { changed: true, html: `<div class="dictate-item"><span class="dictate-icon">🗑</span>` +
+                `<div class="dictate-main"><div class="dictate-title">${escapeHtml(title)}</div><div class="dictate-sub">${escapeHtml(I18N.tr('Note moved to trash'))}</div></div></div>` };
+        }
+        // edit: a new title, and/or text added at the end of the note
+        if (state.currentNoteId === note.id) flushEditor();
+        const newTitle = typeof a.title === 'string' ? a.title.replace(/\s+/g, ' ').trim().slice(0, 200) : '';
+        const addText = typeof a.text === 'string' ? a.text.trim().slice(0, 20000) : '';
+        if (!newTitle && !addText) {
+            const say = I18N.tr('Nothing to do was understood: try again');
+            return { say, html: `<div class="dictate-error">⚠️ ${escapeHtml(say)}</div>` };
+        }
+        if (newTitle) note.title = newTitle;
+        if (addText) {
+            note.content = note.content ? `${note.content.replace(/\s+$/, '')}\n${addText}` : addText;
+            note.html = textToHtml(note.content);
+        }
+        note.modifiedAt = new Date().toISOString();
+        if (state.currentNoteId === note.id) renderEditor();
+        return { changed: true, html: `<div class="dictate-item"><span class="dictate-icon">✏️</span>` +
+            `<div class="dictate-main"><div class="dictate-title">${escapeHtml(markTitle(note, note.title) || 'Untitled')}</div><div class="dictate-sub">${escapeHtml(I18N.tr('Updated'))}</div></div>` +
+            `<button class="btn dictate-open" type="button" data-note-id="${note.id}">Open</button></div>` };
+    }
+    async function dictateCarryOut(out) {
         const actions = Array.isArray(out && out.actions) ? out.actions.slice(0, 12) : [];
         const reply = out && typeof out.reply === 'string' ? out.reply.trim().slice(0, 400) : '';
         const parts = [];
-        let changed = false, firstDay = null;
-        actions.forEach((a) => {
-            if (!a || typeof a !== 'object') return;
+        let changed = false, firstDay = null, say = '', openId = null;
+        const agendas = [], found = [];
+        const tell = (msg) => { if (!say) say = msg; }; // the first app-side message replaces the AI's reply
+        for (const a of actions) {
+            if (!a || typeof a !== 'object') continue;
             if (a.type === 'plan' || a.type === 'note') {
                 const r = dictateCreate(a, a.type === 'plan');
-                if (r.error) { parts.push(`<div class="dictate-error">⚠️ ${escapeHtml(r.error)}</div>`); return; }
+                if (r.error) { parts.push(`<div class="dictate-error">⚠️ ${escapeHtml(r.error)}</div>`); continue; }
                 changed = true;
                 if (r.when && !firstDay) firstDay = r.when;
                 parts.push(dictateCreatedHtml(r));
-            } else if (a.type === 'agenda') parts.push(dictateAgendaHtml(a));
-        });
+            } else if (a.type === 'agenda') {
+                agendas.push(a);
+                parts.push(dictateAgendaHtml(a));
+            } else if (a.type === 'find') {
+                const matches = dictateFindNotes(a.query);
+                if (matches.length) found.push(...matches);
+                else tell(dictateNoMatch(a.query));
+                parts.push(dictateFoundHtml(matches, a.query));
+            } else if (a.type === 'open' || a.type === 'edit' || a.type === 'delete') {
+                const { note, matches } = dictateOneNote(a.query);
+                if (!note) {
+                    if (matches.length > 1) { if (!dict.pending) dict.pending = { a }; tell(I18N.tr('Which note do you mean?')); }
+                    else tell(dictateNoMatch(a.query));
+                    parts.push(dictateWhichHtml(matches, a.query));
+                    continue;
+                }
+                const r = await dictateLookupDo(a, note);
+                parts.push(r.html);
+                if (r.say) tell(r.say);
+                if (r.changed) changed = true;
+                if (r.openId) openId = r.openId;
+            }
+        }
         if (changed) {
             saveNotes();
             renderTree();
@@ -25907,9 +26036,8 @@ RemminStore.ready.then(async () => {
             }
             if (state.prefs.activeTab === 'calendar') renderCalendar();
         }
-        const agendas = actions.filter((a) => a && a.type === 'agenda');
         const lang = out && typeof out.lang === 'string' && /^[a-z]{2,3}(?:-[a-z]{2})?$/i.test(out.lang.trim()) ? out.lang.trim().toLowerCase() : '';
-        return { reply, agendas, lang, parts: parts.join('') };
+        return { reply, say, agendas, found, openId, lang, parts: parts.join('') };
     }
     // the answer (shown big, and read aloud) and below it what was done / found
     function dictateShow(reply, parts, lang) {
@@ -25924,6 +26052,7 @@ RemminStore.ready.then(async () => {
         const svc = dictateService();
         if (!svc) { closeDictate(); openDictate(); return; }
         dict.busy = true;
+        dict.pending = null; // a "which one?" from an earlier command no longer applies
         const abort = new AbortController();
         dict.abort = abort;
         $('dictateExamples').hidden = true;
@@ -25945,25 +26074,29 @@ RemminStore.ready.then(async () => {
             stage = 'chat';
             const out = await dictateInterpret(svc, text);
             if (abort.signal.aborted) return;
-            const done = dictateCarryOut(out);
-            let reply = done.reply;
-            if (done.agendas.length) {
-                // a question about the agenda: the list shows right away, the AI's answer follows
-                dictateShow(reply, done.parts, done.lang);
-                setDictateStatus('Looking at your agenda…', 'busy');
+            const done = await dictateCarryOut(out);
+            let reply = done.say || done.reply;
+            let replyLang = done.say ? '' : done.lang; // an app-side message is in the language of the app
+            if (done.agendas.length || done.found.length) {
+                // a question about the agenda or about notes: the list shows right away, the AI's answer follows
+                dictateShow(reply, done.parts, replyLang);
+                setDictateStatus(done.found.length && !done.agendas.length ? 'Looking at your notes…' : 'Looking at your agenda…', 'busy');
                 try {
-                    const agenda = done.agendas.flatMap(dictateAgendaData);
-                    const answer = await dictateAnswer(svc, text, agenda, done.lang);
+                    const data = {};
+                    if (done.agendas.length) data.agenda = done.agendas.flatMap(dictateAgendaData);
+                    if (done.found.length) data.notes = dictateFoundData(done.found);
+                    const answer = await dictateAnswer(svc, text, data, done.lang);
                     if (abort.signal.aborted) return;
-                    if (answer) reply = answer;
+                    if (answer) { reply = answer; replyLang = done.lang; }
                 } catch (err) {
                     if (abort.signal.aborted || (err && err.name === 'AbortError')) return;
                     /* keep the first reply and the list */
                 }
             }
-            dictateShow(reply, done.parts, done.lang);
+            dictateShow(reply, done.parts, replyLang);
             setDictateStatus('Done. Press ● for another command', 'idle');
-            if (reply && audio) speakDictate(reply, done.lang); // spoken command: spoken answer (typed: press 🔊)
+            if (reply && audio) speakDictate(reply, replyLang); // spoken command: spoken answer (typed: press 🔊)
+            if (done.openId && noteById(done.openId)) { setTab('note'); selectNote(done.openId); } // "open": the note opens behind this panel
         } catch (err) {
             if (abort.signal.aborted || (err && err.name === 'AbortError')) return;
             let msg = (err && err.message) || 'Something went wrong';
@@ -25988,6 +26121,20 @@ RemminStore.ready.then(async () => {
             if (dictSpeech.on) { stopDictateSpeech(); return; }
             primeDictateAudio();
             speakDictate(host.dataset.reply || '', host.dataset.lang || '', { report: true });
+            return;
+        }
+        const pick = e.target.closest('[data-dictate-pick]');
+        if (pick) {
+            // "which one?": the click chooses the note for the pending open / edit / delete
+            const pending = dict.pending, note = noteById(pick.dataset.dictatePick);
+            dict.pending = null;
+            if (!pending || !note) return;
+            (async () => {
+                const r = await dictateLookupDo(pending.a, note);
+                if (r.changed) { saveNotes(); renderTree(); if (state.prefs.activeTab === 'calendar') renderCalendar(); }
+                dictateShow(r.say || '', r.html, '');
+                if (r.openId && noteById(r.openId)) { closeDictate(); setTab('note'); selectNote(r.openId); }
+            })().catch(() => {});
             return;
         }
         const b = e.target.closest('[data-note-id]');

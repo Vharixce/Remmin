@@ -86,6 +86,13 @@ Plain HTML/CSS/JS — no build step, no npm. Open `index.html` to run.
   is styled with the app's panel colours and the same 8 px `var(--border)` scrollbar as the rest
   of the app; other browsers keep the native popup and ignore those rules.
 - **Dictate**: voice commands → STT → chat model → JSON actions. Providers: OpenAI / Mistral.
+  Actions: `plan` (calendar note), `note` (Explorer note; the AI writes the content when asked),
+  `agenda` (what is planned), `find` (search notes by title/content; a second AI call tells what
+  is inside), `open`, `edit` (new title and/or text appended at the end) and `delete` (to trash,
+  with Undo). The app matches the `query` of `find`/`open`/`edit`/`delete` against the notes
+  itself (note titles are never put in the prompt); `open`/`edit`/`delete` only act on one clear
+  title match — with several matches the user picks a candidate in the result list
+  (`dict.pending`). Private notes are never read to the AI (hidden like in the agenda data).
 - The old local Piper runtime and voice picker are removed. On startup, app.js deletes only the
   legacy Piper preference and OPFS voice models; notes and other settings are not touched.
 

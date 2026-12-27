@@ -1,0 +1,89 @@
+apply plugin: 'com.android.application'
+
+def androidxAppCompatVersion = rootProject.ext.androidxAppCompatVersion
+def androidxCoordinatorLayoutVersion = rootProject.ext.androidxCoordinatorLayoutVersion
+def coreSplashScreenVersion = rootProject.ext.coreSplashScreenVersion
+def junitVersion = rootProject.ext.junitVersion
+def androidxJunitVersion = rootProject.ext.androidxJunitVersion
+def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
+
+// Release version comes from CI (-PremminVersion=2.1.8, matches desktop/package.json).
+// The version code must grow with every release: major*10000 + minor*100 + patch,
+// the same monotonic formula android/sync-web.js uses for window.REMMIN_VERSION_CODE.
+def remminVersion = (project.findProperty('remminVersion') ?: System.getenv('REMMIN_VERSION') ?: '1.0').toString()
+def remminParts = remminVersion.tokenize('.')
+def remminVersionCode = (project.findProperty('remminVersionCode') ?: System.getenv('REMMIN_VERSION_CODE'))?.toString()?.toInteger()
+if (remminVersionCode == null) {
+    remminVersionCode = (remminParts.length > 0 ? remminParts[0].toInteger() : 1) * 10000 +
+            (remminParts.length > 1 ? remminParts[1].toInteger() : 0) * 100 +
+            (remminParts.length > 2 ? remminParts[2].toInteger() : 0)
+}
+
+// Release signing reads the keystore from environment variables (CI secrets).
+// Without them the release build stays unsigned, so CI can fail with a clear message.
+def keystorePath = System.getenv('REMMIN_KEYSTORE_PATH')
+def keystorePassword = System.getenv('REMMIN_KEYSTORE_PASSWORD')
+def keyAlias = System.getenv('REMMIN_KEY_ALIAS')
+def keyPassword = System.getenv('REMMIN_KEY_PASSWORD')
+def hasReleaseSigning = keystorePath && keystorePassword && keyAlias && keyPassword
+
+android {
+    namespace = "app.remmin.android"
+    compileSdk = rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId "app.remmin.android"
+        minSdkVersion rootProject.ext.minSdkVersion
+        versionCode remminVersionCode
+        versionName remminVersion
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    if (hasReleaseSigning) {
+        signingConfigs {
+            release {
+                storeFile file(keystorePath)
+                storeType 'PKCS12' // the keystore is a .p12 (see AGENT.md)
+                storePassword keystorePassword
+                keyAlias keyAlias
+                keyPassword keyPassword
+            }
+        }
+    }
+    buildTypes {
+        release {
+            // minify stays off: ProGuard can strip Capacitor plugin classes that are
+            // only reached through reflection (the updater plugin among them)
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    testImplementation "junit:junit:$junitVersion"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+}
+
+apply from: 'capacitor.build.gradle'
+
+try {
+    def servicesJSON = file('google-services.json')
+    if (servicesJSON.text) {
+        apply plugin: 'com.google.gms.google-services'
+    }
+} catch(Exception e) {
+    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}

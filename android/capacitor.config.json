@@ -1,0 +1,11 @@
+{
+  "appId": "app.remmin.android",
+  "appName": "Remmin",
+  "webDir": "web",
+  "plugins": {
+    "CapacitorUpdater": {
+      "autoUpdate": false,
+      "statsUrl": ""
+    }
+  }
+}

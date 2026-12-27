@@ -24239,6 +24239,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'Remmin now also runs as an Android app: install the APK from the GitHub release, and the app updates itself from new releases',
         'The tick you hear when clicking buttons is now an octave lower (half the frequency)',
         'Calendar: the Month / Week / Day buttons are now one joined row, like the Note + Calendar tabs above them',
         'Dictate: find notes by name and hear what is inside, open a note, add text to a note or change its title, and delete a note (Remmin asks which one when several notes fit)',
@@ -24326,7 +24327,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Remmin 2.1.7: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Remmin 2.1.8: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)
@@ -24599,13 +24600,15 @@ RemminStore.ready.then(async () => {
         });
     }
 
-    /* ---- app updates (desktop app only) ----
+    /* ---- app updates (desktop and Android app only) ----
      * A new version shows as a small message at the top left, next to the logo, with a
-     * Download and restart button and an X — no popup dialogs. The updater in the Electron
-     * main process finds the version and does the download; the page only shows the message
-     * and forwards the button clicks. */
+     * Download and restart button and an X — no popup dialogs. The updater (the Electron
+     * main process, or the Android bridge in android-updater.js) finds the version and does
+     * the download; the page only shows the message and forwards the button clicks. */
     if ($('checkUpdatesBtn')) {
-        if (!window.remminDesktop || !window.remminDesktop.checkForUpdates) {
+        const updater = window.remminDesktop && window.remminDesktop.checkForUpdates ? window.remminDesktop
+            : window.remminAndroid && window.remminAndroid.checkForUpdates ? window.remminAndroid : null;
+        if (!updater) {
             const section = $('updateSection');
             if (section) section.hidden = true; // in the browser there is no updater
         } else {
@@ -24618,11 +24621,11 @@ RemminStore.ready.then(async () => {
                 downloadBtn.textContent = 'Download and restart';
                 badge.hidden = false;
             };
-            if (window.remminDesktop.onUpdateAvailable) {
-                window.remminDesktop.onUpdateAvailable((info) => showUpdateBadge(info && info.version));
+            if (updater.onUpdateAvailable) {
+                updater.onUpdateAvailable((info) => showUpdateBadge(info && info.version));
             }
-            if (window.remminDesktop.onUpdateError) {
-                window.remminDesktop.onUpdateError((info) => {
+            if (updater.onUpdateError) {
+                updater.onUpdateError((info) => {
                     toast(`Update failed: ${info && info.message ? info.message : 'unknown error'}`);
                     if (!badge.hidden) showUpdateBadge(); // back to the available state, so it can be retried
                 });
@@ -24630,7 +24633,7 @@ RemminStore.ready.then(async () => {
             downloadBtn.addEventListener('click', () => {
                 downloadBtn.disabled = true;
                 downloadBtn.textContent = 'Downloading…';
-                window.remminDesktop.downloadUpdate();
+                updater.downloadUpdate();
             });
             $('updateDismissBtn').addEventListener('click', () => { badge.hidden = true; });
             $('checkUpdatesBtn').addEventListener('click', async () => {
@@ -24638,7 +24641,7 @@ RemminStore.ready.then(async () => {
                 btn.disabled = true;
                 status.textContent = 'Checking…';
                 try {
-                    const r = await window.remminDesktop.checkForUpdates();
+                    const r = await updater.checkForUpdates();
                     if (r.dev) { status.textContent = 'Only in the installed app'; toast('Update checks only work in the installed desktop app'); }
                     else if (r.error) { status.textContent = 'Check failed'; toast(`Update check failed: ${r.error}`); }
                     else if (r.available) { status.textContent = `Remmin ${r.current} — version ${r.version} available`; showUpdateBadge(r.version); toast(`Remmin ${r.version} is available: use the message at the top left`); }

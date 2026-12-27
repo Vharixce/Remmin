@@ -42,10 +42,46 @@ Plain HTML/CSS/JS — no build step, no npm. Open `index.html` to run.
 - `.github/workflows/release.yml` — GitHub Actions: on every push to `main`, if the version in
   `desktop/package.json` has no GitHub release yet, build the NSIS setup and the portable zip
   (windows-latest runner, `npm ci`, `electron-builder --win nsis dir`, `make-portable.ps1`) and
-  publish both with `gh release create` (automatic `GITHUB_TOKEN`, no secrets). Pushes without a
-  version bump only run the quick existence check, no build. Settings → Preferences has a
-  **Check for updates** button (`remmin-check-updates` IPC via `desktop/preload.js`), hidden in
-  the browser where no updater exists.
+  publish both with `gh release create` (automatic `GITHUB_TOKEN`, no secrets). A second `android`
+  job (`needs: release`, ubuntu-latest, node 24, temurin 21) then runs `android/sync-web.js` +
+  `npx cap sync android`, zips `android/web/` as `Remmin-web-<version>.zip`, builds the signed
+  APK with `gradlew assembleRelease -PremminVersion=<version>` and uploads both to the same
+  release with `gh release upload`. It needs four repo secrets: `REMMIN_KEYSTORE` (base64 of the
+  .p12), `REMMIN_KEYSTORE_PASSWORD`, `REMMIN_KEY_ALIAS`, `REMMIN_KEY_PASSWORD`; without them the
+  job fails with a clear message. Pushes without a version bump only run the quick existence
+  check, no build. Settings → Preferences has a **Check for updates** button
+  (`remmin-check-updates` IPC via `desktop/preload.js`), hidden in the browser where no updater
+  exists.
+- `android/` — the Capacitor Android shell (APK). Layout: `android/` is the Capacitor root
+  (`package.json` pins @capacitor/core|cli|android 9.2.1 + @capgo/capacitor-updater 9.1.9,
+  `capacitor.config.json` appId `app.remmin.android`, webDir `web`, plugin config
+  `autoUpdate: false` + `statsUrl: ""` = fully manual mode, no Capgo cloud), `android/android/`
+  is the generated native Gradle project (commit it; minSdk 26, compileSdk/targetSdk 37,
+  AGP 9.4.1, Gradle 9.8.2), `android/web/` is the generated staging dir (gitignored, rebuilt by
+  `sync-web.js`), `android/node_modules/` is gitignored (CI uses `npm ci` with the committed
+  `package-lock.json`). `android/sync-web.js` stages the web files (same list as the desktop
+  build) into `android/web/`, adds `android-updater.js` + a generated `version.js`
+  (`window.REMMIN_VERSION` from `desktop/package.json`, `REMMIN_VERSION_CODE` =
+  major*10000+minor*100+patch, monotonic across the odometer rollover) and injects their script
+  tags into the STAGED index.html only. `android/android-updater.js` is the in-APK update
+  bridge: no-op outside Capacitor; calls `notifyAppReady()` first, then checks the public
+  GitHub releases API (startup + every 4 h) and exposes `window.remminAndroid` with the same
+  shape as the desktop's `window.remminDesktop` (app.js picks whichever bridge exists). A newer
+  release with a `Remmin-web-*.zip` asset is applied live via the Capgo plugin
+  (`download({url, version})` then `set({id})`, terminal reload); a release with only an APK
+  opens the APK download in the system browser. Requires **node >= 24** locally (Capacitor CLI 9);
+  on this machine use the portable node at `C:\tmp\node24\node-v24.24.0-win-x64`.
+  Signing: `android/android/app/build.gradle` reads `REMMIN_KEYSTORE_PATH/PASSWORD`,
+  `REMMIN_KEY_ALIAS`, `REMMIN_KEY_PASSWORD` from the environment (PKCS12 keystore, alias
+  `remmin`) and takes the version from `-PremminVersion` (versionCode = same monotonic formula).
+  The release keystore lives OUTSIDE the repo at `C:\Users\alexa\Documents\Remmin\remmin-release.p12`
+  (generated with Python `cryptography` because this machine has no keytool; instructions and
+  passwords in `ANDROID-SECRETS.txt` next to it). **Never lose this keystore: every future APK
+  must be signed with the same key or Android refuses the update install.** Launcher icons and
+  splash screens in `android/android/app/src/main/res/` are generated from the 256px frame of
+  `desktop/build/remmin-icon.ico`. The manifest declares RECORD_AUDIO + MODIFY_AUDIO_SETTINGS;
+  Capacitor's WebChromeClient asks the runtime mic permission itself the first time Dictate
+  uses getUserMedia (trusted origins only).
 - Update modes (`desktop/main.js` → `startUpdates()`): both modes report a new version to the
   renderer, which shows a small message directly under the sidebar logo (top left) with a
   **Download and restart** button and an X (dismisses until the next start) — no popup dialogs.

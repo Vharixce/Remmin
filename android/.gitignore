@@ -1,0 +1,9 @@
+# Capacitor project: dependencies and the staged web dir are generated locally/CI
+node_modules/
+web/
+
+# Never commit signing material
+*.p12
+*.jks
+*.keystore
+*.p12.base64.txt

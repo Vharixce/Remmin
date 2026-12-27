@@ -1,10 +1,19 @@
-name: Build and release Windows installer
+name: Build and release Remmin (Windows + Android)
 
 # Every push to main: when the version in desktop/package.json does not have a GitHub
-# release yet, build the Windows setup (NSIS) and the portable zip, and publish both.
+# release yet, build the Windows setup (NSIS) and the portable zip, and publish them.
 # The installed app updates via electron-updater (latest.yml); the portable app
 # (PORTABLE.txt next to the exe, no installer) self-updates from the portable zip.
-# No secrets to configure: Actions provides GITHUB_TOKEN itself (contents: write).
+# A second job then builds the signed Android APK plus the live-update web bundle
+# (Remmin-web-<version>.zip) and uploads both to the same release; the APK checks
+# GitHub releases itself and applies web bundles through @capgo/capacitor-updater.
+# The Android job skips only when this version's APK is already attached to the
+# release, so a re-run after a failed Android job still delivers the APK.
+# Windows needs no secrets (Actions provides GITHUB_TOKEN itself, contents: write).
+# Android needs four signing secrets: REMMIN_KEYSTORE (base64 of the .p12 keystore),
+# REMMIN_KEYSTORE_PASSWORD, REMMIN_KEY_ALIAS, REMMIN_KEY_PASSWORD. The job fails with
+# a clear message while they are missing. KEEP THE KEYSTORE SAFE: every future APK
+# update must be signed with the same key or Android refuses to install it.
 # Pushes that do not bump the version only run the quick existence check, no build.
 
 on:
@@ -22,6 +31,9 @@ concurrency:
 jobs:
   release:
     runs-on: windows-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      exists: ${{ steps.check.outputs.exists }}
     steps:
       - uses: actions/checkout@v4
 
@@ -78,3 +90,112 @@ jobs:
             --target "${{ github.sha }}" \
             --title "Remmin $VERSION" \
             --generate-notes
+
+  android:
+    needs: release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Skip only when THIS version's APK is already attached to the release — not merely
+      # when the release exists. That way a re-run after a failed Android job (for example
+      # while the signing secrets were still missing) still builds and uploads the APK.
+      - name: Check whether this version already has the APK
+        id: check
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="${{ needs.release.outputs.version }}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if gh release view "v$VERSION" --repo "${{ github.repository }}" --json assets \
+              --jq '.[].name' 2>/dev/null | grep -qx "Remmin-$VERSION.apk"; then
+            echo "apk=true" >> "$GITHUB_OUTPUT"
+            echo "Remmin-$VERSION.apk is already attached to release v$VERSION; nothing to build."
+          else
+            echo "apk=false" >> "$GITHUB_OUTPUT"
+            echo "No APK for v$VERSION yet; building."
+          fi
+
+      - uses: actions/setup-node@v4
+        if: steps.check.outputs.apk == 'false'
+        with:
+          node-version: 24 # @capacitor/cli 9 requires node >= 24
+
+      - uses: actions/setup-java@v4
+        if: steps.check.outputs.apk == 'false'
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install the Android SDK platform
+        if: steps.check.outputs.apk == 'false'
+        run: |
+          yes | sdkmanager --licenses > /dev/null
+          sdkmanager "platforms;android-37" "build-tools;37.0.0"
+
+      - name: Check the signing secrets
+        if: steps.check.outputs.apk == 'false'
+        env:
+          KEYSTORE: ${{ secrets.REMMIN_KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.REMMIN_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.REMMIN_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.REMMIN_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::Android signing secrets are missing. Add REMMIN_KEYSTORE (base64 of the .p12 keystore), REMMIN_KEYSTORE_PASSWORD, REMMIN_KEY_ALIAS and REMMIN_KEY_PASSWORD under Settings -> Secrets and variables -> Actions, then re-run this workflow. See AGENT.md for how the keystore was generated."
+            exit 1
+          fi
+
+      - name: Decode the release keystore
+        if: steps.check.outputs.apk == 'false'
+        env:
+          KEYSTORE: ${{ secrets.REMMIN_KEYSTORE }}
+        run: echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/remmin-release.p12"
+
+      - name: Install dependencies
+        if: steps.check.outputs.apk == 'false'
+        working-directory: android
+        run: npm ci
+
+      - name: Stage the web app and sync the native project
+        if: steps.check.outputs.apk == 'false'
+        working-directory: android
+        run: |
+          node sync-web.js
+          npx cap sync android
+
+      - name: Package the live-update web bundle
+        if: steps.check.outputs.apk == 'false'
+        working-directory: android
+        run: |
+          VERSION="${{ steps.check.outputs.version }}"
+          cd web
+          zip -r "../Remmin-web-$VERSION.zip" .
+
+      - name: Build the signed APK
+        if: steps.check.outputs.apk == 'false'
+        working-directory: android/android
+        env:
+          REMMIN_KEYSTORE_PASSWORD: ${{ secrets.REMMIN_KEYSTORE_PASSWORD }}
+          REMMIN_KEY_ALIAS: ${{ secrets.REMMIN_KEY_ALIAS }}
+          REMMIN_KEY_PASSWORD: ${{ secrets.REMMIN_KEY_PASSWORD }}
+        run: |
+          export REMMIN_KEYSTORE_PATH="$RUNNER_TEMP/remmin-release.p12"
+          VERSION="${{ steps.check.outputs.version }}"
+          sh ./gradlew assembleRelease -PremminVersion="$VERSION"
+          cp app/build/outputs/apk/release/app-release.apk "../Remmin-$VERSION.apk"
+
+      - name: Upload the APK and web bundle to the release
+        if: steps.check.outputs.apk == 'false'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="${{ steps.check.outputs.version }}"
+          cd android
+          gh release upload "v$VERSION" \
+            "Remmin-$VERSION.apk" \
+            "Remmin-web-$VERSION.zip" \
+            --repo "${{ github.repository }}" \
+            --clobber

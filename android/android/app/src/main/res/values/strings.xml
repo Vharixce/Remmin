@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Remmin</string>
+    <string name="title_activity_main">Remmin</string>
+    <string name="package_name">app.remmin.android</string>
+    <string name="custom_url_scheme">app.remmin.android</string>
+</resources>

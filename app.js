@@ -24327,6 +24327,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'An unanswered alarm now rings for 1 minute 30 seconds — exactly two sound phases — and then snoozes itself for the snooze minutes set in the note',
         'Alarms now ring in cycles: the title said 6 times (or 30 s of sound), then 30 s of silence, repeating until you answer; fixed alarms that went quiet after a single beep',
         'Alarm settings show the permission status live, every alarm now also vibrates (can be turned off in Settings), and on the phone the broadcast strip stays visible in every Settings tab',
         'On the phone, the broadcast is now a clear readable card at the top of Settings instead of a tiny scrolling strip',
@@ -24430,7 +24431,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Update 2.2.13: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Update 2.2.14: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)
@@ -28031,7 +28032,7 @@ RemminStore.ready.then(async () => {
     // alarms, e.g. when the app was closed or after a sync, are skipped silently.
     const ALARM_GRACE_MS = 10 * 60000;
     const ALARM_MAX_SOUND_MS = 20000;            // the timer and "Test sound"
-    const ALARM_RING_MS = 5 * 60 * 1000;         // an alarm keeps cycling for 5 minutes; then, without Stop / Snooze, it snoozes by itself
+    const ALARM_RING_MS = 90 * 1000;             // an unanswered alarm cycles for 90 s — exactly two 30 s sound phases (30 s sound, 30 s silence, 30 s sound) — then it snoozes by itself
     const ALARM_SOUND_PHASE_MS = 30 * 1000;      // per cycle: the sound plays at most 30 s …
     const ALARM_SILENCE_MS = 30 * 1000;          // … then 30 s of silence, and the cycle repeats
     const ALARM_TTS_TIMES = 6;                   // per cycle with text to speech: the title said about 6 times
@@ -28421,7 +28422,7 @@ RemminStore.ready.then(async () => {
         const runtimeNow = (readJSON(STORAGE.alarms, {}) || {})[note.id];
         const snoozesLeft = ALARM_MAX_SNOOZES - ((runtimeNow && runtimeNow.dueTime === dueTime && runtimeNow.snoozes) || 0);
         snoozeBox.append(` (${snoozesLeft} left)`);
-        snoozeBox.title = `You can snooze ${ALARM_MAX_SNOOZES} times; after that comes the Final Alarm. Without Stop or Snooze it snoozes by itself after five minutes`;
+        snoozeBox.title = `You can snooze ${ALARM_MAX_SNOOZES} times; after that comes the Final Alarm. Without Stop or Snooze it snoozes by itself after a minute and a half`;
         const runtimeFor = () => {
             state.alarms = readJSON(STORAGE.alarms, {}) || {};
             const r = state.alarms[note.id];
@@ -28433,7 +28434,7 @@ RemminStore.ready.then(async () => {
             persistent: true,
             key: 'alarm-' + note.id,
             extra: final ? null : snoozeBox,
-            // × only hides it and silences this ring; without Stop / Snooze it still snoozes by itself after five minutes
+            // × only hides it and silences this ring; without Stop / Snooze it still snoozes by itself after a minute and a half
             onClose: stopAlarmSound,
             buttons: [
                 ...(final ? [] : [{

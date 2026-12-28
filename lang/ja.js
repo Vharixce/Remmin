@@ -1872,6 +1872,7 @@ I18N.add('ja', {
     "On the phone, the broadcast is now a clear readable card at the top of Settings instead of a tiny scrolling strip": "スマートフォンでは、ブロードキャストが小さなスクロール帯ではなく、設定の上部に見やすいカードとして表示されるようになりました",
     "Alarm settings show the permission status live, every alarm now also vibrates (can be turned off in Settings), and on the phone the broadcast strip stays visible in every Settings tab": "アラーム設定に権限の状態がリアルタイムで表示され、すべてのアラームが振動するようになりました（設定でオフにできます）。スマートフォンではブロードキャストの帯が各設定タブで常に表示されます",
     "Alarms now ring in cycles: the title said 6 times (or 30 s of sound), then 30 s of silence, repeating until you answer; fixed alarms that went quiet after a single beep": "アラームがサイクルで鳴るようになりました：タイトルを約6回読み上げ（または30秒の音）、その後30秒の無音を、応答するまで繰り返します。一度のピープ音で鳴りやむ問題も修正しました",
+    "An unanswered alarm now rings for 1 minute 30 seconds — exactly two sound phases — and then snoozes itself for the snooze minutes set in the note": "応答がないアラームは1分30秒（ちょうど2回の音声フェーズ）鳴り、その後ノートに設定されたスヌーズ分数だけ自動でスヌーズするようになりました",
     "The tick you hear when clicking buttons is now an octave lower (half the frequency)": "ボタンを押したときのティック音が 1 オクターブ低くなりました（周波数の半分）",
     "Calendar: the Month / Week / Day buttons are now one joined row, like the Note + Calendar tabs above them": "カレンダー：月 / 週 / 日ボタンが、上のノート＋カレンダータブと同じく、ひとつにつながった並びになりました",
     "Dictate: find notes by name and hear what is inside, open a note, add text to a note or change its title, and delete a note (Remmin asks which one when several notes fit)": "ディクテーション：名前でノートを検索して中身を読み上げ、ノートを開き、ノートにテキストを追加したりタイトルを変更したり、ノートを削除できます（複数該当する場合はどれか尋ねます）",

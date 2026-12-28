@@ -28,7 +28,7 @@ import androidx.core.app.NotificationCompat;
  * Rings an alarm while Remmin is not in front: alarm sound at full alarm volume, repeating
  * vibration, a wake lock, and a full-screen Stop / Snooze screen over the lock screen.
  * The sound alternates with 30 s of silence (30 s sound, 30 s silence, …) until it is answered;
- * after five minutes without an answer it snoozes by itself (at most 5 times, then it ends).
+ * after 90 seconds without an answer (two sound phases) it snoozes by itself (at most 5 times, then it ends).
  */
 public class AlarmService extends Service {
     public static final String ACTION_RING = "app.remmin.android.RING";
@@ -36,7 +36,7 @@ public class AlarmService extends Service {
     public static final String ACTION_SNOOZE = "app.remmin.android.SNOOZE";
     static final int NOTIFICATION_ID = 1001;
     static final String CHANNEL_ID = "remmin_alarms";
-    private static final long RING_MS = 5 * 60 * 1000; // ring window; then it snoozes by itself
+    private static final long RING_MS = 90 * 1000; // ring window: exactly two 30 s sound phases; then it snoozes by itself
     private static final long SOUND_PHASE_MS = 30 * 1000; // per cycle: 30 s of sound …
     private static final long SILENCE_MS = 30 * 1000;     // … then 30 s of silence, repeating
     private static final int MAX_SNOOZES = 5;

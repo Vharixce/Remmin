@@ -1872,6 +1872,7 @@ I18N.add('zh', {
     "On the phone, the broadcast is now a clear readable card at the top of Settings instead of a tiny scrolling strip": "在手机上，广播现在是设置顶部清晰易读的卡片，而不是细小的滚动条",
     "Alarm settings show the permission status live, every alarm now also vibrates (can be turned off in Settings), and on the phone the broadcast strip stays visible in every Settings tab": "闹钟设置现在实时显示权限状态，每个闹钟也会振动（可在设置中关闭），手机上广播滚动条在每个设置标签页中始终可见",
     "Alarms now ring in cycles: the title said 6 times (or 30 s of sound), then 30 s of silence, repeating until you answer; fixed alarms that went quiet after a single beep": "闹钟现在按周期响铃：标题朗读约6次（或30秒声音），然后静音30秒，直到您操作才重复；并修复了响一声后就安静的问题",
+    "An unanswered alarm now rings for 1 minute 30 seconds — exactly two sound phases — and then snoozes itself for the snooze minutes set in the note": "无人应答的闹钟现在响1分30秒——正好两个声音阶段——之后按笔记中设置的贪睡分钟数自动贪睡",
     "The tick you hear when clicking buttons is now an octave lower (half the frequency)": "点击按钮时的咔哒声现在低了一个八度（频率减半）",
     "Calendar: the Month / Week / Day buttons are now one joined row, like the Note + Calendar tabs above them": "日历：“月 / 周 / 日”按钮现在连成一排，与上方的“笔记 + 日历”标签页相同",
     "Dictate: find notes by name and hear what is inside, open a note, add text to a note or change its title, and delete a note (Remmin asks which one when several notes fit)": "口述：按名称查找笔记并朗读其中的内容，打开笔记，向笔记添加文本或更改其标题，以及删除笔记（有多篇符合时，Remmin 会询问是哪一篇）",

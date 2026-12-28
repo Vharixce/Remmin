@@ -1860,6 +1860,7 @@ I18N.add('zh', {
     "Android: alarms now also ring when the app is closed or the phone is locked (with sound and vibration), and a new Alarms tab in Settings shows what the phone needs": "Android：即使应用关闭或手机锁定，闹钟现在也会响铃（伴有声音和振动），设置中新增“闹钟”标签页，显示手机所需的权限",
     "Desktop: the always-listening wake word now works in the .exe as well — where the browser’s built-in recognizer is unavailable it uses the Dictate speech-to-text, but only when it hears a voice": "桌面端：常聆听唤醒词现在也可在 .exe 中使用 — 在浏览器内置识别不可用时，仅在检测到人声时使用 Dictate 的语音转文本",
     "Portable updates: the update helper no longer opens a PowerShell window, and the restarted Remmin runs fully detached, so closing a leftover window can no longer close Remmin": "便携版更新：更新助手不再打开 PowerShell 窗口，重启后的 Remmin 完全独立运行，因此关闭残留窗口不再会导致 Remmin 退出",
+    "Delete forever and Empty trash now erase a note’s files and pictures from the device immediately (previously they lingered until a later start)": "Delete forever 和 Empty trash 现在会立即从设备上擦除笔记的文件和图片（以前会残留到下次启动）",
     "The tick you hear when clicking buttons is now an octave lower (half the frequency)": "点击按钮时的咔哒声现在低了一个八度（频率减半）",
     "Calendar: the Month / Week / Day buttons are now one joined row, like the Note + Calendar tabs above them": "日历：“月 / 周 / 日”按钮现在连成一排，与上方的“笔记 + 日历”标签页相同",
     "Dictate: find notes by name and hear what is inside, open a note, add text to a note or change its title, and delete a note (Remmin asks which one when several notes fit)": "口述：按名称查找笔记并朗读其中的内容，打开笔记，向笔记添加文本或更改其标题，以及删除笔记（有多篇符合时，Remmin 会询问是哪一篇）",

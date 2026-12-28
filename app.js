@@ -2308,6 +2308,56 @@ RemminStore.ready.then(async () => {
     }
     // a note left the trash (restored or deleted forever): other devices should drop it as well
     function trashGone(id) { state.trashGone[id] = new Date().toISOString(); }
+
+    // Delete forever: wipe the leaving notes' files and pictures from this device right now,
+    // not at a later start. Only what no other note, trash entry or open mini-view still uses
+    // goes. The small sync tombstones (an id + a timestamp, no content) stay, so a sync cannot
+    // bring the note back.
+    function purgeForever(entries) {
+        const leaving = (entries || []).map((t) => t && t.note).filter(Boolean);
+        if (!leaving.length) return;
+        const allMedia = { ...state.mediaGone, ...state.media };
+        const stillMedia = pickMedia(allMedia, state.notes, state.trash); // (alarm sounds count too)
+        Object.keys(pickMedia(allMedia, leaving, [], [])).forEach((id) => {
+            if (stillMedia[id]) return; // another note still uses this file
+            delete state.media[id];
+            delete state.mediaGone[id];
+            delete state.mediaOrig[id];
+            RemminStore.del(`M/${id}`); // (del on a file key removes the content and its meta record)
+            RemminStore.del(`O/${id}`); // the original of a compressed file
+        });
+        const stillPics = picIdsIn([state.notes, state.trash, RemminStore.get(MINI_OPEN_KEY) || '']);
+        picIdsIn(leaving).forEach((id) => {
+            if (stillPics.has(id)) return; // another note still uses this picture
+            delete state.pics[id];
+            RemminStore.del(`P/${id}`);
+            const origKey = id.slice(1); // imgOrig is keyed by the hash without the p prefix
+            if (imgOrig[origKey]) { delete imgOrig[origKey]; RemminStore.del(`I/${origKey}`); }
+        });
+    }
+
+    // the trash's "Delete forever": out of the trash, and the files and pictures erased now
+    function deleteForever(id) {
+        const entry = state.trash.find((t) => t.note.id === id);
+        state.trash = state.trash.filter((t) => t.note.id !== id);
+        trashGone(id);
+        storeNotes(); // (drops the note's own record and its last saved text, so the media GC cannot keep its files)
+        purgeForever(entry ? [entry] : []);
+        saveTrash(true);
+        renderTrash();
+        try { const f = RemminStore.flush(); if (f && f.catch) f.catch(() => {}); } catch (_) {}
+    }
+
+    function emptyTrashForever() {
+        const entries = state.trash.slice();
+        state.trash.forEach((t) => trashGone(t.note.id));
+        state.trash = [];
+        storeNotes();
+        purgeForever(entries);
+        saveTrash(true);
+        renderTrash();
+        try { const f = RemminStore.flush(); if (f && f.catch) f.catch(() => {}); } catch (_) {}
+    }
     // one trash from two lists: newest delete per note; leaves out what was restored or deleted forever
     function mergeTrash(a, b, gone, liveIds) {
         const byId = new Map();
@@ -2402,10 +2452,7 @@ RemminStore.ready.then(async () => {
         if (forever) {
             const ok = await askConfirm('Delete forever', 'This note will be gone for good. Continue?', 'Delete');
             if (!ok) return;
-            state.trash = state.trash.filter((t) => t.note.id !== forever.dataset.noteId);
-            trashGone(forever.dataset.noteId);
-            saveTrash(true);
-            renderTrash();
+            deleteForever(forever.dataset.noteId);
             openModal('trashModal');
         }
     });
@@ -2413,10 +2460,7 @@ RemminStore.ready.then(async () => {
         if (!state.trash.length) return;
         const ok = await askConfirm('Empty trash', `Permanently delete ${state.trash.length} note(s)?`, 'Delete');
         if (!ok) { openModal('trashModal'); return; }
-        state.trash.forEach((t) => trashGone(t.note.id));
-        state.trash = [];
-        saveTrash(true);
-        renderTrash();
+        emptyTrashForever();
         openModal('trashModal');
     });
 
@@ -24262,6 +24306,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'Delete forever and Empty trash now erase a note’s files and pictures from the device immediately (previously they lingered until a later start)',
         'Portable updates: the update helper no longer opens a PowerShell window, and the restarted Remmin runs fully detached, so closing a leftover window can no longer close Remmin',
         'Desktop: the always-listening wake word now works in the .exe as well — where the browser’s built-in recognizer is unavailable it uses the Dictate speech-to-text, but only when it hears a voice',
         'Android: alarms now also ring when the app is closed or the phone is locked (with sound and vibration), and a new Alarms tab in Settings shows what the phone needs',
@@ -24356,7 +24401,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Remmin 2.2.4: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Remmin 2.2.5: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)
@@ -29277,7 +29322,11 @@ RemminStore.ready.then(async () => {
     }
     window.Remmin = { exportData, importData, refreshNowLine,
         dictateWake: { wakeMatch, wakeIntent, dictateOrdinalPick, wakeSupported, WAKE_PHRASES, STOP_PHRASES, pickWakeEngine, wakeSrUnavailable },
-        nativeAlarms: { upcomingAlarmRings, buildNativeRings, nativeAlarmSignature } }; // (smoke test hook)
+        nativeAlarms: { upcomingAlarmRings, buildNativeRings, nativeAlarmSignature },
+        purgeTest: { deleteForever, emptyTrashForever, peek: () => ({
+            trash: state.trash.map((t) => t.note.id), notes: state.notes.map((n) => n.id),
+            media: Object.keys(state.media), mediaGone: Object.keys(state.mediaGone),
+            pics: Object.keys(state.pics), mediaOrig: Object.keys(state.mediaOrig), imgOrig: Object.keys(imgOrig) }) } }; // (smoke test hook)
 }, (err) => {
     // the notes are on this device, but the browser does not give them now: don't start with an empty app
     console.error('IndexedDB does not open:', err);

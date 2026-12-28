@@ -1870,6 +1870,7 @@ I18N.add('zh', {
     "Remmin now starts with Windows by default so alarms keep firing after a reboot, and the background dots share the line’s colour (a touch lighter)": "Remmin 现在默认随 Windows 启动，重启后警报也能响起；背景圆点改为与线条相同的颜色（稍亮一些）",
     "Android updates fixed: the updater now sends the bundle checksum the plugin requires, and falls back to the full APK download if the live update fails": "修复了 Android 更新：更新程序现在会发送插件所需的 bundle 校验和，如果实时更新失败则回退到下载完整 APK",
     "On the phone, the broadcast is now a clear readable card at the top of Settings instead of a tiny scrolling strip": "在手机上，广播现在是设置顶部清晰易读的卡片，而不是细小的滚动条",
+    "Alarm settings show the permission status live, every alarm now also vibrates (can be turned off in Settings), and on the phone the broadcast strip stays visible in every Settings tab": "闹钟设置现在实时显示权限状态，每个闹钟也会振动（可在设置中关闭），手机上广播滚动条在每个设置标签页中始终可见",
     "The tick you hear when clicking buttons is now an octave lower (half the frequency)": "点击按钮时的咔哒声现在低了一个八度（频率减半）",
     "Calendar: the Month / Week / Day buttons are now one joined row, like the Note + Calendar tabs above them": "日历：“月 / 周 / 日”按钮现在连成一排，与上方的“笔记 + 日历”标签页相同",
     "Dictate: find notes by name and hear what is inside, open a note, add text to a note or change its title, and delete a note (Remmin asks which one when several notes fit)": "口述：按名称查找笔记并朗读其中的内容，打开笔记，向笔记添加文本或更改其标题，以及删除笔记（有多篇符合时，Remmin 会询问是哪一篇）",

@@ -1870,6 +1870,7 @@ I18N.add('ja', {
     "Remmin now starts with Windows by default so alarms keep firing after a reboot, and the background dots share the line’s colour (a touch lighter)": "Remmin はデフォルトで Windows と同時に起動するようになり、再起動後もアラームが鳴ります。背景の点は線の色（少し明るめ）になりました",
     "Android updates fixed: the updater now sends the bundle checksum the plugin requires, and falls back to the full APK download if the live update fails": "Android の更新を修正: アップデータがプラグインに必要なバンドルのチェックサムを送信するようになり、ライブ更新が失敗した場合は APK 全体のダウンロードにフォールバックします",
     "On the phone, the broadcast is now a clear readable card at the top of Settings instead of a tiny scrolling strip": "スマートフォンでは、ブロードキャストが小さなスクロール帯ではなく、設定の上部に見やすいカードとして表示されるようになりました",
+    "Alarm settings show the permission status live, every alarm now also vibrates (can be turned off in Settings), and on the phone the broadcast strip stays visible in every Settings tab": "アラーム設定に権限の状態がリアルタイムで表示され、すべてのアラームが振動するようになりました（設定でオフにできます）。スマートフォンではブロードキャストの帯が各設定タブで常に表示されます",
     "The tick you hear when clicking buttons is now an octave lower (half the frequency)": "ボタンを押したときのティック音が 1 オクターブ低くなりました（周波数の半分）",
     "Calendar: the Month / Week / Day buttons are now one joined row, like the Note + Calendar tabs above them": "カレンダー：月 / 週 / 日ボタンが、上のノート＋カレンダータブと同じく、ひとつにつながった並びになりました",
     "Dictate: find notes by name and hear what is inside, open a note, add text to a note or change its title, and delete a note (Remmin asks which one when several notes fit)": "ディクテーション：名前でノートを検索して中身を読み上げ、ノートを開き、ノートにテキストを追加したりタイトルを変更したり、ノートを削除できます（複数該当する場合はどれか尋ねます）",

@@ -12,9 +12,19 @@ public class AlarmStore {
     private static final String PREFS = "remmin_alarms";
     private static final String KEY_RINGS = "rings";
     private static final String KEY_HANDLED = "handled";
+    private static final String KEY_VIBRATE = "vibrate";
 
     private static SharedPreferences prefs(Context ctx) {
         return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    /** Whether alarms also vibrate (default on; the web app sends this preference in sync()). */
+    public static synchronized boolean vibrateEnabled(Context ctx) {
+        return prefs(ctx).getBoolean(KEY_VIBRATE, true);
+    }
+
+    public static synchronized void setVibrateEnabled(Context ctx, boolean on) {
+        prefs(ctx).edit().putBoolean(KEY_VIBRATE, on).apply();
     }
 
     public static synchronized List<AlarmRow> getRows(Context ctx) {

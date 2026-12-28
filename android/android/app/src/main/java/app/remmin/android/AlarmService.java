@@ -231,6 +231,7 @@ public class AlarmService extends Service {
 
     private void startVibration() {
         stopVibration();
+        if (!AlarmStore.vibrateEnabled(this)) return; // Settings → Alarms can turn vibration off
         try {
             long[] pattern = {0, 500, 250, 500, 250, 800};
             VibrationEffect effect = VibrationEffect.createWaveform(pattern, 1);

@@ -1870,6 +1870,7 @@ I18N.add('ko', {
     "Remmin now starts with Windows by default so alarms keep firing after a reboot, and the background dots share the line’s colour (a touch lighter)": "이제 Remmin이 기본적으로 Windows와 함께 시작되어 재부팅 후에도 알람이 울리며, 배경 점들이 선의 색상(약간 더 밝게)을 사용합니다",
     "Android updates fixed: the updater now sends the bundle checksum the plugin requires, and falls back to the full APK download if the live update fails": "Android 업데이트 수정: 업데이트 프로그램이 플러그인에 필요한 번들 체크섬을 이제 전송하며, 라이브 업데이트가 실패하면 전체 APK 다운로드로 대체합니다",
     "On the phone, the broadcast is now a clear readable card at the top of Settings instead of a tiny scrolling strip": "휴대폰에서는 브로드캐스트가 작은 스크롤 띠 대신 설정 맨 위에 읽기 쉬운 카드로 표시됩니다",
+    "Alarm settings show the permission status live, every alarm now also vibrates (can be turned off in Settings), and on the phone the broadcast strip stays visible in every Settings tab": "알람 설정에 권한 상태가 실시간으로 표시되고 모든 알람이 이제 진동합니다(설정에서 끌 수 있음). 휴대폰에서는 브로드캐스트 띠가 모든 설정 탭에서 계속 보입니다",
     "The tick you hear when clicking buttons is now an octave lower (half the frequency)": "버튼을 클릭할 때 나는 틱 소리가 한 옥타브 낮아졌습니다(주파수의 절반)",
     "Calendar: the Month / Week / Day buttons are now one joined row, like the Note + Calendar tabs above them": "캘린더: 월 / 주 / 일 버튼이 위쪽 노트 + 캘린더 탭처럼 하나로 연결된 줄로 바뀌었습니다",
     "Dictate: find notes by name and hear what is inside, open a note, add text to a note or change its title, and delete a note (Remmin asks which one when several notes fit)": "받아쓰기: 이름으로 노트를 찾고 내용을 읽어 주고, 노트를 열고, 노트에 텍스트를 추가하거나 제목을 바꾸고, 노트를 삭제합니다(여러 노트가 해당되면 어떤 것인지 묻습니다)",

@@ -424,7 +424,8 @@ RemminStore.ready.then(async () => {
             webPicType: '', // a picture dragged from a website: the file type to keep ('' = the smallest file)
             closeToTray: true, // desktop app: hide to the system tray when the X button is clicked
             openAtLogin: true, // desktop app: start Remmin automatically when Windows starts (default on: always loaded, so alarms keep firing after a reboot)
-            bgLines: false // the moving lines and dots on the background (Settings, Preferences)
+            bgLines: false, // the moving lines and dots on the background (Settings, Preferences)
+            alarmVibrate: true // every alarm also vibrates (Settings, Alarms — can be turned off)
         },
         alarms: {},
         // Deleted note/folder ids with the time they were deleted, so a sync
@@ -24008,7 +24009,7 @@ RemminStore.ready.then(async () => {
         if (tab === 'pass') updatePassPanel();
         if (tab === 'admin') $('broadcastInput').value = broadcastText();
         if (tab === 'dictate') { dictateDraft = null; fillDictateSettings(); }
-        if (tab === 'alarms') refreshNativeAlarmStatus();
+        if (tab === 'alarms') { refreshNativeAlarmStatus(); const vb = $('alarmVibrate'); if (vb) vb.checked = state.prefs.alarmVibrate !== false; }
         if (tab === 'prefs') {
             $('webPicType').value = PIC_TYPES[state.prefs.webPicType] ? state.prefs.webPicType : '';
             const trayBox = $('closeToTray');
@@ -24323,6 +24324,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'Alarm settings show the permission status live, every alarm now also vibrates (can be turned off in Settings), and on the phone the broadcast strip stays visible in every Settings tab',
         'On the phone, the broadcast is now a clear readable card at the top of Settings instead of a tiny scrolling strip',
         'Android updates fixed: the updater now sends the bundle checksum the plugin requires, and falls back to the full APK download if the live update fails',
         'Remmin now starts with Windows by default so alarms keep firing after a reboot, and the background dots share the line’s colour (a touch lighter)',
@@ -24424,7 +24426,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Remmin 2.2.11: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Update 2.2.12: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)
@@ -24432,10 +24434,9 @@ RemminStore.ready.then(async () => {
     function renderBroadcast() {
         const text = broadcastShown();
         fillBroadcast($('broadcast'), $('broadcastTrack'), text);
-        // the Settings copy (phones) is a static, wrapped card — no scrolling marquee
-        fillBroadcast($('broadcastSettings'), $('broadcastSettingsTrack'), text, true);
+        fillBroadcast($('broadcastSettings'), $('broadcastSettingsTrack'), text);
     }
-    function fillBroadcast(box, track, text, staticCard) {
+    function fillBroadcast(box, track, text) {
         box.hidden = !text;
         if (!text) { track.innerHTML = ''; return; }
         // the text repeated: two equal halves, so moving one half to the left loops without a jump
@@ -24443,7 +24444,6 @@ RemminStore.ready.then(async () => {
         one.textContent = text;
         track.innerHTML = '';
         track.appendChild(one);
-        if (staticCard) return; // one copy of the full text; the CSS wraps it in a readable card
         if (!one.offsetWidth) return; // not on screen (e.g. the top bar on a phone): filled when it shows
         const copies = Math.max(1, Math.ceil((box.clientWidth || 200) / Math.max(1, one.offsetWidth)));
         for (let i = 1; i < copies; i++) track.appendChild(one.cloneNode(true));
@@ -24455,7 +24455,7 @@ RemminStore.ready.then(async () => {
     // click the broadcast: a popup with the full text and the recent updates
     function openBroadcastInfo() {
         const text = broadcastShown();
-        const version = (text.match(/Remmin\s*v?(\d+(?:\.\d+)*)/i) || [])[1];
+        const version = (text.match(/(?:Remmin|Update)\s*v?(\d+(?:\.\d+)*)/i) || [])[1];
         $('broadcastInfoText').textContent = text;
         $('broadcastInfoDetails').innerHTML = `
             <div class="bi-row"><span>Version</span><b>${escapeHtml(version ? `Remmin ${version}` : 'Remmin')}</b></div>
@@ -26647,6 +26647,13 @@ RemminStore.ready.then(async () => {
     });
 
     document.querySelectorAll('.settings-tab').forEach((b) => b.addEventListener('click', () => showSettingsTab(b.dataset.tab)));
+    const alarmVibrateBox = $('alarmVibrate');
+    if (alarmVibrateBox) alarmVibrateBox.addEventListener('change', () => {
+        state.prefs.alarmVibrate = alarmVibrateBox.checked;
+        savePrefs();
+        syncNativeAlarms(true); // the phone vibrates while Remmin is closed too
+        if (!alarmVibrateBox.checked) stopAlarmVibration();
+    });
     const nativeAlarmTestBtn = $('nativeAlarmTest');
     if (nativeAlarmTestBtn) nativeAlarmTestBtn.addEventListener('click', async () => {
         const plugin = nativeAlarms();
@@ -28183,7 +28190,7 @@ RemminStore.ready.then(async () => {
         let rings = [];
         try { rings = buildNativeRings(state.notes, state.alarms, Date.now()); } catch (_) { return; }
         try {
-            const p = plugin.sync({ rings });
+            const p = plugin.sync({ rings, vibrate: state.prefs.alarmVibrate !== false });
             if (p && p.catch) p.catch(() => {});
         } catch (_) {}
     }
@@ -28369,6 +28376,19 @@ RemminStore.ready.then(async () => {
         });
     }
 
+    // live status: while the Alarms tab is open the permissions are re-read every 2 seconds,
+    // and the moment the app comes back to the front — so allowing something in the Android
+    // settings (tap a row above) shows up here immediately, without reopening the tab
+    setInterval(() => {
+        const modal = $('settingsModal');
+        if (!modal || !modal.classList.contains('active') || state.settingsTab !== 'alarms') return;
+        refreshNativeAlarmStatus();
+    }, 2000);
+    document.addEventListener('visibilitychange', () => {
+        const modal = $('settingsModal');
+        if (document.visibilityState === 'visible' && modal && modal.classList.contains('active') && state.settingsTab === 'alarms') refreshNativeAlarmStatus();
+    });
+
     // final: snoozed ALARM_MAX_SNOOZES times already, so this is the Final Alarm (it can only be stopped)
     // dueTime: when the alarm was set to ring, start: when the note starts (the same, unless it plays early)
     function showAlarm(note, dueTime, start, ring = 1, lastRing = false, final = false) {
@@ -28467,8 +28487,30 @@ RemminStore.ready.then(async () => {
         } catch (_) {}
     }
 
+    // Vibration with every alarm (on by default; Settings → Alarms can turn it off). While
+    // Remmin is closed the phone vibrates natively (AlarmService); here it vibrates while
+    // the alarm rings in front of the user. Same rhythm as the native alarm pattern.
+    let alarmVibrateTimer = 0;
+    const alarmVibrateOn = () => state.prefs.alarmVibrate !== false;
+    function startAlarmVibration() {
+        stopAlarmVibration();
+        if (!alarmVibrateOn() || typeof navigator.vibrate !== 'function') return;
+        const pattern = [0, 500, 250, 500, 250, 800];
+        try {
+            navigator.vibrate(pattern);
+            alarmVibrateTimer = setInterval(() => { try { navigator.vibrate(pattern); } catch (_) {} }, 2400);
+        } catch (_) {}
+    }
+    function stopAlarmVibration() {
+        if (!alarmVibrateTimer) return; // nothing vibrating: don't touch the vibrator
+        clearInterval(alarmVibrateTimer);
+        alarmVibrateTimer = 0;
+        if (typeof navigator.vibrate === 'function') { try { navigator.vibrate(0); } catch (_) {} }
+    }
+
     function stopAlarmSound() {
         clearTimeout(alarmStopTimer);
+        stopAlarmVibration();
         stopAlarmSpeech();
         if (alarmAudio) { alarmAudio.pause(); alarmAudio.currentTime = 0; alarmAudio = null; }
         if (alarmMaster) {
@@ -28512,6 +28554,7 @@ RemminStore.ready.then(async () => {
         stopAlarmSound();
         const ms = o.ms || ALARM_MAX_SOUND_MS;
         alarmStopTimer = setTimeout(stopAlarmSound, ms);
+        startAlarmVibration();
         let saved = RemminStore.get(ALARM_SOUND_KEY);
         // a note can have its own alarm sound (one of its audio files, or its title said aloud)
         if (note && note.alarmSound) {

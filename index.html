@@ -1280,6 +1280,8 @@
                 <div class="settings-title">Alarms on this phone</div>
                 <div class="settings-sub">Alarms ring even when Remmin is closed, the screen is off or the phone is locked — with sound and vibration, like other alarm apps. While Remmin is open, the alarm appears in the app as usual.</div>
                 <div id="nativeAlarmStatus"></div>
+                <label class="check-row"><input type="checkbox" id="alarmVibrate"> Also vibrate when an alarm rings</label>
+                <div class="settings-sub">On by default: the phone vibrates with every alarm, while Remmin is open and while it is closed. The status above refreshes live while this tab is open.</div>
                 <div class="modal-actions">
                     <button class="btn" id="nativeAlarmTest" type="button">Test alarm in 10 seconds</button>
                 </div>
@@ -1337,7 +1339,7 @@
                 <div class="settings-sub" data-i18n-html>The broadcast text scrolls along the top of the site, between Calendar and Settings. Write <b>XXX</b> where the summary of the latest patch should go. Leave it empty to hide it. It is synced to your other devices.</div>
                 <div class="plan-row">
                     <label for="broadcastInput">Broadcast text</label>
-                    <input type="text" id="broadcastInput" maxlength="300" autocomplete="off" placeholder="Broadcast: Remmin 2.2.11: XXX">
+                    <input type="text" id="broadcastInput" maxlength="300" autocomplete="off" placeholder="Broadcast: Update 2.2.12: XXX">
                 </div>
                 <div class="modal-actions"><button class="btn btn-primary" id="broadcastSave" type="button">Save</button></div>
             </div>

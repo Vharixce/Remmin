@@ -198,6 +198,10 @@ Plain HTML/CSS/JS — no build step, no npm. Open `index.html` to run.
 
 ## Broadcast bij elke update (IMPORTANT — standing user instruction)
 
+- **Vast formaat van de broadcast-tekst**: die begint altijd met `Broadcast: Update X.X.X: `,
+  waarin X.X.X het versienummer van de nieuwste release is, gevolgd door de laatst gewijzigde
+  functies (de `XXX` wordt vervangen door de nieuwste patch-regel). Voorbeeld:
+  `Broadcast: Update 2.2.12: XXX`.
 - **Werk bij elke update ook de broadcast-tekst bij**, zodat die altijd de patch notes van de
   nieuwste versie laat zien:
   - voeg bovenaan `PATCH_HISTORY` in `app.js` een nieuwe eerste regel toe met de belangrijkste

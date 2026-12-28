@@ -70,6 +70,8 @@ public class RemminAlarmsPlugin extends Plugin {
     @PluginMethod
     public void sync(PluginCall call) {
         Context ctx = getContext();
+        Boolean vibrate = call.getBoolean("vibrate");
+        AlarmStore.setVibrateEnabled(ctx, vibrate == null || vibrate); // default on
         for (AlarmRow r : AlarmStore.getRows(ctx)) AlarmScheduler.cancel(ctx, r);
         AlarmStore.clearRows(ctx);
         int scheduled = 0;

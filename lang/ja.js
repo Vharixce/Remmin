@@ -1866,6 +1866,7 @@ I18N.add('ja', {
     "Thin lines travel across an axonometric grid of dots behind the app, and the dots light up near the lines. On a computer this costs almost nothing; on a phone it uses a little extra battery.": "アプリの背後で、細い線が軸測投影の点グリッド上を移動し、線の近くの点が光ります。コンピューターではほとんど負荷がかかりませんが、スマートフォンでは少し余分にバッテリーを消費します。",
     "Show the moving lines and dots in the background": "背景に動く線と点を表示する",
     "On the phone, audio and video keep playing when the screen goes off, with a media notification (play, pause, stop) in the notification shade": "スマートフォンでは、画面がオフになっても音声と動画の再生が続き、通知シェードにメディア通知（再生、一時停止、停止）が表示されます",
+    "The alarm’s snooze picker now also offers 20 minutes": "アラームのスヌーズ選択に20分が追加されました",
     "The tick you hear when clicking buttons is now an octave lower (half the frequency)": "ボタンを押したときのティック音が 1 オクターブ低くなりました（周波数の半分）",
     "Calendar: the Month / Week / Day buttons are now one joined row, like the Note + Calendar tabs above them": "カレンダー：月 / 週 / 日ボタンが、上のノート＋カレンダータブと同じく、ひとつにつながった並びになりました",
     "Dictate: find notes by name and hear what is inside, open a note, add text to a note or change its title, and delete a note (Remmin asks which one when several notes fit)": "ディクテーション：名前でノートを検索して中身を読み上げ、ノートを開き、ノートにテキストを追加したりタイトルを変更したり、ノートを削除できます（複数該当する場合はどれか尋ねます）",

@@ -1866,6 +1866,7 @@ I18N.add('ko', {
     "Thin lines travel across an axonometric grid of dots behind the app, and the dots light up near the lines. On a computer this costs almost nothing; on a phone it uses a little extra battery.": "앱 뒤에서 가는 선이 축측 점 격자를 따라 이동하고 선 근처의 점이 밝아집니다. 컴퓨터에서는 거의 부담이 없지만 휴대폰에서는 배터리를 조금 더 사용합니다.",
     "Show the moving lines and dots in the background": "배경에 움직이는 선과 점 표시",
     "On the phone, audio and video keep playing when the screen goes off, with a media notification (play, pause, stop) in the notification shade": "휴폰에서는 화면이 꺼져도 오디오와 비디오가 계속 재생되며, 알림 창에 미디어 알림(재생, 일시정지, 정지)이 표시됩니다",
+    "The alarm’s snooze picker now also offers 20 minutes": "알람 스누즈 선택에 20분이 추가되었습니다",
     "The tick you hear when clicking buttons is now an octave lower (half the frequency)": "버튼을 클릭할 때 나는 틱 소리가 한 옥타브 낮아졌습니다(주파수의 절반)",
     "Calendar: the Month / Week / Day buttons are now one joined row, like the Note + Calendar tabs above them": "캘린더: 월 / 주 / 일 버튼이 위쪽 노트 + 캘린더 탭처럼 하나로 연결된 줄로 바뀌었습니다",
     "Dictate: find notes by name and hear what is inside, open a note, add text to a note or change its title, and delete a note (Remmin asks which one when several notes fit)": "받아쓰기: 이름으로 노트를 찾고 내용을 읽어 주고, 노트를 열고, 노트에 텍스트를 추가하거나 제목을 바꾸고, 노트를 삭제합니다(여러 노트가 해당되면 어떤 것인지 묻습니다)",

@@ -24322,6 +24322,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'The alarm’s snooze picker now also offers 20 minutes',
         'On the phone, audio and video keep playing when the screen goes off, with a media notification (play, pause, stop) in the notification shade',
         'Background animation: the moving lines and dots are visible again (a boot-screen change hid them) and can be switched on in Settings under Preferences (off by default)',
         'Delete forever and Empty trash now erase a note’s files and pictures from the device immediately (previously they lingered until a later start)',
@@ -24419,7 +24420,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Remmin 2.2.7: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Remmin 2.2.8: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)
@@ -28373,7 +28374,7 @@ RemminStore.ready.then(async () => {
         playAlarmSound(note, { final, ms: ALARM_RING_MS });
         const snooze = Math.max(1, Number(note.alarmSnoozeMinutes) || 10);
         // "snooze for [X ▾]": defaults to the note's snooze setting, can be changed right here
-        const choices = [180, 60, 45, 30, 15, 10, 5];
+        const choices = [180, 60, 45, 30, 20, 15, 10, 5];
         if (!choices.includes(snooze)) { choices.push(snooze); choices.sort((a, b) => b - a); }
         const snoozeLabel = (m) => m >= 60 && m % 60 === 0 ? `${m / 60}h` : `${m}m`;
         const snoozeBox = document.createElement('label');

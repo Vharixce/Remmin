@@ -12,6 +12,8 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(RemminMediaPlugin.class);
         registerPlugin(RemminLinksPlugin.class);
         super.onCreate(savedInstanceState);
+        // alarms must sound even when the user has not touched the app yet (autoplay policy)
+        try { getBridge().getWebView().getSettings().setMediaPlaybackRequiresUserGesture(false); } catch (Exception ignored) {}
         EdgeToEdge.enable(this);
     }
 

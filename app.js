@@ -8777,7 +8777,10 @@ RemminStore.ready.then(async () => {
         if (RemminStore.get(ALARM_SOUND_KEY) === ALARM_TTS) { stopAlarmSound(); playBeepPattern(); }
         else playAlarmSound(null);
         clearTimeout(tmSoundStop);
-        tmSoundStop = setTimeout(() => { if (tm.done) stopAlarmSound(); }, ALARM_MAX_SOUND_MS);
+        // never cut off a note alarm that is ringing: the timer's own stop must not silence it
+        tmSoundStop = setTimeout(() => {
+            if (tm.done && !Object.values(state.alarms).some((r) => r && r.ringing)) stopAlarmSound();
+        }, ALARM_MAX_SOUND_MS);
     }
     // 0: it rings, the window opens (on the timer) and says so
     function tmFire() {
@@ -24324,6 +24327,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'Alarms now ring in cycles: the title said 6 times (or 30 s of sound), then 30 s of silence, repeating until you answer; fixed alarms that went quiet after a single beep',
         'Alarm settings show the permission status live, every alarm now also vibrates (can be turned off in Settings), and on the phone the broadcast strip stays visible in every Settings tab',
         'On the phone, the broadcast is now a clear readable card at the top of Settings instead of a tiny scrolling strip',
         'Android updates fixed: the updater now sends the bundle checksum the plugin requires, and falls back to the full APK download if the live update fails',
@@ -24426,7 +24430,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Update 2.2.12: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Update 2.2.13: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)
@@ -28027,7 +28031,11 @@ RemminStore.ready.then(async () => {
     // alarms, e.g. when the app was closed or after a sync, are skipped silently.
     const ALARM_GRACE_MS = 10 * 60000;
     const ALARM_MAX_SOUND_MS = 20000;            // the timer and "Test sound"
-    const ALARM_RING_MS = 60 * 1000;             // an alarm rings at most 1 minute; then, without Stop / Snooze, it snoozes by itself
+    const ALARM_RING_MS = 5 * 60 * 1000;         // an alarm keeps cycling for 5 minutes; then, without Stop / Snooze, it snoozes by itself
+    const ALARM_SOUND_PHASE_MS = 30 * 1000;      // per cycle: the sound plays at most 30 s …
+    const ALARM_SILENCE_MS = 30 * 1000;          // … then 30 s of silence, and the cycle repeats
+    const ALARM_TTS_TIMES = 6;                   // per cycle with text to speech: the title said about 6 times
+    const ALARM_TTS_PHASE_CAP_MS = 45 * 1000;    // watchdog: a voice that never ends must not stall the cycle
     const ALARM_GIVE_UP_MS = 2 * 60 * 60 * 1000; // a ring more than 2 hours after the alarm's time is the last one (no auto-snooze)
     const ALARM_MAX_SNOOZES = 5;                 // after the 5th snooze the alarm comes back once more: the Final Alarm (no snooze)
 
@@ -28397,7 +28405,7 @@ RemminStore.ready.then(async () => {
         const when = early ? `${formatOccurrence(start)} (${early} early)` : formatTime(toLocalIso(start));
         const body = note.private ? 'Private note' : (note.content.trim().slice(0, 120) || 'Scheduled note');
         notify(`⏰ ${final ? 'Final Alarm: ' : ''}${title}${early ? ` – ${when}` : ''}`, body, 'remmin-alarm-' + note.id);
-        playAlarmSound(note, { final, ms: ALARM_RING_MS });
+        playAlarmSound(note, { final, cycle: true });
         const snooze = Math.max(1, Number(note.alarmSnoozeMinutes) || 10);
         // "snooze for [X ▾]": defaults to the note's snooze setting, can be changed right here
         const choices = [180, 60, 45, 30, 20, 15, 10, 5];
@@ -28413,7 +28421,7 @@ RemminStore.ready.then(async () => {
         const runtimeNow = (readJSON(STORAGE.alarms, {}) || {})[note.id];
         const snoozesLeft = ALARM_MAX_SNOOZES - ((runtimeNow && runtimeNow.dueTime === dueTime && runtimeNow.snoozes) || 0);
         snoozeBox.append(` (${snoozesLeft} left)`);
-        snoozeBox.title = `You can snooze ${ALARM_MAX_SNOOZES} times; after that comes the Final Alarm. Without Stop or Snooze it snoozes by itself after a minute`;
+        snoozeBox.title = `You can snooze ${ALARM_MAX_SNOOZES} times; after that comes the Final Alarm. Without Stop or Snooze it snoozes by itself after five minutes`;
         const runtimeFor = () => {
             state.alarms = readJSON(STORAGE.alarms, {}) || {};
             const r = state.alarms[note.id];
@@ -28425,7 +28433,7 @@ RemminStore.ready.then(async () => {
             persistent: true,
             key: 'alarm-' + note.id,
             extra: final ? null : snoozeBox,
-            // × only hides it and silences this ring; without Stop / Snooze it still snoozes by itself after the minute
+            // × only hides it and silences this ring; without Stop / Snooze it still snoozes by itself after five minutes
             onClose: stopAlarmSound,
             buttons: [
                 ...(final ? [] : [{
@@ -28462,6 +28470,11 @@ RemminStore.ready.then(async () => {
             return alarmContext;
         } catch (_) { return null; }
     }
+    // a suspended AudioContext (autoplay policy) also resumes on the first touch, so a later
+    // alarm is never silent because the page had no user gesture yet
+    document.addEventListener('pointerdown', () => {
+        if (alarmContext && alarmContext.state === 'suspended') { try { alarmContext.resume(); } catch (_) {} }
+    }, true);
 
     // A short, quiet tick for explicit UI clicks, independent of the alarm output.
     function playUiTick() {
@@ -28509,6 +28522,7 @@ RemminStore.ready.then(async () => {
     }
 
     function stopAlarmSound() {
+        stopAlarmCycle();
         clearTimeout(alarmStopTimer);
         stopAlarmVibration();
         stopAlarmSpeech();
@@ -28553,6 +28567,12 @@ RemminStore.ready.then(async () => {
     function playAlarmSound(note, o = {}) {
         stopAlarmSound();
         const ms = o.ms || ALARM_MAX_SOUND_MS;
+        if (o.cycle && note) { // a real alarm: cycles of sound and silence until it is answered
+            alarmCycleNote = note;
+            alarmCycleOpts = o;
+            alarmCycleStep();
+            return;
+        }
         alarmStopTimer = setTimeout(stopAlarmSound, ms);
         startAlarmVibration();
         let saved = RemminStore.get(ALARM_SOUND_KEY);
@@ -28588,6 +28608,80 @@ RemminStore.ready.then(async () => {
                 if (t + offset + dur <= maxSec) beep(ctx, alarmMaster, freq, start + t + offset, dur);
             });
         }
+    }
+
+    /* ---- the ring cycle: a sound phase, then silence, repeating until the alarm is answered ----
+     * A real alarm (showAlarm) does not play one long sound: each cycle plays the sound phase
+     * (the title said ALARM_TTS_TIMES times with text to speech, or at most ALARM_SOUND_PHASE_MS
+     * of the tune / custom sound), then ALARM_SILENCE_MS of silence, then the next cycle.
+     * Stop / Snooze (or the ring window ending) calls stopAlarmSound, which ends the cycle. */
+    let alarmCycleTimer = 0;   // the pending phase transition
+    let alarmCycleNote = null; // the note of the running cycle (null: no cycle running)
+    let alarmCycleOpts = null;
+
+    function stopAlarmCycle() {
+        clearTimeout(alarmCycleTimer);
+        alarmCycleTimer = 0;
+        alarmCycleNote = null;
+        alarmCycleOpts = null;
+    }
+
+    function alarmCycleSilence() {
+        // the sound phase is over: quiet, then the next cycle (if the cycle is still running)
+        stopAlarmVibration();
+        if (alarmAudio) { alarmAudio.pause(); alarmAudio.currentTime = 0; alarmAudio = null; }
+        if (alarmMaster) {
+            try { alarmMaster.gain.value = 0; alarmMaster.disconnect(); } catch (_) {}
+            alarmMaster = null;
+        }
+        if (!alarmCycleNote) return;
+        alarmCycleTimer = setTimeout(alarmCycleStep, ALARM_SILENCE_MS);
+    }
+
+    function alarmCycleStep() {
+        const note = alarmCycleNote;
+        if (!note) return;
+        const o = alarmCycleOpts || {};
+        alarmCycleTimer = 0;
+        startAlarmVibration();
+        let saved = RemminStore.get(ALARM_SOUND_KEY);
+        if (note.alarmSound && noteOwnSound(note)) saved = note.alarmSound;
+        if (saved === ALARM_TTS) {
+            let done = false;
+            const toSilence = () => {
+                if (done) return;
+                done = true;
+                clearTimeout(alarmCycleTimer);
+                alarmCycleTimer = 0;
+                stopAlarmSpeech(); // end the voice if it is still going (the cap fired)
+                alarmCycleSilence();
+            };
+            // watchdog: a voice that never ends (some Android WebViews) must not stall the cycle
+            alarmCycleTimer = setTimeout(toSilence, ALARM_TTS_PHASE_CAP_MS);
+            speakAlarmTitle(note, ALARM_TTS_TIMES, {
+                intro: true, final: !!o.final,
+                onTimesDone: toSilence,
+                onFail: () => {
+                    if (done) return;
+                    // no voice at all: the standard tune for the rest of the sound phase
+                    if (!alarmMaster) playBeepPattern(ALARM_SOUND_PHASE_MS);
+                    clearTimeout(alarmCycleTimer);
+                    alarmCycleTimer = setTimeout(toSilence, ALARM_SOUND_PHASE_MS);
+                }
+            });
+            return;
+        }
+        // a custom sound or the standard tune: at most ALARM_SOUND_PHASE_MS, then silence
+        if (saved) {
+            const audio = alarmAudio = new Audio();
+            audio.loop = true;
+            setAudioSrc(audio, saved).then(() => (alarmAudio === audio ? audio.play() : null)).catch(() => {
+                if (alarmAudio === audio) { alarmAudio = null; playBeepPattern(ALARM_SOUND_PHASE_MS); }
+            });
+        } else {
+            playBeepPattern(ALARM_SOUND_PHASE_MS);
+        }
+        alarmCycleTimer = setTimeout(alarmCycleSilence, ALARM_SOUND_PHASE_MS);
     }
 
     /* 🗣️ Title text to speech: a voice says the title of the note, a short pause, again… until Stop / Snooze
@@ -28659,7 +28753,7 @@ RemminStore.ready.then(async () => {
         return out;
     }
     // times: how often (0 = until stopped); o.intro: the tune first; o.final: "Final Alarm" before the title;
-    // o.onDone: after it stopped, o.onFail: no voice could be played
+    // o.onDone: after it stopped, o.onFail: no voice could be played, o.onTimesDone: the wanted number of sayings is reached
     function speakAlarmTitle(note, times = 0, o = {}) {
         stopAlarmSpeech();
         const title = speakableTitle(note);
@@ -28676,13 +28770,13 @@ RemminStore.ready.then(async () => {
         const fail = () => { if (alarmSpeech !== run) return; stopAlarmSpeech(); if (o.onFail) o.onFail(); };
         const next = (sayOnce) => {
             if (run.stopped) return;
-            if (times && said >= times) { stopAlarmSpeech(); return; }
+            if (times && said >= times) { if (o.onTimesDone) o.onTimesDone(); stopAlarmSpeech(); return; }
             said++;
             sayOnce();
         };
         const pause = (sayOnce) => {
             if (run.stopped) return;
-            if (times && said >= times) { stopAlarmSpeech(); return; } // said often enough: done at once
+            if (times && said >= times) { if (o.onTimesDone) o.onTimesDone(); stopAlarmSpeech(); return; } // said often enough: done at once
             run.timer = setTimeout(() => next(sayOnce), 1300);
         };
         const withBrowser = () => {
@@ -28692,10 +28786,18 @@ RemminStore.ready.then(async () => {
                 const u = new SpeechSynthesisUtterance(text);
                 const voice = browserVoiceFor(lang);
                 if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = lang;
-                u.onend = () => pause(sayOnce);
+                // watchdog: some Android WebViews never fire onend/onerror — without this the
+                // alarm would go quiet after the intro tune; treat the silence like an error
+                let settled = false;
+                const watchdog = setTimeout(() => {
+                    if (settled || run.stopped) return;
+                    settled = true;
+                    if (said <= 1) fail(); else pause(sayOnce);
+                }, Math.max(5000, text.length * 120 + 3000));
+                u.onend = () => { settled = true; clearTimeout(watchdog); pause(sayOnce); };
                 // not allowed / no voice at the first time: the beeps instead
-                u.onerror = () => { if (!run.stopped) { if (said <= 1) fail(); else pause(sayOnce); } };
-                try { speechSynthesis.cancel(); speechSynthesis.speak(u); } catch (_) { fail(); }
+                u.onerror = () => { settled = true; clearTimeout(watchdog); if (!run.stopped) { if (said <= 1) fail(); else pause(sayOnce); } };
+                try { speechSynthesis.cancel(); speechSynthesis.speak(u); } catch (_) { settled = true; clearTimeout(watchdog); fail(); }
             };
             begin(() => next(sayOnce));
             return true;

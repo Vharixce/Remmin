@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="booting">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -12,7 +12,7 @@
          reload when the boot hangs (a script that did not load, a blocked database…). Inline on
          purpose: no external CSS or JS is needed to show it. -->
     <style>
-        html { background: #17171a; }
+        html.booting { background: #17171a; }
         #boot-splash { position: fixed; inset: 0; z-index: 9000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; background: #17171a; color: #c9c2ff; font: 14px/1.5 'Inter', 'Segoe UI', sans-serif; transition: opacity .35s ease; }
         .lang-wait #boot-splash { visibility: visible; } /* the translations hide the body; the boot screen stays */
         #boot-splash.boot-hide { opacity: 0; pointer-events: none; }
@@ -1288,6 +1288,9 @@
             <div class="settings-section" data-settings-panel="prefs" hidden>
                 <div class="settings-title">Colour theme</div>
                 <div class="theme-options" id="themeOptions" role="radiogroup" aria-label="Colour theme"></div>
+                <div class="settings-title">Background animation</div>
+                <div class="settings-sub">Thin lines travel across an axonometric grid of dots behind the app, and the dots light up near the lines. On a computer this costs almost nothing; on a phone it uses a little extra battery.</div>
+                <label class="check-row"><input type="checkbox" id="bgLines"> Show the moving lines and dots in the background</label>
                 <div class="settings-title">Language</div>
                 <div class="plan-row">
                     <label for="langSelect">Language of the site</label>
@@ -1334,7 +1337,7 @@
                 <div class="settings-sub" data-i18n-html>The broadcast text scrolls along the top of the site, between Calendar and Settings. Write <b>XXX</b> where the summary of the latest patch should go. Leave it empty to hide it. It is synced to your other devices.</div>
                 <div class="plan-row">
                     <label for="broadcastInput">Broadcast text</label>
-                    <input type="text" id="broadcastInput" maxlength="300" autocomplete="off" placeholder="Broadcast: Remmin 2.2.5: XXX">
+                    <input type="text" id="broadcastInput" maxlength="300" autocomplete="off" placeholder="Broadcast: Remmin 2.2.6: XXX">
                 </div>
                 <div class="modal-actions"><button class="btn btn-primary" id="broadcastSave" type="button">Save</button></div>
             </div>

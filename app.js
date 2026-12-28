@@ -423,7 +423,8 @@ RemminStore.ready.then(async () => {
             drawMode: 'draw',
             webPicType: '', // a picture dragged from a website: the file type to keep ('' = the smallest file)
             closeToTray: true, // desktop app: hide to the system tray when the X button is clicked
-            openAtLogin: false // desktop app: start Remmin automatically when Windows starts
+            openAtLogin: false, // desktop app: start Remmin automatically when Windows starts
+            bgLines: false // the moving lines and dots on the background (Settings, Preferences)
         },
         alarms: {},
         // Deleted note/folder ids with the time they were deleted, so a sync
@@ -24014,6 +24015,8 @@ RemminStore.ready.then(async () => {
             if (trayBox) trayBox.checked = state.prefs.closeToTray !== false;
             const loginBox = $('openAtLogin');
             if (loginBox) loginBox.checked = state.prefs.openAtLogin === true;
+            const bgBox = $('bgLines');
+            if (bgBox) bgBox.checked = state.prefs.bgLines === true;
         }
     }
     // Preferences: the language of the site and the colour theme (both on this device only)
@@ -24047,6 +24050,12 @@ RemminStore.ready.then(async () => {
     });
     updatePickedTheme();
     $('webPicType').addEventListener('change', () => { state.prefs.webPicType = $('webPicType').value; savePrefs(); });
+    const bgLinesBox = $('bgLines');
+    if (bgLinesBox) bgLinesBox.addEventListener('change', () => {
+        state.prefs.bgLines = bgLinesBox.checked;
+        savePrefs();
+        if (bgLinesSet) bgLinesSet(bgLinesBox.checked);
+    });
 
     /* ---- close to system tray (desktop app only, default on) ---- */
     if ($('closeToTray')) {
@@ -24078,6 +24087,8 @@ RemminStore.ready.then(async () => {
         }
     }
 
+    // backgroundLines() below assigns this: the Settings checkbox and the start section turn the animation on and off
+    let bgLinesSet = null;
     /* ---------------- moving lines on the site background ----------------
      * An axonometric grid of dots (every other column half a step lower) that only shows near
      * thin lines travelling along the grid. A line fades out strongly towards its tail and a
@@ -24239,10 +24250,15 @@ RemminStore.ready.then(async () => {
             running = ++runs; last = 0;
             next(running);
         }
+        let enabled = false;
+        bgLinesSet = (on) => {
+            enabled = !!on;
+            if (enabled) start();
+            else { running = 0; g.clearRect(0, 0, W, H); }
+        };
         resize();
         window.addEventListener('resize', resize);
-        document.addEventListener('visibilitychange', () => { if (document.hidden) running = 0; else start(); });
-        start();
+        document.addEventListener('visibilitychange', () => { if (document.hidden) running = 0; else if (enabled) start(); });
     })();
 
     /* ---------------- a soft trail behind the mouse ----------------
@@ -24306,6 +24322,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'Background animation: the moving lines and dots are visible again (a boot-screen change hid them) and can be switched on in Settings under Preferences (off by default)',
         'Delete forever and Empty trash now erase a note’s files and pictures from the device immediately (previously they lingered until a later start)',
         'Portable updates: the update helper no longer opens a PowerShell window, and the restarted Remmin runs fully detached, so closing a leftover window can no longer close Remmin',
         'Desktop: the always-listening wake word now works in the .exe as well — where the browser’s built-in recognizer is unavailable it uses the Dictate speech-to-text, but only when it hears a voice',
@@ -24401,7 +24418,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Remmin 2.2.5: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Remmin 2.2.6: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)
@@ -29248,6 +29265,7 @@ RemminStore.ready.then(async () => {
     /* ---------------- start ---------------- */
 
     await load();
+    if (state.prefs.bgLines === true && bgLinesSet) bgLinesSet(true); // the background animation, if it was left on
     // the saved desktop preferences only exist now: push them to the Electron main process
     if (window.remminDesktop) {
         if (window.remminDesktop.setCloseToTray) window.remminDesktop.setCloseToTray(state.prefs.closeToTray !== false);
@@ -29274,6 +29292,8 @@ RemminStore.ready.then(async () => {
             if (window.remminDesktop && window.remminDesktop.bootDone) window.remminDesktop.bootDone();
         }, 400);
     } else if (window.remminDesktop && window.remminDesktop.bootDone) window.remminDesktop.bootDone();
+    // the first-paint background of index.html has done its job: let the site background (and its animation) show
+    document.documentElement.classList.remove('booting');
 
     if ('Notification' in window && Notification.permission === 'default') {
         document.addEventListener('click', () => {
@@ -29332,6 +29352,7 @@ RemminStore.ready.then(async () => {
     console.error('IndexedDB does not open:', err);
     const bootSplash = document.getElementById('boot-splash');
     if (bootSplash) bootSplash.remove();
+    document.documentElement.classList.remove('booting');
     const box = document.createElement('div');
     box.className = 'start-busy';
     box.innerHTML = '<div class="start-busy-box"><div><b>Your notes could not be opened</b></div><div>They are still saved on this device, but the browser does not give access to them right now. Close other tabs with Remmin and try again.</div><button type="button" class="btn btn-primary">Try again</button></div>';

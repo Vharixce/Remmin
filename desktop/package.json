@@ -1,6 +1,6 @@
 {
   "name": "remmin-desktop",
-  "version": "2.2.5",
+  "version": "2.2.6",
   "private": true,
   "author": "6feathers",
   "description": "Optional Electron shell for Remmin with focused 3D Grid shortcut locking",

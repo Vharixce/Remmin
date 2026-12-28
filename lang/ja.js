@@ -1867,6 +1867,7 @@ I18N.add('ja', {
     "Show the moving lines and dots in the background": "背景に動く線と点を表示する",
     "On the phone, audio and video keep playing when the screen goes off, with a media notification (play, pause, stop) in the notification shade": "スマートフォンでは、画面がオフになっても音声と動画の再生が続き、通知シェードにメディア通知（再生、一時停止、停止）が表示されます",
     "The alarm’s snooze picker now also offers 20 minutes": "アラームのスヌーズ選択に20分が追加されました",
+    "Remmin now starts with Windows by default so alarms keep firing after a reboot, and the background dots share the line’s colour (a touch lighter)": "Remmin はデフォルトで Windows と同時に起動するようになり、再起動後もアラームが鳴ります。背景の点は線の色（少し明るめ）になりました",
     "The tick you hear when clicking buttons is now an octave lower (half the frequency)": "ボタンを押したときのティック音が 1 オクターブ低くなりました（周波数の半分）",
     "Calendar: the Month / Week / Day buttons are now one joined row, like the Note + Calendar tabs above them": "カレンダー：月 / 週 / 日ボタンが、上のノート＋カレンダータブと同じく、ひとつにつながった並びになりました",
     "Dictate: find notes by name and hear what is inside, open a note, add text to a note or change its title, and delete a note (Remmin asks which one when several notes fit)": "ディクテーション：名前でノートを検索して中身を読み上げ、ノートを開き、ノートにテキストを追加したりタイトルを変更したり、ノートを削除できます（複数該当する場合はどれか尋ねます）",

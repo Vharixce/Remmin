@@ -1867,6 +1867,7 @@ I18N.add('zh', {
     "Show the moving lines and dots in the background": "在背景中显示移动的线条和点",
     "On the phone, audio and video keep playing when the screen goes off, with a media notification (play, pause, stop) in the notification shade": "在手机上，息屏后音频和视频继续播放，通知栏中会显示媒体通知（播放、暂停、停止）",
     "The alarm’s snooze picker now also offers 20 minutes": "闹钟的贪睡选项现在也提供 20 分钟",
+    "Remmin now starts with Windows by default so alarms keep firing after a reboot, and the background dots share the line’s colour (a touch lighter)": "Remmin 现在默认随 Windows 启动，重启后警报也能响起；背景圆点改为与线条相同的颜色（稍亮一些）",
     "The tick you hear when clicking buttons is now an octave lower (half the frequency)": "点击按钮时的咔哒声现在低了一个八度（频率减半）",
     "Calendar: the Month / Week / Day buttons are now one joined row, like the Note + Calendar tabs above them": "日历：“月 / 周 / 日”按钮现在连成一排，与上方的“笔记 + 日历”标签页相同",
     "Dictate: find notes by name and hear what is inside, open a note, add text to a note or change its title, and delete a note (Remmin asks which one when several notes fit)": "口述：按名称查找笔记并朗读其中的内容，打开笔记，向笔记添加文本或更改其标题，以及删除笔记（有多篇符合时，Remmin 会询问是哪一篇）",

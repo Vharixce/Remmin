@@ -423,7 +423,7 @@ RemminStore.ready.then(async () => {
             drawMode: 'draw',
             webPicType: '', // a picture dragged from a website: the file type to keep ('' = the smallest file)
             closeToTray: true, // desktop app: hide to the system tray when the X button is clicked
-            openAtLogin: false, // desktop app: start Remmin automatically when Windows starts
+            openAtLogin: true, // desktop app: start Remmin automatically when Windows starts (default on: always loaded, so alarms keep firing after a reboot)
             bgLines: false // the moving lines and dots on the background (Settings, Preferences)
         },
         alarms: {},
@@ -24231,11 +24231,12 @@ RemminStore.ready.then(async () => {
             dots.forEach((v, key) => {
                 const [i, j] = key.split(',').map(Number);
                 const { x, y } = nodeXY(i, j);
-                g.fillStyle = `rgba(0, 0, 0, ${Math.min(1, v * 1.5).toFixed(3)})`; // darker than the background
+                // the line's own colour, a touch lighter than the line itself
+                g.fillStyle = `rgba(${rgb}, ${Math.min(1, v * (0.09 + 0.20 * gold)).toFixed(3)})`;
                 g.beginPath();
                 g.arc(x, y, 2, 0, Math.PI * 2);
                 g.fill();
-                // a faint light rim so the dark dot stands out a little on the dark background
+                // a faint rim in the same colour, so the dot keeps its edge
                 g.strokeStyle = `rgba(${rgb}, ${(v * (0.12 + 0.28 * gold)).toFixed(3)})`;
                 g.lineWidth = 0.8;
                 g.stroke();
@@ -24322,6 +24323,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'Remmin now starts with Windows by default so alarms keep firing after a reboot, and the background dots share the line’s colour (a touch lighter)',
         'The alarm’s snooze picker now also offers 20 minutes',
         'On the phone, audio and video keep playing when the screen goes off, with a media notification (play, pause, stop) in the notification shade',
         'Background animation: the moving lines and dots are visible again (a boot-screen change hid them) and can be switched on in Settings under Preferences (off by default)',
@@ -24420,7 +24422,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Remmin 2.2.8: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Remmin 2.2.9: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)

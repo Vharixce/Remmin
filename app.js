@@ -24322,6 +24322,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'On the phone, audio and video keep playing when the screen goes off, with a media notification (play, pause, stop) in the notification shade',
         'Background animation: the moving lines and dots are visible again (a boot-screen change hid them) and can be switched on in Settings under Preferences (off by default)',
         'Delete forever and Empty trash now erase a note’s files and pictures from the device immediately (previously they lingered until a later start)',
         'Portable updates: the update helper no longer opens a PowerShell window, and the restarted Remmin runs fully detached, so closing a leftover window can no longer close Remmin',
@@ -24418,7 +24419,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Remmin 2.2.6: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Remmin 2.2.7: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)
@@ -28246,6 +28247,90 @@ RemminStore.ready.then(async () => {
         } catch (_) {}
     }
 
+    /* ---- Android: media keeps playing while the screen is off, with a media notification ----
+     * Every audio or video element that plays in the page (a voice note, a file in a note, an
+     * AI voice answer) is reported to the native RemminMedia plugin. It holds a foreground
+     * service with a partial wake lock, so the sound continues when the screen goes off, and
+     * shows a media notification with play / pause / stop. Those buttons come back here as
+     * mediaEvent and work the element. Not in the browser or the desktop app. */
+    const nativeMedia = () => (isNativePlatform() && window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.RemminMedia)
+        ? Capacitor.Plugins.RemminMedia : null;
+    let mediaEl = null;        // the element that is playing (or played last)
+    const mediaWatched = new WeakSet();
+    let mediaTimer = 0;
+
+    function mediaTitle(el) {
+        let t = '';
+        try { t = (el && el.title) || ''; } catch (_) {}
+        if (!t) { const n = noteById(state.currentNoteId); t = n ? String(n.title || '') : ''; }
+        return (String(t || '').trim() || 'Remmin').slice(0, 80);
+    }
+
+    function reportMedia(state, el) {
+        const plugin = nativeMedia();
+        if (!plugin || typeof plugin.setState !== 'function') return;
+        const e = el || mediaEl;
+        const payload = { state, title: mediaTitle(e) };
+        try {
+            if (e && isFinite(e.duration) && e.duration > 0) payload.durationMs = Math.round(e.duration * 1000);
+            if (e && isFinite(e.currentTime)) payload.positionMs = Math.round(e.currentTime * 1000);
+        } catch (_) {}
+        try { const p = plugin.setState(payload); if (p && p.catch) p.catch(() => {}); } catch (_) {}
+    }
+
+    function watchMedia(el) {
+        if (!el || mediaWatched.has(el)) return;
+        mediaWatched.add(el);
+        el.addEventListener('play', () => {
+            mediaEl = el;
+            reportMedia('playing', el);
+            clearInterval(mediaTimer);
+            mediaTimer = setInterval(() => { // keep the notification's progress bar fresh
+                if (!mediaEl || mediaEl.paused) { clearInterval(mediaTimer); mediaTimer = 0; return; }
+                reportMedia('playing', mediaEl);
+            }, 5000);
+        });
+        el.addEventListener('pause', () => {
+            if (mediaEl !== el) return;
+            clearInterval(mediaTimer); mediaTimer = 0;
+            reportMedia('paused', el);
+        });
+        el.addEventListener('ended', () => {
+            if (mediaEl !== el) return;
+            clearInterval(mediaTimer); mediaTimer = 0;
+            mediaEl = null;
+            reportMedia('stopped', el);
+        });
+    }
+
+    function initNativeMedia() {
+        const plugin = nativeMedia();
+        if (!plugin) return;
+        // every element that is played gets watched, also the ones outside the document (new Audio())
+        const proto = HTMLMediaElement.prototype;
+        if (!proto.__remminMediaHooked) {
+            proto.__remminMediaHooked = true;
+            const origPlay = proto.play;
+            proto.play = function () { watchMedia(this); return origPlay.apply(this, arguments); };
+        }
+        if (typeof plugin.addListener === 'function') {
+            try {
+                plugin.addListener('mediaEvent', (ev) => {
+                    const action = ev && ev.action;
+                    const el = mediaEl;
+                    if (action === 'play' && el) { el.play().catch(() => {}); }
+                    else if (action === 'pause' && el) { try { el.pause(); } catch (_) {} }
+                    else if (action === 'stop') {
+                        if (el) { try { el.pause(); } catch (_) {} }
+                        mediaEl = null;
+                        clearInterval(mediaTimer); mediaTimer = 0;
+                        reportMedia('stopped', el);
+                    }
+                });
+            } catch (_) {}
+        }
+    }
+
     async function refreshNativeAlarmStatus() {
         const box = $('nativeAlarmStatus');
         const plugin = nativeAlarms();
@@ -29305,6 +29390,7 @@ RemminStore.ready.then(async () => {
     document.addEventListener('pointerdown', () => { getAudioContext(); }, { once: true });
 
     listenNativeAlarmEvents();
+    initNativeMedia();
     const alarmsTabBtn = document.querySelector('.settings-tab[data-tab="alarms"]');
     if (alarmsTabBtn) alarmsTabBtn.hidden = !nativeAlarms();
     await initNativeAlarms();

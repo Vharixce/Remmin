@@ -42,6 +42,13 @@
             android:stopWithTask="false"
             android:foregroundServiceType="mediaPlayback" />
 
+        <!-- Keeps media playing while the screen is off, with a media notification -->
+        <service
+            android:name=".MediaService"
+            android:exported="false"
+            android:stopWithTask="false"
+            android:foregroundServiceType="mediaPlayback" />
+
         <receiver
             android:name=".AlarmReceiver"
             android:exported="false" />

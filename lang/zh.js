@@ -1872,6 +1872,7 @@ I18N.add('zh', {
     "On the phone, the broadcast is now a clear readable card at the top of Settings instead of a tiny scrolling strip": "在手机上，广播现在是设置顶部清晰易读的卡片，而不是细小的滚动条",
     "Alarm settings show the permission status live, every alarm now also vibrates (can be turned off in Settings), and on the phone the broadcast strip stays visible in every Settings tab": "闹钟设置现在实时显示权限状态，每个闹钟也会振动（可在设置中关闭），手机上广播滚动条在每个设置标签页中始终可见",
     "Alarms now ring in cycles: the title said 6 times (or 30 s of sound), then 30 s of silence, repeating until you answer; fixed alarms that went quiet after a single beep": "闹钟现在按周期响铃：标题朗读约6次（或30秒声音），然后静音30秒，直到您操作才重复；并修复了响一声后就安静的问题",
+    "Month view: each day shows as many notes as fit in the cell, the rest under \"+X more\"; note titles in the timeline overviews (Day/Week) now wrap onto multiple lines": "月视图：每天的单元格显示能容纳的全部笔记，其余显示为“+X 条更多”；时间线概览（日/周）中的笔记标题现在支持多行换行",
     "All your settings now sync with remmin.json: preferences, theme, language, voices and the API keys (OpenAI, Mistral, KLIPY). On a new device you only enter the GitHub token; per setting the newest change wins": "现在你的所有设置都会与 remmin.json 同步：偏好、主题、语言、语音以及 API 密钥（OpenAI、Mistral、KLIPY）。在新设备上只需输入 GitHub 令牌；每项设置以最新的更改为准",
     "An unanswered alarm now rings for 1 minute 30 seconds — exactly two sound phases — and then snoozes itself for the snooze minutes set in the note": "无人应答的闹钟现在响1分30秒——正好两个声音阶段——之后按笔记中设置的贪睡分钟数自动贪睡",
     "The tick you hear when clicking buttons is now an octave lower (half the frequency)": "点击按钮时的咔哒声现在低了一个八度（频率减半）",

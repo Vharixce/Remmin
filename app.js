@@ -10825,19 +10825,82 @@ RemminStore.ready.then(async () => {
                 })
             ];
             if (holidays.length) cell.classList.add('has-holiday');
-            if (items.length > 2) cell.classList.add('has-more'); // phones: dot top-right for "more than 2"
             const memoMark = memos.length
                 ? `<span class="calendar-memo" title="${escapeHtml(memos.map((m) => m.title.trim() || 'Untitled').join('\n'))}">${MEMO}</span>` : '';
+            // all chips go in; fitMonthChips below hides the ones that do not fit behind "+X more"
             cell.innerHTML = `<div class="calendar-day-number">${day.getDate()}${memoMark}</div>` +
                 (items.length
-                    ? `<div class="calendar-chips">${items.slice(0, 2).join('')}${items.length > 2 ? `<div class="calendar-more">+${items.length - 2} more</div>` : ''}</div>${scheduled.length ? '<div class="calendar-dot"></div>' : ''}`
+                    ? `<div class="calendar-chips">${items.join('')}<div class="calendar-more" hidden></div></div>${scheduled.length ? '<div class="calendar-dot"></div>' : ''}`
                     : '');
             grid.appendChild(cell);
         }
 
         if (state.calendarDay) renderTimeView('day', false);
         renderCalendarDay();
+        fitMonthChips();
     }
+
+    // Month view: show as many chips per day as fit in the cell; the rest hide behind "+X more".
+    // The cell heights are measured with the chip boxes hidden, so a busy day cannot stretch
+    // its row: every row keeps the height the layout gives it.
+    function fitMonthChips() {
+        const grid = $('calendarGrid');
+        if (!grid || grid.hidden || !grid.getBoundingClientRect().height) return; // not shown: nothing to measure
+        const cells = [...grid.children].filter((cell) => cell.querySelector('.calendar-chips'));
+        if (!cells.length) return;
+        const boxes = cells.map((cell) => cell.querySelector('.calendar-chips'));
+        // reset: every chip visible, no "+X more"; the boxes stay hidden while the caps are measured
+        boxes.forEach((box) => {
+            box.style.display = 'none';
+            box.querySelectorAll('.calendar-chip, .holiday-chip').forEach((chip) => { chip.style.display = ''; });
+            const more = box.querySelector('.calendar-more');
+            if (more) { more.hidden = true; more.textContent = ''; }
+        });
+        const caps = cells.map((cell) => cell.getBoundingClientRect().height);
+        boxes.forEach((box) => { box.style.display = ''; });
+        // one batch of reads: how tall each chips box is with all its chips visible
+        const full = boxes.map((box) => box.getBoundingClientRect().height);
+        cells.forEach((cell, i) => {
+            const box = boxes[i];
+            const cs = getComputedStyle(cell);
+            const boxCs = getComputedStyle(box);
+            const num = cell.querySelector('.calendar-day-number');
+            // the height the chips box may take inside the cell (1 px safety margin)
+            const avail = caps[i] - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) -
+                parseFloat(cs.borderTopWidth) - parseFloat(cs.borderBottomWidth) -
+                (num ? num.getBoundingClientRect().height : 0) -
+                parseFloat(boxCs.marginTop) - parseFloat(boxCs.marginBottom) - 1;
+            if (full[i] <= avail) { cell.classList.remove('has-more'); return; }
+            trimMonthCell(cell, box, avail);
+        });
+    }
+
+    // hide the chips of one day cell from the bottom up until they fit; "+X more" counts them
+    function trimMonthCell(cell, box, avail) {
+        const chips = [...box.querySelectorAll('.calendar-chip, .holiday-chip')];
+        const more = box.querySelector('.calendar-more');
+        const fits = () => box.getBoundingClientRect().height <= avail;
+        if (more) { more.textContent = '+1 more'; more.hidden = false; }
+        let hiddenCount = 0;
+        while (!fits() && hiddenCount < chips.length) {
+            chips[chips.length - 1 - hiddenCount].style.display = 'none';
+            hiddenCount++;
+            if (more) more.textContent = `+${hiddenCount} more`;
+        }
+        cell.classList.toggle('has-more', hiddenCount > 0); // phones: a dot top-right
+        if (!fits() && more) more.hidden = true; // not even the "+X more" line fits
+    }
+
+    // re-fit the month chips after a window resize (the cells change height)
+    let monthFitTimer = null;
+    window.addEventListener('resize', () => {
+        clearTimeout(monthFitTimer);
+        monthFitTimer = setTimeout(() => {
+            const view = state.prefs.calendarView;
+            if (state.prefs.activeTab === 'calendar' && state.prefs.calendarMode !== 'clock' &&
+                view !== 'week' && view !== 'day') fitMonthChips();
+        }, 150);
+    });
 
     // readable text on a coloured chip
     function textColorFor(hex) {
@@ -24544,6 +24607,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'Month view: each day shows as many notes as fit in the cell, the rest under "+X more"; note titles in the timeline overviews (Day/Week) now wrap onto multiple lines',
         'All your settings now sync with remmin.json: preferences, theme, language, voices and the API keys (OpenAI, Mistral, KLIPY). On a new device you only enter the GitHub token; per setting the newest change wins',
         'An unanswered alarm now rings for 1 minute 30 seconds — exactly two sound phases — and then snoozes itself for the snooze minutes set in the note',
         'Alarms now ring in cycles: the title said 6 times (or 30 s of sound), then 30 s of silence, repeating until you answer; fixed alarms that went quiet after a single beep',
@@ -24649,7 +24713,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Update 2.3.0: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Update 2.3.1: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)

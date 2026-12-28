@@ -3043,7 +3043,7 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
 .ct-top-cell.drag-over { background: rgba(var(--primary-rgb), .2); }
 .ct-chip {
     font-size: 11px; line-height: 1.3; padding: 2px 5px; border-radius: 4px; background: rgba(var(--primary-rgb), .22); color: var(--text);
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: grab;
+    white-space: normal; overflow-wrap: anywhere; overflow: hidden; cursor: grab;
 }
 .ct-chip.memo { background: transparent; border: 1px dashed var(--border); color: var(--text-dim); }
 .ct-top-cell .holiday-chip { font-size: 11px; }
@@ -3073,7 +3073,7 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
 .ct-event {
     position: absolute; height: calc(var(--ct-hour) / 2 - 2px); min-height: 18px; box-sizing: border-box; overflow: hidden;
     padding: 2px 5px; border-radius: 5px; background: rgba(var(--primary-rgb), .85); color: var(--on-primary); border-left: 3px solid rgba(0, 0, 0, .25);
-    font-size: 11px; line-height: 1.35; white-space: nowrap; text-overflow: ellipsis; cursor: grab; z-index: 1;
+    font-size: 11px; line-height: 1.35; white-space: normal; overflow-wrap: anywhere; cursor: grab; z-index: 1;
     box-shadow: 0 1px 3px rgba(0, 0, 0, .35);
 }
 .ct-event.recurring { background: rgba(45, 212, 191, .8); color: #0b1f1c; }

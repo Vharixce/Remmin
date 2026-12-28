@@ -108,6 +108,29 @@ Plain HTML/CSS/JS — no build step, no npm. Open `index.html` to run.
   tinyld cannot tell the language of such short texts. One-word titles keep the site language
 - `lang/` — language files
 
+### Settings sync (remmin.json)
+- All user settings travel in the `settings` field of every sync snapshot (GitHub, own server,
+  account E2EE, .json export): `SYNC_SETTINGS` in app.js (near `savePrefs`) lists them —
+  preferences from `state.prefs` (sidebar side, tray/startup, background lines, vibration,
+  calendar day hours, snapping, …), theme / language / highlight colour / grid line width
+  (local storage), read-aloud voice/rate/volume, email address, alarm sounds, and the secrets:
+  the AI config (`remmin.dictate.v1`, OpenAI + Mistral keys; NOT its per-device `wake` flag) and
+  the KLIPY key. Secrets are written as `"b64:…"` (base64 of the JSON) — obfuscation only, the
+  protection is the private repo / own server / E2EE.
+- Format: `settings.items[name] = { v, at }`; per setting the newest `at` wins
+  (`mergeSettings`), equal dates → the remote one. Dates live in `remmin.settingsMeta.v1`
+  (`{ name: { s: hash, at } }`); `refreshSettingsMeta()` dates every change (only after
+  `syncReady`). On first sight a value that was already set gets an old date (2000-01-01, or the
+  old `settingsAt` for the legacy fields), a default gets none — so a fresh device with only the
+  GitHub token never overwrites another device's keys. The old flat fields (holidays, clocks,
+  broadcast, imgSize, collageColors, email, alarmSound, alarmSounds, `at`) are still written for
+  older clients, and a remote without `items` is read through them.
+- Not synced (per device): the GitHub/server/account connection itself, window/sidebar sizes,
+  open tabs, active view, expanded folders, recording/camera sources, the wake watcher.
+- New synced setting: add it to `SYNC_SETTINGS` (with `valid`, and `def` if it has a default);
+  a change is picked up via `savePrefs()`, `RemminStore.set/remove` of its `storeKey`, or an
+  explicit `settingsTouched()` call (local-storage settings).
+
 ### AI / TTS / STT architecture
 - **STT (speech-to-text)**: OpenAI (`gpt-4o-mini-transcribe`, `whisper-1`) and
   Mistral Voxtral (`voxtral-mini-latest`). Configured in AI settings (Dictate tab).

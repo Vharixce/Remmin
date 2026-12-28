@@ -287,8 +287,8 @@ const RemminStore = (() => {
     return {
         ready,
         get: (key) => (cache.has(key) ? cache.get(key) : null),
-        set(key, value) { cache.set(key, value); put(key, value); onChange(); },
-        remove(key) { cache.delete(key); put(key, null); onChange(); },
+        set(key, value) { cache.set(key, value); put(key, value); onChange(key); },
+        remove(key) { cache.delete(key); put(key, null); onChange(key); },
         // the records: not kept in memory here
         put(key, value) { put(key, value); onChange(); },
         // a file (a Blob, or data:…;base64 text) and what is known about it
@@ -474,6 +474,7 @@ RemminStore.ready.then(async () => {
         themeColors = {};
         document.querySelector('meta[name="theme-color"]').content = themeColor('--bg');
         try { if (name === 'grey') localStorage.removeItem('remmin-theme'); else localStorage.setItem('remmin-theme', name); } catch (_) { /* only now */ }
+        settingsTouched(); // synced with remmin.json
     }
     // the volume audio / video starts at when you open it (in %), unless you set one for it
     const DEF_VOL = 25;
@@ -1227,55 +1228,268 @@ RemminStore.ready.then(async () => {
         markChanged();
         scheduleGithubSave();
     };
-    const savePrefs = () => writeJSON(STORAGE.prefs, state.prefs);
-    // Holiday choices and world clocks also go into remmin.json (the newest change wins)
+    const savePrefs = () => { writeJSON(STORAGE.prefs, state.prefs); settingsTouched(); };
+    // a setting that goes into remmin.json changed: it is synced (see SYNC_SETTINGS below)
     function settingsChanged() {
-        state.prefs.settingsAt = new Date().toISOString();
         savePrefs();
-        markChanged();
-        scheduleGithubSave();
+        settingsTouched(true);
     }
     const ALARM_SOUND_KEY = 'remmin.alarmSound.v1';
     // 🗣️ the alarm "sound" that is a voice saying the title of the note (a note's alarmSound, or the sound for all notes)
     const ALARM_TTS = 'tts:title';
     const ALARM_TTS_NAME = 'Title text to speech';
     const EMAIL_ADDRESS_KEY = 'remmin.emailAddress.v1';
-    function syncedSettings() {
-        const p = state.prefs;
-        const sound = RemminStore.get(ALARM_SOUND_KEY) || '';
-        const email = RemminStore.get(EMAIL_ADDRESS_KEY) || '';
-        if (!p.settingsAt && !Array.isArray(p.holidays) && !Array.isArray(p.clocks) && typeof p.broadcast !== 'string' &&
-            !p.imgSize && !p.collageColors && !sound && !email && !Array.isArray(p.alarmSounds)) return null;
-        return {
-            holidays: Array.isArray(p.holidays) ? [...p.holidays] : null,
-            clocks: Array.isArray(p.clocks) ? [...p.clocks] : null,
-            ...(typeof p.broadcast === 'string' ? { broadcast: p.broadcast } : {}),
-            ...(p.imgSize ? { imgSize: p.imgSize } : {}),
-            ...(p.collageColors ? { collageColors: { ...p.collageColors } } : {}),
-            email,
-            alarmSound: sound, // '' = the standard sound
-            ...(Array.isArray(p.alarmSounds) ? { alarmSounds: p.alarmSounds.map((x) => ({ src: x.src, name: x.name })) } : {}),
-            at: p.settingsAt || null
-        };
+
+    /* ---------------- the settings in remmin.json (GitHub, own server, account, .json export) ----------------
+     * All user settings travel with the notes: preferences, theme, language, read-aloud voice, the AI settings
+     * with the OpenAI / Mistral API keys, the KLIPY key, the email address and the alarm sounds. A new device
+     * only needs the GitHub token: everything else comes from remmin.json.
+     * Every setting has its own date (settings.items[name] = { v, at }): per setting the newest change wins, so a
+     * fresh device (its untouched defaults have no date) never overwrites the keys of another device. Equal dates:
+     * the one in remmin.json. The secrets are written base64-encoded ("b64:…"): that keeps them out of plain
+     * sight, it is NOT encryption — the protection is the private repo / your own server (or account E2EE).
+     * The old fields (holidays, clocks, …, at) are written too, for older Remmin versions.
+     * What stays on this device: the GitHub / server / account connection itself, window sizes, open tabs and
+     * other view state, the hands-free wake setting (the microphone) and the camera / recording sources. */
+    const SETTINGS_META_KEY = 'remmin.settingsMeta.v1'; // name → { s: hash of the value, at: date of its last change }
+    const OLD_SETTING_AT = '2000-01-01T00:00:00.000Z';  // a setting that existed before it had a date: loses to any real change
+    const LEGACY_SETTINGS = ['holidays', 'clocks', 'broadcast', 'imgSize', 'collageColors', 'email', 'alarmSound', 'alarmSounds'];
+    const vStr = (max) => (v) => (typeof v === 'string' ? v.slice(0, max) : undefined);
+    const vBool = (v) => (typeof v === 'boolean' ? v : undefined);
+    const vOneOf = (list) => (v) => (list.includes(v) ? v : undefined);
+    const vNum = (min, max) => (v) => (typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max ? v : undefined);
+    const vList = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string').slice(0, 100) : undefined);
+    const prefItem = (name, valid, extra = {}) => ({ name, valid, get: () => state.prefs[name], set: (v) => { state.prefs[name] = v; }, ...extra });
+    const storeItem = (name, key, valid, extra = {}) => ({ name, valid, get: () => RemminStore.get(key) || '',
+        set: (v) => { if (v) RemminStore.set(key, v); else RemminStore.remove(key); }, storeKey: key, ...extra });
+    const lsGet = (key) => { try { return localStorage.getItem(key); } catch (_) { return null; } };
+    const calendarRefresh = () => {
+        if (state.prefs.activeTab !== 'calendar') return;
+        if (state.prefs.calendarMode === 'clock') renderClocks(); else renderCalendar();
+    };
+    const SYNC_SETTINGS = [
+        // (the ones older versions synced too)
+        prefItem('holidays', vList, { after: () => { syncHolidayCheckboxes(); calendarRefresh(); } }),
+        prefItem('clocks', vList, { after: calendarRefresh }),
+        prefItem('broadcast', vStr(300), { after: () => renderBroadcast() }),
+        prefItem('imgSize', (v) => ([12, 24, 48, 12.5, 25, 50, 100].includes(Number(v)) ? ({ 12: 12.5, 24: 25, 48: 50 })[Number(v)] || Number(v) : undefined)),
+        prefItem('collageColors', (v) => {
+            if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+            const out = {};
+            ['sticky', 'frame', 'arrow', 'shape'].forEach((k) => { if (/^#[0-9a-f]{6}$/i.test(v[k] || '')) out[k] = v[k]; });
+            return out;
+        }),
+        storeItem('email', EMAIL_ADDRESS_KEY, vStr(200)),
+        storeItem('alarmSound', ALARM_SOUND_KEY, (v) => (typeof v === 'string' && (v === '' || v === ALARM_TTS || /^data:(?:audio|video)\//.test(v)) ? v : undefined),
+            { after: () => { if (typeof refreshAlarmSoundModal === 'function') refreshAlarmSoundModal(); } }),
+        prefItem('alarmSounds', (v) => (Array.isArray(v) ? v
+            .filter((x) => x && typeof x.src === 'string' && (isMediaRef(x.src) || /^(?:data:(?:audio|video)\/|https?:\/\/)/.test(x.src)))
+            .slice(0, 50).map((x) => ({ src: x.src, name: String(x.name || 'Audio').slice(0, 80) })) : undefined),
+            { after: () => { if ($('alarmSoundModal').classList.contains('active')) refreshAlarmSoundModal(); } }),
+        // preferences
+        prefItem('sidebarSide', vOneOf(['left', 'right']), { def: 'left', after: () => applyLayout() }),
+        prefItem('webPicType', vStr(20), { def: '' }),
+        prefItem('closeToTray', vBool, { def: true, after: () => {
+            if (window.remminDesktop && window.remminDesktop.setCloseToTray) window.remminDesktop.setCloseToTray(state.prefs.closeToTray !== false);
+        } }),
+        prefItem('openAtLogin', vBool, { def: true, after: () => {
+            if (window.remminDesktop && window.remminDesktop.setOpenAtLogin) window.remminDesktop.setOpenAtLogin(state.prefs.openAtLogin === true);
+        } }),
+        prefItem('bgLines', vBool, { def: false, after: () => { if (bgLinesSet) bgLinesSet(state.prefs.bgLines === true); } }),
+        prefItem('alarmVibrate', vBool, { def: true, after: () => syncNativeAlarms(true) }),
+        prefItem('calendarDayStart', vNum(0, 24), { after: calendarRefresh }),
+        prefItem('calendarDayEnd', vNum(0, 24), { after: calendarRefresh }),
+        prefItem('drawCopyBg', vBool),
+        prefItem('collageSnap', vBool),
+        prefItem('collageSnapPx', vNum(0, 200)),
+        // (kept in local storage: index.html / i18n.js read them before the app starts)
+        { name: 'theme', def: 'grey', valid: vOneOf(THEMES), get: () => lsGet('remmin-theme') || 'grey',
+            set: (v) => setTheme(v), after: () => {
+                updatePickedTheme();
+                if (state.prefs.mode === 'draw') renderStrokes();
+                if (state.prefs.mode === 'grid') renderGrid();
+            } },
+        { name: 'language', def: 'en', valid: vOneOf(['en', 'fr', 'es', 'zh', 'ja', 'ko', 'de', 'nl']), get: () => lsGet('remmin-lang') || 'en',
+            set: (v) => {
+                try { if (v === 'en') localStorage.removeItem('remmin-lang'); else localStorage.setItem('remmin-lang', v); } catch (_) { /* only now */ }
+                I18N.set(v).catch(() => {});
+            } },
+        { name: 'hilite', def: DEFAULT_HILITE, valid: (v) => (v === '' || HILITE_PICK.has(v) ? v : undefined), get: () => hiliteColor, set: (v) => setHiliteColor(v) },
+        { name: 'gridLine', def: 4, valid: vNum(1, 20), get: () => gridLineW, set: (v) => {
+            gridLineW = Math.round(v);
+            try { localStorage.setItem('remmin-grid-line', String(gridLineW)); } catch (_) { /* ignore */ }
+            $('gridLineSize').value = String(gridLineW);
+            $('gridLineSizeLabel').textContent = String(gridLineW);
+        } },
+        // read aloud
+        storeItem('readVoice', 'remmin.readAloud.v1', vOneOf(['', 'browser', 'ai', 'mistral'])),
+        storeItem('mistralVoice', 'remmin.mistralVoice.v1', vStr(80)),
+        storeItem('readRate', 'remmin.readRate.v1', vStr(10)),
+        storeItem('readVolume', 'remmin.readVolume.v1', vStr(20)),
+        // API keys (secret: base64 in the file)
+        storeItem('klipyKey', 'remmin.klipyKey.v1', vStr(300), { secret: true }),
+        { name: 'ai', secret: true, storeKey: 'remmin.dictate.v1',
+            // the AI settings: provider, keys, models and voices — not "wake" (always listening is chosen per device)
+            get: () => (RemminStore.get('remmin.dictate.v1') ? dictateCfg() : ''),
+            valid: (v) => {
+                if (v === '') return '';
+                if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+                const { wake, ...rest } = dictateNorm(v); // eslint-disable-line no-unused-vars
+                return rest;
+            },
+            set: (v) => {
+                if (!v) { RemminStore.remove('remmin.dictate.v1'); return; }
+                RemminStore.set('remmin.dictate.v1', JSON.stringify({ ...v, wake: dictateCfg().wake }));
+            },
+            after: () => { dictateDraft = null; updateWakeWatch(); } }
+    ];
+    const SYNC_SETTING = new Map(SYNC_SETTINGS.map((d) => [d.name, d]));
+    const SYNC_STORE_KEYS = new Set(SYNC_SETTINGS.filter((d) => d.storeKey).map((d) => d.storeKey));
+    // secrets in the file: base64 of the JSON (UTF-8)
+    function encodeSecret(v) {
+        const bytes = new TextEncoder().encode(JSON.stringify(v));
+        let bin = '';
+        for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        return `b64:${btoa(bin)}`;
     }
+    function decodeSecret(s) {
+        if (typeof s !== 'string' || !s.startsWith('b64:')) return undefined;
+        try { return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(s.slice(4)), (c) => c.charCodeAt(0)))); } catch (_) { return undefined; }
+    }
+    // a short hash of a value (to see that it changed without keeping a copy of it)
+    function valueHash(v) {
+        const str = stableStringify(v);
+        let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+        for (let i = 0; i < str.length; i++) {
+            const c = str.charCodeAt(i);
+            h1 = Math.imul(h1 ^ c, 2654435761);
+            h2 = Math.imul(h2 ^ c, 1597334677);
+        }
+        h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+        h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+        return `${(h2 >>> 0).toString(36)}${(h1 >>> 0).toString(36)}:${str.length}`;
+    }
+    const settingNow = (d) => { try { return d.valid(d.get()); } catch (_) { return undefined; } };
+    // never set by the user here: no value, or the default
+    const settingUnset = (d, v) => v === undefined || v === null || v === '' ||
+        ('def' in d && stableStringify(v) === stableStringify(d.def));
+    let settingsMeta = null;
+    const settingsMetaNow = () => {
+        if (!settingsMeta) {
+            settingsMeta = readJSON(SETTINGS_META_KEY, {});
+            if (!settingsMeta || typeof settingsMeta !== 'object') settingsMeta = {};
+        }
+        return settingsMeta;
+    };
+    /* Give every setting that changed since the last look a new date. The first look (also right after this
+     * version is installed): a value that was set already gets an old date, a default gets none.
+     * Gives true when a real change was found. */
+    function refreshSettingsMeta() {
+        if (!syncReady) return false; // the settings of this device are only all loaded then
+        const meta = settingsMetaNow(), now = new Date().toISOString();
+        let changed = false, dirty = false;
+        SYNC_SETTINGS.forEach((d) => {
+            const v = settingNow(d), s = valueHash(v === undefined ? null : v), rec = meta[d.name];
+            if (!rec) {
+                meta[d.name] = { s, at: settingUnset(d, v) ? null : (LEGACY_SETTINGS.includes(d.name) && state.prefs.settingsAt) || OLD_SETTING_AT };
+                dirty = true;
+            } else if (rec.s !== s) {
+                meta[d.name] = { s, at: now };
+                changed = dirty = true;
+            }
+        });
+        if (dirty) writeJSON(SETTINGS_META_KEY, meta);
+        return changed;
+    }
+    let settingsTimer = null;
+    // something that may be a synced setting was saved: look a moment later (many saves in a row: one look)
+    function settingsTouched(soon = false) {
+        clearTimeout(settingsTimer);
+        settingsTimer = setTimeout(() => {
+            if (refreshSettingsMeta()) { markChanged(); scheduleGithubSave(); }
+        }, soon ? 50 : 800);
+    }
+    // the settings as remmin.json has them, from { name: { v, at } } (v as in the file: secrets encoded)
+    function buildSettings(items) {
+        const names = Object.keys(items).filter((n) => SYNC_SETTING.has(n)).sort();
+        if (!names.length) return null;
+        const val = (n) => (items[n] ? (SYNC_SETTING.get(n).secret ? decodeSecret(items[n].v) : items[n].v) : undefined);
+        let at = null;
+        names.forEach((n) => { if (items[n].at && timeOf(items[n].at) > timeOf(at)) at = items[n].at; });
+        const out = { holidays: Array.isArray(val('holidays')) ? val('holidays') : null, clocks: Array.isArray(val('clocks')) ? val('clocks') : null };
+        if (typeof val('broadcast') === 'string') out.broadcast = val('broadcast');
+        if (val('imgSize')) out.imgSize = val('imgSize');
+        if (val('collageColors')) out.collageColors = val('collageColors');
+        if (typeof val('email') === 'string') out.email = val('email');
+        if (typeof val('alarmSound') === 'string') out.alarmSound = val('alarmSound');
+        if (Array.isArray(val('alarmSounds'))) out.alarmSounds = val('alarmSounds');
+        out.at = at;
+        out.items = Object.fromEntries(names.map((n) => [n, { v: items[n].v, at: items[n].at || null }]));
+        return out;
+    }
+    // the settings of this device
+    function syncedSettings() {
+        refreshSettingsMeta();
+        const meta = settingsMetaNow(), items = {};
+        SYNC_SETTINGS.forEach((d) => {
+            const rec = meta[d.name];
+            if (!rec || !rec.at) return; // never set here: nothing to tell
+            const v = settingNow(d);
+            if (v === undefined) return;
+            items[d.name] = { v: d.secret ? encodeSecret(v) : v, at: rec.at };
+        });
+        return buildSettings(items);
+    }
+    // the settings from remmin.json / a .json file, checked; older versions only had the old fields (one date for all)
     function validSettings(v) {
         if (!v || typeof v !== 'object') return null;
-        const list = (a) => (Array.isArray(a) ? a.filter((x) => typeof x === 'string').slice(0, 100) : null);
-        const out = { holidays: list(v.holidays), clocks: list(v.clocks), at: typeof v.at === 'string' ? v.at : null };
-        if (typeof v.broadcast === 'string') out.broadcast = v.broadcast.slice(0, 300);
-        if ([12, 24, 48, 12.5, 25, 50, 100].includes(Number(v.imgSize))) out.imgSize = ({ 12: 12.5, 24: 25, 48: 50 })[Number(v.imgSize)] || Number(v.imgSize);
-        if (v.collageColors && typeof v.collageColors === 'object') {
-            out.collageColors = {};
-            ['sticky', 'frame', 'arrow', 'shape'].forEach((k) => { if (/^#[0-9a-f]{6}$/i.test(v.collageColors[k] || '')) out.collageColors[k] = v.collageColors[k]; });
+        const items = {};
+        const take = (d, value, at) => {
+            const ok = d.valid(value);
+            if (ok !== undefined) items[d.name] = { v: d.secret ? encodeSecret(ok) : ok, at: typeof at === 'string' && timeOf(at) ? at : null };
+        };
+        if (v.items && typeof v.items === 'object') {
+            SYNC_SETTINGS.forEach((d) => {
+                const e = v.items[d.name];
+                if (!e || typeof e !== 'object') return;
+                const value = d.secret ? decodeSecret(e.v) : e.v;
+                if (value !== undefined) take(d, value, e.at);
+            });
+        } else {
+            LEGACY_SETTINGS.forEach((n) => { if (v[n] !== undefined && v[n] !== null) take(SYNC_SETTING.get(n), v[n], v.at); });
         }
-        if (typeof v.email === 'string') out.email = v.email.slice(0, 200);
-        if (typeof v.alarmSound === 'string' && (v.alarmSound === '' || v.alarmSound === ALARM_TTS || /^data:(?:audio|video)\//.test(v.alarmSound))) out.alarmSound = v.alarmSound;
-        if (Array.isArray(v.alarmSounds)) {
-            out.alarmSounds = v.alarmSounds
-                .filter((x) => x && typeof x.src === 'string' && (isMediaRef(x.src) || /^(?:data:(?:audio|video)\/|https?:\/\/)/.test(x.src)))
-                .slice(0, 50).map((x) => ({ src: x.src, name: String(x.name || 'Audio').slice(0, 80) }));
-        }
-        return out.holidays || out.clocks || out.at || 'broadcast' in out ? out : null;
+        return buildSettings(items);
+    }
+    // per setting: the newest change wins; equal dates (or none): the one in remmin.json
+    function mergeSettings(local, remote) {
+        if (!local) return remote || null;
+        if (!remote) return local;
+        const li = local.items || {}, ri = remote.items || {}, items = {};
+        new Set([...Object.keys(li), ...Object.keys(ri)]).forEach((n) => {
+            const l = li[n], r = ri[n];
+            items[n] = !l ? r : !r ? l : (timeOf(l.at) > timeOf(r.at) ? l : r);
+        });
+        return buildSettings(items);
+    }
+    // put settings from remmin.json / a .json file into the app (only what differs)
+    function applySettings(set) {
+        if (!set || !set.items) return;
+        refreshSettingsMeta(); // a change made here just now keeps its own date first
+        const meta = settingsMetaNow(), afters = new Set();
+        Object.entries(set.items).forEach(([n, e]) => {
+            const d = SYNC_SETTING.get(n);
+            if (!d || !e) return;
+            const v = d.valid(d.secret ? decodeSecret(e.v) : e.v);
+            if (v === undefined) return;
+            if (stableStringify(settingNow(d)) !== stableStringify(v)) {
+                try { d.set(v); if (d.after) afters.add(d.after); } catch (err) { console.warn('Could not apply setting', n, err); }
+            }
+            const now = settingNow(d);
+            meta[n] = { s: valueHash(now === undefined ? null : now), at: e.at || (meta[n] && meta[n].at) || null };
+        });
+        writeJSON(SETTINGS_META_KEY, meta);
+        writeJSON(STORAGE.prefs, state.prefs);
+        afters.forEach((fn) => { try { fn(); } catch (err) { console.warn('Could not refresh after a setting', err); } });
     }
     const saveAlarms = () => writeJSON(STORAGE.alarms, state.alarms);
 
@@ -5493,6 +5707,7 @@ RemminStore.ready.then(async () => {
         hiliteColor = c || '';
         try { localStorage.setItem('remmin-hilite', hiliteColor); } catch (_) { /* ignore */ }
         showHiliteColor();
+        settingsTouched();
     }
     // the selected text (in root) gets this background; '' = no background
     // the selected text gets this background ('' = none). Done by hand, not with execCommand('hiliteColor'):
@@ -7531,7 +7746,7 @@ RemminStore.ready.then(async () => {
     });
 
     /* ---------------- KLIPY GIFs ----------------
-     * Needs a free KLIPY API key (klipy.com/developers), kept on this device. */
+     * Needs a free KLIPY API key (klipy.com/developers), synced with remmin.json (SYNC_SETTINGS). */
     const KLIPY_KEY = 'remmin.klipyKey.v1';
     const KLIPY_USER = 'remmin.klipyUser.v1';
     let gifPicker = null;
@@ -7552,7 +7767,7 @@ RemminStore.ready.then(async () => {
                 <div class="gif-key" hidden>
                     <p data-i18n-html>To use KLIPY GIFs, you need a free API key. Make one at
                     <a href="https://klipy.com/developers" target="_blank" rel="noopener noreferrer">klipy.com/developers</a>
-                    and paste it here. It is kept on this device only.</p>
+                    and paste it here. It is synced with your notes (remmin.json).</p>
                     <div class="gif-key-row"><input type="text" class="gif-key-input" placeholder="KLIPY API key" autocomplete="off" spellcheck="false"><button type="button" class="btn btn-primary gif-key-save">Save</button></div>
                 </div>
                 <div class="gif-grid"></div>
@@ -23651,6 +23866,7 @@ RemminStore.ready.then(async () => {
         gridLineW = Math.min(20, Math.max(1, Math.round(+$('gridLineSize').value) || 4));
         $('gridLineSizeLabel').textContent = String(gridLineW);
         try { localStorage.setItem('remmin-grid-line', String(gridLineW)); } catch (_) { /* ignore */ }
+        settingsTouched();
         if (gridTool !== 'line') setGridTool('line');
     });
     // ⁘ dots instead of lines (per note)
@@ -24033,6 +24249,7 @@ RemminStore.ready.then(async () => {
         });
     });
     document.addEventListener('remmin-lang', () => {
+        settingsTouched(); // the language is synced with remmin.json
         $('langSelect').value = I18N.lang;
         // what was made with I18N.tr instead of on the page
         renderBroadcast();
@@ -24327,6 +24544,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'All your settings now sync with remmin.json: preferences, theme, language, voices and the API keys (OpenAI, Mistral, KLIPY). On a new device you only enter the GitHub token; per setting the newest change wins',
         'An unanswered alarm now rings for 1 minute 30 seconds — exactly two sound phases — and then snoozes itself for the snooze minutes set in the note',
         'Alarms now ring in cycles: the title said 6 times (or 30 s of sound), then 30 s of silence, repeating until you answer; fixed alarms that went quiet after a single beep',
         'Alarm settings show the permission status live, every alarm now also vibrates (can be turned off in Settings), and on the phone the broadcast strip stays visible in every Settings tab',
@@ -24431,7 +24649,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Update 2.2.14: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Update 2.3.0: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)
@@ -24491,7 +24709,7 @@ RemminStore.ready.then(async () => {
     /* ---------------- 🎙️ Dictate: voice commands with the user's own ChatGPT (OpenAI) or Mistral key ----------------
      * Listen → speech to text → the AI turns it into actions (JSON) → Remmin carries them out here:
      * a planned note, a note in the Explorer only, or "what is planned on …" (answered from the notes on
-     * this device: the notes themselves are never sent). The key is kept on this device, not synced. */
+     * this device: the notes themselves are never sent). The settings and keys are synced with remmin.json (see SYNC_SETTINGS). */
     const DICTATE_KEY = 'remmin.dictate.v1';
     const DICTATE_PROVIDERS = {
         openai: {
@@ -24513,6 +24731,11 @@ RemminStore.ready.then(async () => {
     function dictateCfg() {
         let c = {};
         try { c = JSON.parse(RemminStore.get(DICTATE_KEY) || '{}') || {}; } catch (_) { c = {}; }
+        return dictateNorm(c);
+    }
+    // a Dictate config (stored, or from remmin.json) with only known values
+    function dictateNorm(c) {
+        if (!c || typeof c !== 'object') c = {};
         const out = { provider: DICTATE_PROVIDERS[c.provider] ? c.provider : 'openai' };
         const str = (v) => (typeof v === 'string' ? v.trim() : '');
         Object.keys(DICTATE_PROVIDERS).forEach((p) => {
@@ -24671,7 +24894,7 @@ RemminStore.ready.then(async () => {
         dictateDraft[dictateDraft.provider].key = '';
         RemminStore.set(DICTATE_KEY, JSON.stringify(dictateDraft));
         fillDictateSettings();
-        toast('API key removed from this device');
+        toast('API key removed');
     });
 
     /* ---- Mistral TTS settings (cloud voice, Voxtral) ---- */
@@ -26988,9 +27211,8 @@ RemminStore.ready.then(async () => {
         const lp = local.privatePass || null, rp = remote.privatePass || null;
         const pass = !lp ? rp : !rp ? lp : (timeOf(lp.setAt) > timeOf(rp.setAt) ? lp : rp);
 
-        // holiday choices + clocks: the newest change wins; with no dates, the ones in remmin.json
-        const ls = local.settings || null, rs = remote.settings || null;
-        const settings = !ls ? rs : !rs ? ls : (timeOf(ls.at) > timeOf(rs.at) ? ls : rs);
+        // the settings (preferences, API keys, …): per setting the newest change wins; with no dates, the ones in remmin.json
+        const settings = mergeSettings(local.settings || null, remote.settings || null);
 
         // the trash: everything from both sides, minus what was restored or deleted forever
         const trashGoneAll = mergeGone(local.trashGone, remote.trashGone);
@@ -27002,30 +27224,6 @@ RemminStore.ready.then(async () => {
         const media = pickMedia(allMedia, notes, trash, [...(state.prefs.alarmSounds || []), ...((settings && settings.alarmSounds) || [])]);
 
         return { notes, folders, deleted, privatePass: pass, settings, trash, trashGone: trashGoneAll, updatedAt: laterIso(local.updatedAt, remote.updatedAt), media };
-    }
-
-    // Holiday choices + clocks from remmin.json / a .json file
-    function applySettings(set) {
-        if (set.holidays) state.prefs.holidays = [...set.holidays];
-        if (set.clocks) state.prefs.clocks = [...set.clocks];
-        if (typeof set.broadcast === 'string') { state.prefs.broadcast = set.broadcast; renderBroadcast(); }
-        if (set.imgSize) state.prefs.imgSize = set.imgSize;
-        if (set.collageColors) state.prefs.collageColors = { ...set.collageColors };
-        if (typeof set.email === 'string') { if (set.email) RemminStore.set(EMAIL_ADDRESS_KEY, set.email); else RemminStore.remove(EMAIL_ADDRESS_KEY); }
-        if (Array.isArray(set.alarmSounds)) {
-            state.prefs.alarmSounds = set.alarmSounds.map((x) => ({ src: x.src, name: x.name }));
-            if ($('alarmSoundModal').classList.contains('active')) refreshAlarmSoundModal();
-        }
-        if (typeof set.alarmSound === 'string' && set.alarmSound !== (RemminStore.get(ALARM_SOUND_KEY) || '')) {
-            if (set.alarmSound) RemminStore.set(ALARM_SOUND_KEY, set.alarmSound); else RemminStore.remove(ALARM_SOUND_KEY);
-            if (typeof refreshAlarmSoundModal === 'function') refreshAlarmSoundModal();
-        }
-        state.prefs.settingsAt = set.at || state.prefs.settingsAt || null;
-        savePrefs();
-        syncHolidayCheckboxes();
-        if (state.prefs.activeTab === 'calendar') {
-            if (state.prefs.calendarMode === 'clock') renderClocks(); else renderCalendar();
-        }
     }
 
     // Put a merged snapshot into the app without counting it as a new local change
@@ -27051,7 +27249,7 @@ RemminStore.ready.then(async () => {
         state.folders = snap.folders;
         state.deleted = snap.deleted;
         state.updatedAt = snap.updatedAt;
-        if (snap.settings && stableStringify(snap.settings) !== stableStringify(syncedSettings())) applySettings(snap.settings);
+        if (snap.settings) applySettings(snap.settings); // (only the settings that differ)
         if (snap.privatePass && stableStringify(snap.privatePass) !== stableStringify(privatePass)) {
             privatePass = snap.privatePass;
             writeJSON(STORAGE.privatePass, privatePass);
@@ -27891,10 +28089,7 @@ RemminStore.ready.then(async () => {
         state.trashGone = mergeGone(state.trashGone, snap.trashGone);
         state.trash = mergeTrash(state.trash, snap.trash, state.trashGone, new Set(state.notes.map((n) => n.id)));
         saveTrash(true);
-        if (snap.settings) {
-            const mine = syncedSettings();
-            if (!mine || timeOf(snap.settings.at) > timeOf(mine.at)) applySettings(snap.settings);
-        }
+        if (snap.settings) applySettings(mergeSettings(syncedSettings(), snap.settings)); // per setting: the newest wins
         if (!privatePass && snap.privatePass) { privatePass = snap.privatePass; writeJSON(STORAGE.privatePass, privatePass); updatePassPanel(); }
         if (!noteById(state.currentNoteId)) state.currentNoteId = sortedNotes(state.notes)[0]?.id || null;
         state.currentFolderId = noteById(state.currentNoteId)?.folderId || null;
@@ -29381,7 +29576,10 @@ RemminStore.ready.then(async () => {
         } catch (_) { localQuota = null; }
         updateStorageMeters();
     }
-    RemminStore.onChange(updateStorageMeters);
+    RemminStore.onChange((key) => {
+        updateStorageMeters();
+        if (SYNC_STORE_KEYS.has(key)) settingsTouched(); // an API key, the email address, a voice, …: also into remmin.json
+    });
 
     /* ---- click the storage bars: which notes use the most space (after the Private Note Pass) ---- */
     const fmtSize = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(n >= 10485760 ? 0 : 1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`);

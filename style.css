@@ -3541,7 +3541,23 @@ body:has(> .med) .dialog-modal { z-index: 160; }
 .settings-broadcast { display: none; width: auto; min-width: 0; margin-top: -4px; }
 @media (max-width: 760px) {
     .topbar .broadcast { display: none !important; }
-    .settings-broadcast:not([hidden]) { display: block; }
+    /* the broadcast at the top of Settings: a clear, readable card with the full text
+       (tap it for the details popup) instead of a tiny scrolling strip */
+    .settings-broadcast:not([hidden]) {
+        display: block;
+        width: auto; min-width: 0;
+        margin: 2px 0 12px;
+        padding: 10px 12px;
+        font-size: 14px; line-height: 1.45;
+        color: var(--text);
+        white-space: normal;
+        border: 1px solid var(--primary); border-radius: 10px;
+        background: rgba(255, 255, 255, .06);
+        -webkit-mask-image: none; mask-image: none;
+        max-height: 40vh; overflow-y: auto;
+    }
+    .settings-broadcast .broadcast-track { display: block; animation: none; white-space: normal; }
+    .settings-broadcast .broadcast-track span { padding-right: 0; }
     .settings-tabs { flex-wrap: wrap; }
 }
 

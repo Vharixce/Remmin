@@ -24323,6 +24323,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'On the phone, the broadcast is now a clear readable card at the top of Settings instead of a tiny scrolling strip',
         'Android updates fixed: the updater now sends the bundle checksum the plugin requires, and falls back to the full APK download if the live update fails',
         'Remmin now starts with Windows by default so alarms keep firing after a reboot, and the background dots share the line’s colour (a touch lighter)',
         'The alarm’s snooze picker now also offers 20 minutes',
@@ -24423,7 +24424,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Remmin 2.2.10: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Remmin 2.2.11: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)
@@ -24431,9 +24432,10 @@ RemminStore.ready.then(async () => {
     function renderBroadcast() {
         const text = broadcastShown();
         fillBroadcast($('broadcast'), $('broadcastTrack'), text);
-        fillBroadcast($('broadcastSettings'), $('broadcastSettingsTrack'), text);
+        // the Settings copy (phones) is a static, wrapped card — no scrolling marquee
+        fillBroadcast($('broadcastSettings'), $('broadcastSettingsTrack'), text, true);
     }
-    function fillBroadcast(box, track, text) {
+    function fillBroadcast(box, track, text, staticCard) {
         box.hidden = !text;
         if (!text) { track.innerHTML = ''; return; }
         // the text repeated: two equal halves, so moving one half to the left loops without a jump
@@ -24441,6 +24443,7 @@ RemminStore.ready.then(async () => {
         one.textContent = text;
         track.innerHTML = '';
         track.appendChild(one);
+        if (staticCard) return; // one copy of the full text; the CSS wraps it in a readable card
         if (!one.offsetWidth) return; // not on screen (e.g. the top bar on a phone): filled when it shows
         const copies = Math.max(1, Math.ceil((box.clientWidth || 200) / Math.max(1, one.offsetWidth)));
         for (let i = 1; i < copies; i++) track.appendChild(one.cloneNode(true));

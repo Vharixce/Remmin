@@ -24323,6 +24323,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'Android updates fixed: the updater now sends the bundle checksum the plugin requires, and falls back to the full APK download if the live update fails',
         'Remmin now starts with Windows by default so alarms keep firing after a reboot, and the background dots share the line’s colour (a touch lighter)',
         'The alarm’s snooze picker now also offers 20 minutes',
         'On the phone, audio and video keep playing when the screen goes off, with a media notification (play, pause, stop) in the notification shade',
@@ -24422,7 +24423,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Remmin 2.2.9: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Remmin 2.2.10: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)

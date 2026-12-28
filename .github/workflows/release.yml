@@ -194,6 +194,14 @@ jobs:
           VERSION="${{ steps.check.outputs.version }}"
           cd web
           zip -r "../Remmin-web-$VERSION.zip" .
+          cd ..
+          # @capgo/capacitor-updater refuses a bundle download without its SHA-256 checksum.
+          # Release asset downloads are CORS-blocked inside the Android WebView, but the
+          # release notes arrive through api.github.com (which allows it), so the checksum
+          # goes into the notes as well as into a .sha256 asset next to the zip.
+          HASH=$(sha256sum "Remmin-web-$VERSION.zip" | awk '{print $1}')
+          echo "$HASH  Remmin-web-$VERSION.zip" > "Remmin-web-$VERSION.zip.sha256"
+          echo "WEB_BUNDLE_SHA256=$HASH" >> "$GITHUB_ENV"
 
       - name: Build the signed APK
         if: steps.check.outputs.apk == 'false'
@@ -219,5 +227,13 @@ jobs:
           gh release upload "v$VERSION" \
             "Remmin-$VERSION.apk" \
             "Remmin-web-$VERSION.zip" \
+            "Remmin-web-$VERSION.zip.sha256" \
             --repo "${{ github.repository }}" \
             --clobber
+          # Append the web bundle checksum to the release notes so the APK's in-app updater
+          # can read it through the GitHub API. Keep the existing notes; drop a stale
+          # checksum line from an earlier re-run of this job.
+          gh release view "v$VERSION" --repo "${{ github.repository }}" --json body -q .body \
+            | grep -v '^web-bundle-sha256:' > /tmp/remmin-notes.md || true
+          printf '\nweb-bundle-sha256: %s\n' "$WEB_BUNDLE_SHA256" >> /tmp/remmin-notes.md
+          gh release edit "v$VERSION" --repo "${{ github.repository }}" --notes-file /tmp/remmin-notes.md

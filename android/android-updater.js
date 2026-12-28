@@ -4,8 +4,11 @@
  * Works like the desktop updater: check GitHub releases for a newer version, show the small
  * message next to the logo, and on "Download and restart" apply it. New web files arrive as a
  * live bundle through @capgo/capacitor-updater (downloaded from the release asset, applied on
- * reload — no reinstall, no store). If a release has no web bundle but a full APK, the button
- * opens the APK download instead (Android always asks one confirm tap to install).
+ * reload — no reinstall, no store). The plugin refuses a bundle without its SHA-256 checksum,
+ * and release asset downloads are CORS-blocked in the WebView, so CI publishes the checksum in
+ * the release notes (read through api.github.com, which the WebView may fetch). If the live
+ * update fails — or a release has no web bundle — the button opens the full APK download in
+ * the system browser instead (Android always asks one confirm tap to install).
  *
  * The page talks to this through window.remminAndroid, the same shape as the desktop's
  * window.remminDesktop bridge (see the update section in app.js).
@@ -36,7 +39,7 @@
 
     const listeners = { available: [], error: [] };
     const emit = (kind, info) => listeners[kind].forEach((f) => { try { f(info); } catch (_) {} });
-    let available = null; // { version, url, kind: 'web' | 'apk' }
+    let available = null; // { version, kind: 'web' | 'apk', url, checksum, apkUrl }
 
     async function check() {
         try {
@@ -51,7 +54,10 @@
             const apk = assets.find((a) => /^Remmin-.*\.apk$/i.test(a.name || ''));
             const pick = web ? { kind: 'web', url: web.browser_download_url } : apk ? { kind: 'apk', url: apk.browser_download_url } : null;
             if (!pick) { available = null; return { available: false, current: CURRENT }; }
-            available = { version, ...pick };
+            // the bundle checksum travels in the release notes (see the header comment)
+            const sum = String(rel.body || '').match(/web-bundle-sha256:\s*([0-9a-f]{64})/i);
+            available = { version, ...pick, checksum: sum ? sum[1].toLowerCase() : null,
+                apkUrl: apk ? apk.browser_download_url : null };
             emit('available', { version });
             return { available: true, current: CURRENT, version };
         } catch (err) {
@@ -65,17 +71,41 @@
         checkForUpdates: check,
         downloadUpdate: async () => {
             if (!available) return;
+            const openApk = (url) => {
+                // hand the full APK to the system browser; Android shows its own install
+                // confirmation (one tap, always). No browser plugin is installed, so use the
+                // small RemminLinks bridge and fall back to window.open.
+                const links = CAP.Plugins && CAP.Plugins.RemminLinks;
+                if (links && typeof links.openUrl === 'function') {
+                    Promise.resolve(links.openUrl({ url })).catch(() => window.open(url, '_system'));
+                } else {
+                    window.open(url, '_system');
+                }
+            };
             if (available.kind === 'apk') {
-                // no web bundle in this release: hand the full APK to the system browser;
-                // Android shows its own install confirmation (one tap, always)
-                window.open(available.url, '_system');
+                // no web bundle in this release: the full APK via the system browser
+                openApk(available.url);
+                return;
+            }
+            if (!available.checksum) {
+                // the release notes carry no checksum (older release): the plugin would
+                // refuse the bundle anyway, so go straight to the full APK when there is one
+                if (available.apkUrl) openApk(available.apkUrl);
+                else emit('error', { message: 'this release has no bundle checksum and no APK' });
                 return;
             }
             try {
-                const bundle = await PLUGIN.download({ url: available.url, version: available.version });
+                const bundle = await PLUGIN.download({ url: available.url, version: available.version, checksum: available.checksum });
                 await PLUGIN.set({ id: bundle.id }); // terminal: applies the bundle and reloads the app
             } catch (err) {
-                emit('error', { message: String((err && err.message) || err) });
+                const message = String((err && err.message) || err);
+                if (available.apkUrl) {
+                    // the live update failed: still let the user update through the full APK
+                    openApk(available.apkUrl);
+                    emit('error', { message: `${message} — opening the full APK download instead` });
+                } else {
+                    emit('error', { message });
+                }
             }
         }
     };

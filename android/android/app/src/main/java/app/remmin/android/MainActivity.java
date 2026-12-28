@@ -10,6 +10,7 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(RemminAlarmsPlugin.class);
         registerPlugin(RemminMediaPlugin.class);
+        registerPlugin(RemminLinksPlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
     }

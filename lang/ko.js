@@ -1868,6 +1868,7 @@ I18N.add('ko', {
     "On the phone, audio and video keep playing when the screen goes off, with a media notification (play, pause, stop) in the notification shade": "휴폰에서는 화면이 꺼져도 오디오와 비디오가 계속 재생되며, 알림 창에 미디어 알림(재생, 일시정지, 정지)이 표시됩니다",
     "The alarm’s snooze picker now also offers 20 minutes": "알람 스누즈 선택에 20분이 추가되었습니다",
     "Remmin now starts with Windows by default so alarms keep firing after a reboot, and the background dots share the line’s colour (a touch lighter)": "이제 Remmin이 기본적으로 Windows와 함께 시작되어 재부팅 후에도 알람이 울리며, 배경 점들이 선의 색상(약간 더 밝게)을 사용합니다",
+    "Android updates fixed: the updater now sends the bundle checksum the plugin requires, and falls back to the full APK download if the live update fails": "Android 업데이트 수정: 업데이트 프로그램이 플러그인에 필요한 번들 체크섬을 이제 전송하며, 라이브 업데이트가 실패하면 전체 APK 다운로드로 대체합니다",
     "The tick you hear when clicking buttons is now an octave lower (half the frequency)": "버튼을 클릭할 때 나는 틱 소리가 한 옥타브 낮아졌습니다(주파수의 절반)",
     "Calendar: the Month / Week / Day buttons are now one joined row, like the Note + Calendar tabs above them": "캘린더: 월 / 주 / 일 버튼이 위쪽 노트 + 캘린더 탭처럼 하나로 연결된 줄로 바뀌었습니다",
     "Dictate: find notes by name and hear what is inside, open a note, add text to a note or change its title, and delete a note (Remmin asks which one when several notes fit)": "받아쓰기: 이름으로 노트를 찾고 내용을 읽어 주고, 노트를 열고, 노트에 텍스트를 추가하거나 제목을 바꾸고, 노트를 삭제합니다(여러 노트가 해당되면 어떤 것인지 묻습니다)",

@@ -23,7 +23,7 @@ const FILES = [
     'account.js', 'app.js', 'colorwheel.svg', 'colours.png', 'colours.svg',
     'e2ee-worker.js', 'e2ee.js', 'email_icon.svg', 'for apk.png', 'grid3d.js',
     'i18n.js', 'import-stream.js', 'index.html', 'lame.min.js',
-    'remmin_logo.png', 'remmin_logo.svg', 'style.css'
+    'remmin_logo_and_icon.png', 'remmin_logo_and_icon.svg', 'style.css'
 ];
 const DIRS = ['emoji', 'lang', 'vendor/eld', 'vendor/three', 'vendor/tinyld'];
 

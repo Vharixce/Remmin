@@ -135,7 +135,7 @@ function createBootLoader(browserWindow) {
 
 function createTray() {
     if (tray) return;
-    const iconPath = path.join(WEB_ROOT, 'remmin_logo.png');
+    const iconPath = path.join(WEB_ROOT, 'remmin_logo_and_icon.png');
     let image = nativeImage.createFromPath(iconPath);
     if (image.isEmpty()) {
         // fall back to the bundled ico (dev only; not shipped in the packaged files list)

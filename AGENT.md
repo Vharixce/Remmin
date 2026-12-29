@@ -24,7 +24,7 @@ Plain HTML/CSS/JS — no build step, no npm. Open `index.html` to run.
   `did-fail-load` then a dark error page (Try again via `remmin-retry-load`), and one auto-reload
   on `render-process-gone` (renderer crash). A single-instance lock focuses the existing window
   on a second launch instead of duplicating alarms, sync, shortcuts and Chromium memory use.
-  System tray: a tray icon (from `remmin_logo.png`) with a Show/Quit menu is created on startup.
+  System tray: a tray icon (from `remmin_logo_and_icon.png`) with a Show/Quit menu is created on startup.
   Clicking the window's X button hides to the tray instead of quitting (default on; the
   `closeToTray` pref in Settings → Preferences, synced via `remmin-set-close-to-tray` IPC).
   Settings → Preferences also has **Start Remmin automatically when Windows starts** (default

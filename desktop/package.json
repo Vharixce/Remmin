@@ -1,6 +1,6 @@
 {
   "name": "remmin-desktop",
-  "version": "2.4.2",
+  "version": "2.4.3",
   "private": true,
   "author": "6feathers",
   "description": "Optional Electron shell for Remmin with focused 3D Grid shortcut locking",
@@ -59,8 +59,8 @@
           "import-stream.js",
           "index.html",
           "lame.min.js",
-          "remmin_logo.png",
-          "remmin_logo.svg",
+          "remmin_logo_and_icon.png",
+          "remmin_logo_and_icon.svg",
           "style.css",
           "emoji/**/*",
           "lang/**/*",

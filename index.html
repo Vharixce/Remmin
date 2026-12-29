@@ -26,7 +26,7 @@
         @keyframes boot-dash { 0% { stroke-dasharray: 24 216; stroke-dashoffset: 0; } 50% { stroke-dasharray: 140 100; stroke-dashoffset: -48; } 100% { stroke-dasharray: 24 216; stroke-dashoffset: -240; } }
         @media (prefers-reduced-motion: reduce) { #boot-splash .boot-hex, #boot-splash .boot-hex polygon { animation: none; } }
     </style>
-    <link rel="icon" href="remmin_logo.svg" type="image/svg+xml">
+    <link rel="icon" href="remmin_logo_and_icon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="style.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -62,7 +62,7 @@
             <div class="sidebar-header">
                 <!-- in the outer top corner: the same place as the expand button when the sidebar is collapsed -->
                 <button class="icon-btn" id="collapseSidebar" title="Collapse sidebar">&#8249;</button>
-                <div class="sidebar-title"><img class="sidebar-logo" src="remmin_logo.svg" alt="" draggable="false"><span>Remmin</span></div>
+                <div class="sidebar-title"><img class="sidebar-logo" src="remmin_logo_and_icon.svg" alt="" draggable="false"><span>Remmin</span></div>
                 <div class="sidebar-actions">
                     <button class="icon-btn" id="toggleSidebarSide" title="Move sidebar left or right">&#8644;</button>
                 </div>
@@ -1339,7 +1339,7 @@
                 <div class="settings-sub" data-i18n-html>The broadcast text scrolls along the top of the site, between Calendar and Settings. Write <b>XXX</b> where the summary of the latest patch should go. Leave it empty to hide it. It is synced to your other devices.</div>
                 <div class="plan-row">
                     <label for="broadcastInput">Broadcast text</label>
-                    <input type="text" id="broadcastInput" maxlength="300" autocomplete="off" placeholder="Broadcast: Update 2.4.2: XXX">
+                    <input type="text" id="broadcastInput" maxlength="300" autocomplete="off" placeholder="Broadcast: Update 2.4.3: XXX">
                 </div>
                 <div class="modal-actions"><button class="btn btn-primary" id="broadcastSave" type="button">Save</button></div>
             </div>

@@ -126,7 +126,8 @@ Plain HTML/CSS/JS — no build step, no npm. Open `index.html` to run.
   broadcast, imgSize, collageColors, email, alarmSound, alarmSounds, `at`) are still written for
   older clients, and a remote without `items` is read through them.
 - Not synced (per device): the GitHub/server/account connection itself, window/sidebar sizes,
-  open tabs, active view, expanded folders, recording/camera sources, the wake watcher.
+  open tabs, active view, expanded folders, recording/camera sources, the wake watcher, and the
+  calendar's "Scale to fit" toggle (`calendarScaleToFit` — deliberately left out of `SYNC_SETTINGS`)
 - New synced setting: add it to `SYNC_SETTINGS` (with `valid`, and `def` if it has a default);
   a change is picked up via `savePrefs()`, `RemminStore.set/remove` of its `storeKey`, or an
   explicit `settingsTouched()` call (local-storage settings).

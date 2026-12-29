@@ -1923,5 +1923,6 @@ I18N.add('nl', {
     "World clocks: every clock now has a six-dot handle at the top left — drag a clock onto another to swap their places": "Wereldklokken: elke klok heeft nu een handvat met zes stipjes linksboven — sleep een klok naar een andere om van plek te wisselen",
     "World clocks: dragging a clock by its six-dot handle now really carries it — the clock follows your pointer and the other clocks shift live to make room": "Wereldklokken: een klok aan zijn handvat met zes stipjes slepen verplaatst hem nu echt — de klok volgt je aanwijzer en de andere klokken schuiven live opzij",
     "The day timelines now start with \"Scale to fit\" switched on, and folders in a note’s Workspace get a thin outline": "De dag-tijdlijnen starten nu met \"Passend schalen\" aan, en mappen in de Workspace van een notitie krijgen een dunne outline",
-    "The moving lines and dots in the background are now switched on by default (Settings → Preferences)": "De bewegende lijnen en stippen in de achtergrond staan nu standaard aan (Instellingen → Voorkeuren)"
+    "The moving lines and dots in the background are now switched on by default (Settings → Preferences)": "De bewegende lijnen en stippen in de achtergrond staan nu standaard aan (Instellingen → Voorkeuren)",
+    "\"Scale to fit\" is now set per device (it no longer syncs), and the day timelines default to 6:00 – midnight": "\"Passend schalen\" wordt nu per apparaat ingesteld (het synchroniseert niet meer), en de dag-tijdlijnen gaan standaard van 6:00 tot middernacht"
 });

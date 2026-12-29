@@ -426,7 +426,7 @@ RemminStore.ready.then(async () => {
             openAtLogin: true, // desktop app: start Remmin automatically when Windows starts (default on: always loaded, so alarms keep firing after a reboot)
             bgLines: true, // the moving lines and dots on the background (Settings, Preferences; on unless turned off)
             alarmVibrate: true, // every alarm also vibrates (Settings, Alarms — can be turned off)
-            calendarScaleToFit: true // "Scale to fit" in the day timelines: on unless turned off (the button top left)
+            calendarScaleToFit: true // "Scale to fit" in the day timelines: on unless turned off (the button top left); per device, NOT synced
         },
         alarms: {},
         // Deleted note/folder ids with the time they were deleted, so a sync
@@ -1300,7 +1300,6 @@ RemminStore.ready.then(async () => {
         prefItem('alarmVibrate', vBool, { def: true, after: () => syncNativeAlarms(true) }),
         prefItem('calendarDayStart', vNum(0, 24), { after: calendarRefresh }),
         prefItem('calendarDayEnd', vNum(0, 24), { after: calendarRefresh }),
-        prefItem('calendarScaleToFit', vBool, { def: true, after: calendarRefresh }),
         prefItem('drawCopyBg', vBool),
         prefItem('collageSnap', vBool),
         prefItem('collageSnapPx', vNum(0, 200)),
@@ -10981,7 +10980,7 @@ RemminStore.ready.then(async () => {
             : (holidays.length ? '' : '<div class="calendar-hint">No notes scheduled for this day.</div>'));
     }
     /* ---------------- Week / Day view: the days next to each other with the times on the left ----------------
-     * Standard a day runs from 6:00 to 6:00 the next morning (choose other times with the button
+     * Standard a day runs from 6:00 to midnight (0:00, the next day; choose other times with the button
      * top left). A note shows at its time; drag it to another time or day (in steps of 15 minutes),
      * double-click an empty spot for a new note at that time. Notes outside the chosen times,
      * memos (📝) and holidays are shown in the row above the times. */
@@ -10994,7 +10993,7 @@ RemminStore.ready.then(async () => {
         return new Date(d.getFullYear(), d.getMonth(), d.getDate());
     }
     // the hours a day shows: start → end (end at or before start = the next day; 6 → 6 = 24 hours)
-    const CT_DEFAULT_START = 7, CT_DEFAULT_END = 22; // the standard: 7:00 – 22:00
+    const CT_DEFAULT_START = 6, CT_DEFAULT_END = 0; // the standard: 6:00 – 0:00 (midnight, the next day)
     function ctRange() {
         const hour = (v, def) => (Number.isInteger(v) && v >= 0 && v <= 23 ? v : def);
         const start = hour(state.prefs.calendarDayStart, CT_DEFAULT_START);
@@ -24709,6 +24708,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        '"Scale to fit" is now set per device (it no longer syncs), and the day timelines default to 6:00 – midnight',
         'The moving lines and dots in the background are now switched on by default (Settings → Preferences)',
         'The day timelines now start with "Scale to fit" switched on, and folders in a note’s Workspace get a thin outline',
         'World clocks: dragging a clock by its six-dot handle now really carries it — the clock follows your pointer and the other clocks shift live to make room',
@@ -24824,7 +24824,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Update 2.4.0: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Update 2.4.1: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)

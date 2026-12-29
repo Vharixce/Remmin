@@ -1892,5 +1892,6 @@ I18N.add('es', {
     "World clocks: every clock now has a six-dot handle at the top left — drag a clock onto another to swap their places": "Relojes mundiales: cada reloj ahora tiene un asa de seis puntos arriba a la izquierda — arrastra un reloj sobre otro para intercambiar sus posiciones",
     "World clocks: dragging a clock by its six-dot handle now really carries it — the clock follows your pointer and the other clocks shift live to make room": "Relojes mundiales: arrastrar un reloj por su asa de seis puntos ahora lo lleva realmente — el reloj sigue el puntero y los demás relojes se desplazan en vivo",
     "The day timelines now start with \"Scale to fit\" switched on, and folders in a note’s Workspace get a thin outline": "Las cronologías del día ahora empiezan con «Ajustar» activado, y las carpetas en el Workspace de una nota tienen un contorno fino",
-    "The moving lines and dots in the background are now switched on by default (Settings → Preferences)": "Las líneas y puntos animados del fondo ahora están activados de forma predeterminada (Ajustes → Preferencias)"
+    "The moving lines and dots in the background are now switched on by default (Settings → Preferences)": "Las líneas y puntos animados del fondo ahora están activados de forma predeterminada (Ajustes → Preferencias)",
+    "\"Scale to fit\" is now set per device (it no longer syncs), and the day timelines default to 6:00 – midnight": "«Ajustar» ahora se configura por dispositivo (ya no se sincroniza), y las cronologías del día van por defecto de 6:00 a medianoche"
 });

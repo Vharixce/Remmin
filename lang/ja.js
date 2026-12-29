@@ -1892,5 +1892,6 @@ I18N.add('ja', {
     "World clocks: every clock now has a six-dot handle at the top left — drag a clock onto another to swap their places": "世界時計: 各時計の左上に6つの点のハンドルが付きました — 時計を別の時計にドラッグすると場所が入れ替わります",
     "World clocks: dragging a clock by its six-dot handle now really carries it — the clock follows your pointer and the other clocks shift live to make room": "世界時計: 6つの点のハンドルで時計をドラッグすると本当に移動するようになりました — 時計がポインターに追従し、他の時計がライブで詰めます",
     "The day timelines now start with \"Scale to fit\" switched on, and folders in a note’s Workspace get a thin outline": "日表示のタイムラインは最初から「画面に合わせる」がオンになり、ノートのワークスペース内のフォルダーに細い枠線が付きました",
-    "The moving lines and dots in the background are now switched on by default (Settings → Preferences)": "背景の動く線と点がデフォルトでオンになりました（設定 → 環境設定）"
+    "The moving lines and dots in the background are now switched on by default (Settings → Preferences)": "背景の動く線と点がデフォルトでオンになりました（設定 → 環境設定）",
+    "\"Scale to fit\" is now set per device (it no longer syncs), and the day timelines default to 6:00 – midnight": "「画面に合わせる」はデバイスごとに設定されるようになり（同期されなくなりました）、日表示のタイムラインはデフォルトで6:00〜深夜0:00です"
 });

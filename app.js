@@ -24708,6 +24708,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        '"Hey Remmin" is now recognized even when the recognizer hears "Rimming" or "rem in", and wake snippets hint the name to the speech-to-text',
         '"Scale to fit" is now set per device (it no longer syncs), and the day timelines default to 6:00 – midnight',
         'The moving lines and dots in the background are now switched on by default (Settings → Preferences)',
         'The day timelines now start with "Scale to fit" switched on, and folders in a note’s Workspace get a thin outline',
@@ -24824,7 +24825,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Update 2.4.1: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Update 2.4.2: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)
@@ -25203,6 +25204,9 @@ RemminStore.ready.then(async () => {
      * Remmin listens again, so a question can be answered ("the top one"). */
     const WAKE_PHRASES = ['hey remmin', 'start remmin', 'start dictate', 'start dictee'];
     const STOP_PHRASES = ['stop remmin', 'stop dictate', 'stop dictee'];
+    // sent as the transcription "prompt" with every wake snippet, so the provider writes the
+    // name as "Remmin" instead of "Rimming" (both OpenAI and Mistral accept a prompt there)
+    const WAKE_STT_HINT = 'The app is called Remmin. Hey Remmin, start Remmin, stop Remmin.';
     const WAKE_LOCALE = { en: 'en-US', nl: 'nl-NL', de: 'de-DE', fr: 'fr-FR', es: 'es-ES', ja: 'ja-JP', ko: 'ko-KR', zh: 'zh-CN' };
     // Where the wake phrase is recognized. The browser's built-in recognizer is free, but it needs
     // Google's speech service, which e.g. the Electron app does not have (it fails with "network").
@@ -25229,15 +25233,19 @@ RemminStore.ready.then(async () => {
         return phrases.some((p) => t.includes(` ${p} `));
     }
     // What the user probably meant. Speech recognition renders the name and "dictate" in many
-    // ways ("Remmin", "remming", "remin", "dictate", "dictating", "dictee"), so match word stems
-    // near each other instead of exact phrases; word order does not matter ("remmin stop" works).
+    // ways ("Remmin", "remming", "rimming", "remin", "rem in", "dictate", "dictating", "dictee"),
+    // so match word stems near each other instead of exact phrases; word order does not matter
+    // ("remmin stop" works). The name keeps its r and its -in(g) ending, so "trimming",
+    // "swimming" or "running" can never wake it.
     function wakeIntent(text) {
         const words = fold(text).replace(/[^a-z0-9]+/g, ' ').split(' ').filter(Boolean);
-        const isName = (w) => /^rem+in(g)?$/.test(w) || /^dictat(e|ing|ion|ions)?$/.test(w) || w === 'dictee';
+        const isName = (w) => /^r[ei]m+in(g)?$/.test(w) || /^dictat(e|ing|ion|ions)?$/.test(w) || w === 'dictee';
+        // the recognizer can also split the name into two words: "rem in", "rim ing"
+        const isNameAt = (i) => isName(words[i]) || (/^r[ei]m+$/.test(words[i]) && /^(in|ing)$/.test(words[i + 1] || ''));
         const isStop = (w) => w === 'stop' || w === 'stoppen' || w === 'halt' || w === 'genoeg';
         const isWake = (w) => w === 'hey' || w === 'hoi' || w === 'hallo' || w === 'start' || w === 'starten' || w === 'begin' || w === 'luister';
         for (let i = 0; i < words.length; i++) {
-            if (!isName(words[i])) continue;
+            if (!isNameAt(i)) continue;
             for (let j = Math.max(0, i - 3); j <= Math.min(words.length - 1, i + 3); j++) {
                 if (isStop(words[j])) return 'stop';
                 if (isWake(words[j])) return 'wake';
@@ -25424,7 +25432,9 @@ RemminStore.ready.then(async () => {
         const blob = new Blob(chunks, { type: chunks[0].type || 'audio/webm' });
         wakeVad.busy = true;
         try {
-            const text = await dictateTranscribe(svc, blob);
+            let text;
+            try { text = await dictateTranscribe(svc, blob, WAKE_STT_HINT); } // the name hint...
+            catch (_) { text = await dictateTranscribe(svc, blob); } // ...or plain, if a provider refuses the prompt
             wakeVad.fails = 0;
             if (!wakeVad.on || !dict.wakeWanted) return;
             const intent = wakeIntent(text);
@@ -26580,13 +26590,14 @@ RemminStore.ready.then(async () => {
         for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
         return new Blob([bytes], { type: 'audio/mpeg' });
     }
-    async function dictateTranscribe(svc, blob) {
+    async function dictateTranscribe(svc, blob, hint) {
         const t = blob.type || '';
         const ext = /mp4|aac|m4a/.test(t) ? 'm4a' : /ogg/.test(t) ? 'ogg' : /wav/.test(t) ? 'wav' : 'webm';
         const data = await dictateWithModels(svc, 'stt', svc.sttModels, (model) => {
             const form = new FormData();
             form.append('file', blob, `dictate.${ext}`); // the services recognise the format by its extension
             form.append('model', model);
+            if (hint) form.append('prompt', hint); // bias the transcription towards these words
             return dictateFetch(svc, '/audio/transcriptions', form);
         });
         return String((data && data.text) || '').trim();

@@ -1893,5 +1893,6 @@ I18N.add('zh', {
     "World clocks: dragging a clock by its six-dot handle now really carries it — the clock follows your pointer and the other clocks shift live to make room": "世界时钟：拖动六点手柄现在会真正带着时钟移动 — 时钟跟随指针，其他时钟实时让出位置",
     "The day timelines now start with \"Scale to fit\" switched on, and folders in a note’s Workspace get a thin outline": "日常时间线现在默认开启“适应屏幕”，笔记工作区中的文件夹也有了细边框",
     "The moving lines and dots in the background are now switched on by default (Settings → Preferences)": "背景中的运动线条和圆点现在默认开启（设置 → 偏好设置）",
-    "\"Scale to fit\" is now set per device (it no longer syncs), and the day timelines default to 6:00 – midnight": "“适应屏幕”现在按设备单独设置（不再同步），日时间线默认为早上6点至午夜0点"
+    "\"Scale to fit\" is now set per device (it no longer syncs), and the day timelines default to 6:00 – midnight": "“适应屏幕”现在按设备单独设置（不再同步），日时间线默认为早上6点至午夜0点",
+    "\"Hey Remmin\" is now recognized even when the recognizer hears \"Rimming\" or \"rem in\", and wake snippets hint the name to the speech-to-text": "即使识别器听到“Rimming”或“rem in”，现在也能识别“Hey Remmin”，唤醒片段还会向语音识别发送名称提示"
 });

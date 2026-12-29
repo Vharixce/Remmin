@@ -1893,5 +1893,6 @@ I18N.add('ja', {
     "World clocks: dragging a clock by its six-dot handle now really carries it — the clock follows your pointer and the other clocks shift live to make room": "世界時計: 6つの点のハンドルで時計をドラッグすると本当に移動するようになりました — 時計がポインターに追従し、他の時計がライブで詰めます",
     "The day timelines now start with \"Scale to fit\" switched on, and folders in a note’s Workspace get a thin outline": "日表示のタイムラインは最初から「画面に合わせる」がオンになり、ノートのワークスペース内のフォルダーに細い枠線が付きました",
     "The moving lines and dots in the background are now switched on by default (Settings → Preferences)": "背景の動く線と点がデフォルトでオンになりました（設定 → 環境設定）",
-    "\"Scale to fit\" is now set per device (it no longer syncs), and the day timelines default to 6:00 – midnight": "「画面に合わせる」はデバイスごとに設定されるようになり（同期されなくなりました）、日表示のタイムラインはデフォルトで6:00〜深夜0:00です"
+    "\"Scale to fit\" is now set per device (it no longer syncs), and the day timelines default to 6:00 – midnight": "「画面に合わせる」はデバイスごとに設定されるようになり（同期されなくなりました）、日表示のタイムラインはデフォルトで6:00〜深夜0:00です",
+    "\"Hey Remmin\" is now recognized even when the recognizer hears \"Rimming\" or \"rem in\", and wake snippets hint the name to the speech-to-text": "「Hey Remmin」は認識が「Rimming」や「rem in」と聞き取っても認識されるようになり、ウェイク断片は音声認識に名前のヒントを送ります"
 });

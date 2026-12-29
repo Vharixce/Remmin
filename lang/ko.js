@@ -1893,5 +1893,6 @@ I18N.add('ko', {
     "World clocks: dragging a clock by its six-dot handle now really carries it — the clock follows your pointer and the other clocks shift live to make room": "세계 시계: 여섯 점 손잡이로 시계를 드래그하면 실제로 함께 이동합니다 — 시계가 포인터를 따라오고 다른 시계들이 실시간으로 자리를 만듭니다",
     "The day timelines now start with \"Scale to fit\" switched on, and folders in a note’s Workspace get a thin outline": "일 타임라인이 이제 기본적으로 «화면에 맞추기»가 켜진 상태로 시작하고, 노트 워크스페이스의 폴더에 얇은 윤곽선이 생겼습니다",
     "The moving lines and dots in the background are now switched on by default (Settings → Preferences)": "배경의 움직이는 선과 점이 이제 기본적으로 켜져 있습니다 (설정 → 환경 설정)",
-    "\"Scale to fit\" is now set per device (it no longer syncs), and the day timelines default to 6:00 – midnight": "«화면에 맞추기»는 이제 기기별로 설정되며(더 이상 동기화되지 않음), 일 타임라인의 기본값은 오전 6시부터 자정까지입니다"
+    "\"Scale to fit\" is now set per device (it no longer syncs), and the day timelines default to 6:00 – midnight": "«화면에 맞추기»는 이제 기기별로 설정되며(더 이상 동기화되지 않음), 일 타임라인의 기본값은 오전 6시부터 자정까지입니다",
+    "\"Hey Remmin\" is now recognized even when the recognizer hears \"Rimming\" or \"rem in\", and wake snippets hint the name to the speech-to-text": "«Hey Remmin»은 인식기가 «Rimming»이나 «rem in»으로 들어도 이제 인식되며, 웨이크 조각은 음성 인식에 이름 힌트를 보냅니다"
 });

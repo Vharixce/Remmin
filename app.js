@@ -12195,7 +12195,7 @@ RemminStore.ready.then(async () => {
         $('clockGrid').innerHTML = clockIds().map((id) => {
             const c = clockInfo(id);
             return `<div class="clock-card" data-clock-id="${id}">
-                <button class="clock-grip" type="button" title="Drag onto another clock to swap places" aria-label="Drag onto another clock to swap places"></button>
+                <button class="clock-grip" type="button" title="Drag to move this clock to another place" aria-label="Drag to move this clock to another place"></button>
                 ${c.local ? '' : `<button class="clock-remove icon-btn" type="button" title="Remove ${escapeHtml(c.name)}" aria-label="Remove ${escapeHtml(c.name)}">&times;</button>`}
                 ${clockFaceSvg()}
                 <div class="clock-name">${escapeHtml(c.name)}</div>
@@ -12283,58 +12283,70 @@ RemminStore.ready.then(async () => {
     $('clockGrid').addEventListener('pointerup', endMarkDrag);
     $('clockGrid').addEventListener('pointercancel', endMarkDrag);
 
-    /* Swap two clocks: drag one by its six-dot handle (top left) onto another clock.
+    /* Move a clock by dragging its six-dot handle (top left): a ghost of the card follows the
+     * pointer while the grid reorders live beneath it, so you see where it will land.
      * Pointer events (not HTML drag & drop), so it also works on touch screens. */
-    let clockSwap = null; // { fromId, overId, pointerId, moved, x, y }
+    let clockDrag = null; // { card, ghost, pointerId, startX, startY, grabX, grabY, moved }
+    const clockCards = () => [...$('clockGrid').querySelectorAll('.clock-card[data-clock-id]')];
     $('clockGrid').addEventListener('pointerdown', (e) => {
+        if (clockDrag) return;
         const grip = e.target.closest('.clock-grip');
         if (!grip || e.button > 0) return;
         const card = grip.closest('.clock-card');
         if (!card || !card.dataset.clockId) return;
         e.preventDefault();
-        clockSwap = { fromId: card.dataset.clockId, overId: null, pointerId: e.pointerId, moved: false, x: e.clientX, y: e.clientY };
+        clockDrag = { card, ghost: null, pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, grabX: 0, grabY: 0, moved: false };
         try { grip.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
-        card.classList.add('dragging');
     });
     $('clockGrid').addEventListener('pointermove', (e) => {
-        if (!clockSwap || e.pointerId !== clockSwap.pointerId) return;
-        if (!clockSwap.moved) {
-            if (Math.abs(e.clientX - clockSwap.x) + Math.abs(e.clientY - clockSwap.y) < 6) return; // a click, not a drag
-            clockSwap.moved = true;
+        const d = clockDrag;
+        if (!d || e.pointerId !== d.pointerId) return;
+        if (!d.moved) {
+            if (Math.abs(e.clientX - d.startX) + Math.abs(e.clientY - d.startY) < 6) return; // a click, not a drag
+            d.moved = true;
+            // pick the card up: a ghost follows the pointer, the real card stays as a dimmed hole
+            const r = d.card.getBoundingClientRect();
+            d.grabX = e.clientX - r.left;
+            d.grabY = e.clientY - r.top;
+            const ghost = d.card.cloneNode(true);
+            ghost.classList.add('clock-ghost');
+            ghost.style.width = `${r.width}px`;
+            ghost.style.height = `${r.height}px`;
+            ghost.style.left = `${r.left}px`;
+            ghost.style.top = `${r.top}px`;
+            document.body.appendChild(ghost);
+            d.ghost = ghost;
+            d.card.classList.add('dragging');
+            document.body.classList.add('clock-dragging');
         }
-        const el = document.elementFromPoint(e.clientX, e.clientY);
-        const over = el && el.closest ? el.closest('.clock-card[data-clock-id]') : null;
-        const overId = over && over.dataset.clockId !== clockSwap.fromId ? over.dataset.clockId : null;
-        if (overId !== clockSwap.overId) {
-            clockSwap.overId = overId;
-            document.querySelectorAll('#clockGrid .clock-card[data-clock-id]').forEach((c) => {
-                c.classList.toggle('drag-over', c.dataset.clockId === overId);
-            });
-        }
+        d.ghost.style.left = `${e.clientX - d.grabX}px`;
+        d.ghost.style.top = `${e.clientY - d.grabY}px`;
+        // reorder live: over which card is the pointer, and does the hole go before or after it?
+        const over = clockCards().find((c) => {
+            if (c === d.card) return false;
+            const r = c.getBoundingClientRect();
+            return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+        });
+        if (!over) return;
+        const r = over.getBoundingClientRect();
+        const after = e.clientY > r.top + r.height / 2 || (e.clientY > r.top && e.clientX > r.left + r.width / 2);
+        const ref = after ? over.nextSibling : over;
+        if (ref !== d.card && d.card.nextSibling !== ref) $('clockGrid').insertBefore(d.card, ref);
     });
-    const endClockSwap = (e) => {
-        if (!clockSwap || e.pointerId !== clockSwap.pointerId) return;
-        const { fromId, moved } = clockSwap;
-        let overId = clockSwap.overId;
-        if (e.type === 'pointerup') {
-            // recompute the target from the pointer position: the last move may have been coalesced
-            const el = document.elementFromPoint(e.clientX, e.clientY);
-            const over = el && el.closest ? el.closest('.clock-card[data-clock-id]') : null;
-            overId = over && over.dataset.clockId !== fromId ? over.dataset.clockId : null;
-        }
-        clockSwap = null;
-        document.querySelectorAll('#clockGrid .clock-card').forEach((c) => c.classList.remove('dragging', 'drag-over'));
-        if (!moved || !overId || overId === fromId) return;
-        const ids = clockIds();
-        const from = ids.indexOf(fromId), to = ids.indexOf(overId);
-        if (from < 0 || to < 0) return;
-        [ids[from], ids[to]] = [ids[to], ids[from]]; // the two clocks exchange places
-        state.prefs.clocks = ids;
+    const endClockDrag = (e) => {
+        const d = clockDrag;
+        if (!d || e.pointerId !== d.pointerId) return;
+        clockDrag = null;
+        if (d.ghost) d.ghost.remove();
+        d.card.classList.remove('dragging');
+        document.body.classList.remove('clock-dragging');
+        if (!d.moved) return; // a click on the handle: nothing to do
+        if (e.type === 'pointercancel') { renderClocks(); return; } // aborted: back to the saved order
+        state.prefs.clocks = clockCards().map((c) => c.dataset.clockId); // the order as it now stands
         settingsChanged();
-        renderClocks();
     };
-    $('clockGrid').addEventListener('pointerup', endClockSwap);
-    $('clockGrid').addEventListener('pointercancel', endClockSwap);
+    $('clockGrid').addEventListener('pointerup', endClockDrag);
+    $('clockGrid').addEventListener('pointercancel', endClockDrag);
 
     let lastHourStamp = '';
     function updateClocks(now = new Date(), force = false) {
@@ -24696,6 +24708,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'World clocks: dragging a clock by its six-dot handle now really carries it — the clock follows your pointer and the other clocks shift live to make room',
         'World clocks: every clock now has a six-dot handle at the top left — drag a clock onto another to swap their places',
         'Calendar: new "Scale to fit" button above the time button in the Day and Week overviews — the hours become smaller or larger so the whole day fits on the screen without scrolling',
         'All scrollbars in the app now use the same thin Explorer style (8 px, theme-coloured thumb, no arrow buttons) instead of the default system scrollbar',
@@ -24808,7 +24821,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Update 2.3.7: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Update 2.3.8: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)

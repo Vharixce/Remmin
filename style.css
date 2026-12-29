@@ -2132,8 +2132,13 @@ body.touch-dragging, body.touch-dragging * { -webkit-user-select: none !importan
 .clock-card:hover .clock-grip, .clock-grip:focus-visible { opacity: 1; }
 .clock-grip:active { cursor: grabbing; }
 @media (hover: none) { .clock-grip { opacity: .7; } }
-.clock-card.dragging { opacity: .45; }
-.clock-card.drag-over { background: rgba(var(--primary-rgb), .12); outline: 1px solid var(--primary); }
+.clock-card.dragging { opacity: .35; outline: 1px dashed var(--border); outline-offset: -1px; } /* the hole the ghost came from */
+/* the ghost that follows the pointer while a clock is dragged by its handle */
+.clock-card.clock-ghost {
+    position: fixed; z-index: 200; margin: 0; pointer-events: none; cursor: grabbing;
+    box-shadow: 0 14px 34px rgba(0, 0, 0, .5); opacity: .97; transform: scale(1.03);
+}
+body.clock-dragging, body.clock-dragging * { cursor: grabbing !important; user-select: none; }
 .clock-add {
     justify-content: center; min-height: 240px; cursor: pointer; color: var(--text-dim); font: inherit;
     border-style: dashed; background: transparent;

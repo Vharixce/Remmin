@@ -1888,6 +1888,7 @@ I18N.add('fr', {
     "Scale to fit": "Ajuster",
     "Scale to fit: the hours become smaller or larger so the whole day fits on the screen without scrolling": "Ajuster : les heures deviennent plus petites ou plus grandes pour que la journée entière tienne à l’écran sans défilement",
     "Calendar: new \"Scale to fit\" button above the time button in the Day and Week overviews — the hours become smaller or larger so the whole day fits on the screen without scrolling": "Calendrier : nouveau bouton « Ajuster » au-dessus du bouton des heures dans les vues Jour et Semaine — les heures deviennent plus petites ou plus grandes pour que la journée entière tienne à l’écran sans défilement",
-    "Drag onto another clock to swap places": "Glisser sur une autre horloge pour échanger les places",
-    "World clocks: every clock now has a six-dot handle at the top left — drag a clock onto another to swap their places": "Horloges mondiales : chaque horloge a maintenant une poignée à six points en haut à gauche — glissez une horloge sur une autre pour échanger leurs places"
+    "Drag to move this clock to another place": "Glisser pour déplacer cette horloge à un autre endroit",
+    "World clocks: every clock now has a six-dot handle at the top left — drag a clock onto another to swap their places": "Horloges mondiales : chaque horloge a maintenant une poignée à six points en haut à gauche — glissez une horloge sur une autre pour échanger leurs places",
+    "World clocks: dragging a clock by its six-dot handle now really carries it — the clock follows your pointer and the other clocks shift live to make room": "Horloges mondiales : glisser une horloge par sa poignée à six points la déplace vraiment — l’horloge suit le pointeur et les autres horloges se décalent en direct"
 });

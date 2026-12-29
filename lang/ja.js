@@ -1888,6 +1888,7 @@ I18N.add('ja', {
     "Scale to fit": "画面に合わせる",
     "Scale to fit: the hours become smaller or larger so the whole day fits on the screen without scrolling": "画面に合わせる: 1日全体がスクロールなしで画面に収まるよう、時間の間隔が小さくまたは大きくなります",
     "Calendar: new \"Scale to fit\" button above the time button in the Day and Week overviews — the hours become smaller or larger so the whole day fits on the screen without scrolling": "カレンダー: 日表示と週表示の時間ボタンの上に新しい「画面に合わせる」ボタン — 1日全体がスクロールなしで画面に収まるよう、時間の間隔が小さくまたは大きくなります",
-    "Drag onto another clock to swap places": "別の時計にドラッグして場所を入れ替えます",
-    "World clocks: every clock now has a six-dot handle at the top left — drag a clock onto another to swap their places": "世界時計: 各時計の左上に6つの点のハンドルが付きました — 時計を別の時計にドラッグすると場所が入れ替わります"
+    "Drag to move this clock to another place": "ドラッグしてこの時計を別の場所に移動します",
+    "World clocks: every clock now has a six-dot handle at the top left — drag a clock onto another to swap their places": "世界時計: 各時計の左上に6つの点のハンドルが付きました — 時計を別の時計にドラッグすると場所が入れ替わります",
+    "World clocks: dragging a clock by its six-dot handle now really carries it — the clock follows your pointer and the other clocks shift live to make room": "世界時計: 6つの点のハンドルで時計をドラッグすると本当に移動するようになりました — 時計がポインターに追従し、他の時計がライブで詰めます"
 });

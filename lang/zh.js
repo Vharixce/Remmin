@@ -1888,6 +1888,7 @@ I18N.add('zh', {
     "Scale to fit": "适应屏幕",
     "Scale to fit: the hours become smaller or larger so the whole day fits on the screen without scrolling": "适应屏幕：小时刻度会变小或变大，使整天内容无需滚动即可完整显示在屏幕上",
     "Calendar: new \"Scale to fit\" button above the time button in the Day and Week overviews — the hours become smaller or larger so the whole day fits on the screen without scrolling": "日历：在“日”和“周”视图的时间按钮上方新增“适应屏幕”按钮 — 小时刻度会变小或变大，使整天内容无需滚动即可完整显示在屏幕上",
-    "Drag onto another clock to swap places": "拖到另一个时钟上以交换位置",
-    "World clocks: every clock now has a six-dot handle at the top left — drag a clock onto another to swap their places": "世界时钟：每个时钟左上角现在都有一个六点手柄 — 将一个时钟拖到另一个时钟上即可交换位置"
+    "Drag to move this clock to another place": "拖动可将此时钟移动到其他位置",
+    "World clocks: every clock now has a six-dot handle at the top left — drag a clock onto another to swap their places": "世界时钟：每个时钟左上角现在都有一个六点手柄 — 将一个时钟拖到另一个时钟上即可交换位置",
+    "World clocks: dragging a clock by its six-dot handle now really carries it — the clock follows your pointer and the other clocks shift live to make room": "世界时钟：拖动六点手柄现在会真正带着时钟移动 — 时钟跟随指针，其他时钟实时让出位置"
 });

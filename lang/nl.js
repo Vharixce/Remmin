@@ -1919,6 +1919,7 @@ I18N.add('nl', {
     "Scale to fit": "Passend schalen",
     "Scale to fit: the hours become smaller or larger so the whole day fits on the screen without scrolling": "Passend schalen: de uren worden kleiner of groter zodat de hele dag zonder scrollen op het scherm past",
     "Calendar: new \"Scale to fit\" button above the time button in the Day and Week overviews — the hours become smaller or larger so the whole day fits on the screen without scrolling": "Kalender: nieuwe knop \"Passend schalen\" boven de tijdknop in de Dag- en Weekoverzichten — de uren worden kleiner of groter zodat de hele dag zonder scrollen op het scherm past",
-    "Drag onto another clock to swap places": "Sleep naar een andere klok om van plek te wisselen",
-    "World clocks: every clock now has a six-dot handle at the top left — drag a clock onto another to swap their places": "Wereldklokken: elke klok heeft nu een handvat met zes stipjes linksboven — sleep een klok naar een andere om van plek te wisselen"
+    "Drag to move this clock to another place": "Sleep om deze klok naar een andere plek te verplaatsen",
+    "World clocks: every clock now has a six-dot handle at the top left — drag a clock onto another to swap their places": "Wereldklokken: elke klok heeft nu een handvat met zes stipjes linksboven — sleep een klok naar een andere om van plek te wisselen",
+    "World clocks: dragging a clock by its six-dot handle now really carries it — the clock follows your pointer and the other clocks shift live to make room": "Wereldklokken: een klok aan zijn handvat met zes stipjes slepen verplaatst hem nu echt — de klok volgt je aanwijzer en de andere klokken schuiven live opzij"
 });

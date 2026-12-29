@@ -1887,5 +1887,7 @@ I18N.add('ja', {
     "All scrollbars in the app now use the same thin Explorer style (8 px, theme-coloured thumb, no arrow buttons) instead of the default system scrollbar": "アプリ内のすべてのスクロールバーが、デフォルトのシステムスクロールバーではなく、Explorer と同じ細いスタイル（8px、テーマ色のサム、矢印ボタンなし）になりました",
     "Scale to fit": "画面に合わせる",
     "Scale to fit: the hours become smaller or larger so the whole day fits on the screen without scrolling": "画面に合わせる: 1日全体がスクロールなしで画面に収まるよう、時間の間隔が小さくまたは大きくなります",
-    "Calendar: new \"Scale to fit\" button above the time button in the Day and Week overviews — the hours become smaller or larger so the whole day fits on the screen without scrolling": "カレンダー: 日表示と週表示の時間ボタンの上に新しい「画面に合わせる」ボタン — 1日全体がスクロールなしで画面に収まるよう、時間の間隔が小さくまたは大きくなります"
+    "Calendar: new \"Scale to fit\" button above the time button in the Day and Week overviews — the hours become smaller or larger so the whole day fits on the screen without scrolling": "カレンダー: 日表示と週表示の時間ボタンの上に新しい「画面に合わせる」ボタン — 1日全体がスクロールなしで画面に収まるよう、時間の間隔が小さくまたは大きくなります",
+    "Drag onto another clock to swap places": "別の時計にドラッグして場所を入れ替えます",
+    "World clocks: every clock now has a six-dot handle at the top left — drag a clock onto another to swap their places": "世界時計: 各時計の左上に6つの点のハンドルが付きました — 時計を別の時計にドラッグすると場所が入れ替わります"
 });

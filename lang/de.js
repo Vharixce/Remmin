@@ -1887,5 +1887,7 @@ I18N.add('de', {
     "All scrollbars in the app now use the same thin Explorer style (8 px, theme-coloured thumb, no arrow buttons) instead of the default system scrollbar": "Alle Bildlaufleisten in der App verwenden jetzt denselben dünnen Explorer-Stil (8 px, Griff in der Themafarbe, keine Pfeiltasten) statt der Standard-Bildlaufleiste des Systems",
     "Scale to fit": "Einpassen",
     "Scale to fit: the hours become smaller or larger so the whole day fits on the screen without scrolling": "Einpassen: die Stunden werden kleiner oder größer, sodass der ganze Tag ohne Scrollen auf den Bildschirm passt",
-    "Calendar: new \"Scale to fit\" button above the time button in the Day and Week overviews — the hours become smaller or larger so the whole day fits on the screen without scrolling": "Kalender: neue Schaltfläche \"Einpassen\" über der Zeit-Schaltfläche in der Tages- und Wochenübersicht — die Stunden werden kleiner oder größer, sodass der ganze Tag ohne Scrollen auf den Bildschirm passt"
+    "Calendar: new \"Scale to fit\" button above the time button in the Day and Week overviews — the hours become smaller or larger so the whole day fits on the screen without scrolling": "Kalender: neue Schaltfläche \"Einpassen\" über der Zeit-Schaltfläche in der Tages- und Wochenübersicht — die Stunden werden kleiner oder größer, sodass der ganze Tag ohne Scrollen auf den Bildschirm passt",
+    "Drag onto another clock to swap places": "Auf eine andere Uhr ziehen, um die Plätze zu tauschen",
+    "World clocks: every clock now has a six-dot handle at the top left — drag a clock onto another to swap their places": "Weltuhren: jede Uhr hat jetzt einen Griff mit sechs Punkten oben links — ziehe eine Uhr auf eine andere, um die Plätze zu tauschen"
 });

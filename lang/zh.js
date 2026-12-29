@@ -1887,5 +1887,7 @@ I18N.add('zh', {
     "All scrollbars in the app now use the same thin Explorer style (8 px, theme-coloured thumb, no arrow buttons) instead of the default system scrollbar": "应用内所有滚动条现在都使用与资源管理器相同的细样式（8 像素、主题色滑块、无箭头按钮），而不是默认的系统滚动条",
     "Scale to fit": "适应屏幕",
     "Scale to fit: the hours become smaller or larger so the whole day fits on the screen without scrolling": "适应屏幕：小时刻度会变小或变大，使整天内容无需滚动即可完整显示在屏幕上",
-    "Calendar: new \"Scale to fit\" button above the time button in the Day and Week overviews — the hours become smaller or larger so the whole day fits on the screen without scrolling": "日历：在“日”和“周”视图的时间按钮上方新增“适应屏幕”按钮 — 小时刻度会变小或变大，使整天内容无需滚动即可完整显示在屏幕上"
+    "Calendar: new \"Scale to fit\" button above the time button in the Day and Week overviews — the hours become smaller or larger so the whole day fits on the screen without scrolling": "日历：在“日”和“周”视图的时间按钮上方新增“适应屏幕”按钮 — 小时刻度会变小或变大，使整天内容无需滚动即可完整显示在屏幕上",
+    "Drag onto another clock to swap places": "拖到另一个时钟上以交换位置",
+    "World clocks: every clock now has a six-dot handle at the top left — drag a clock onto another to swap their places": "世界时钟：每个时钟左上角现在都有一个六点手柄 — 将一个时钟拖到另一个时钟上即可交换位置"
 });

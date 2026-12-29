@@ -2123,6 +2123,17 @@ body.touch-dragging, body.touch-dragging * { -webkit-user-select: none !importan
 .clock-remove { position: absolute; top: 6px; right: 6px; opacity: 0; transition: opacity .2s var(--ease); }
 .clock-card:hover .clock-remove, .clock-remove:focus-visible { opacity: 1; }
 @media (hover: none) { .clock-remove { opacity: .7; } }
+/* the six-dot handle (top left): drag a clock onto another clock to swap their places */
+.clock-grip {
+    position: absolute; top: 7px; left: 7px; width: 12px; height: 18px; padding: 0; border: 0; border-radius: 4px;
+    background: radial-gradient(circle, var(--text-dim) 1.4px, transparent 1.5px) 0 0 / 6px 6px repeat;
+    opacity: .4; cursor: grab; touch-action: none; transition: opacity .2s var(--ease);
+}
+.clock-card:hover .clock-grip, .clock-grip:focus-visible { opacity: 1; }
+.clock-grip:active { cursor: grabbing; }
+@media (hover: none) { .clock-grip { opacity: .7; } }
+.clock-card.dragging { opacity: .45; }
+.clock-card.drag-over { background: rgba(var(--primary-rgb), .12); outline: 1px solid var(--primary); }
 .clock-add {
     justify-content: center; min-height: 240px; cursor: pointer; color: var(--text-dim); font: inherit;
     border-style: dashed; background: transparent;

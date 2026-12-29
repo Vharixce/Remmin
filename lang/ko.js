@@ -1887,5 +1887,7 @@ I18N.add('ko', {
     "All scrollbars in the app now use the same thin Explorer style (8 px, theme-coloured thumb, no arrow buttons) instead of the default system scrollbar": "앱의 모든 스크롤바가 기본 시스템 스크롤바 대신 Explorer와 동일한 양은 스타일(8px, 테마 색상 염지, 화살표 버튼 없음)을 사용합니다",
     "Scale to fit": "화면에 맞추기",
     "Scale to fit: the hours become smaller or larger so the whole day fits on the screen without scrolling": "화면에 맞추기: 하루 전체가 스크롤 없이 화면에 맞도록 시간 간격이 작아지거나 커집니다",
-    "Calendar: new \"Scale to fit\" button above the time button in the Day and Week overviews — the hours become smaller or larger so the whole day fits on the screen without scrolling": "캘린더: 일 보기와 주 보기의 시간 버튼 위에 새로운 «화면에 맞추기» 버튼 — 하루 전체가 스크롤 없이 화면에 맞도록 시간 간격이 작아지거나 커집니다"
+    "Calendar: new \"Scale to fit\" button above the time button in the Day and Week overviews — the hours become smaller or larger so the whole day fits on the screen without scrolling": "캘린더: 일 보기와 주 보기의 시간 버튼 위에 새로운 «화면에 맞추기» 버튼 — 하루 전체가 스크롤 없이 화면에 맞도록 시간 간격이 작아지거나 커집니다",
+    "Drag onto another clock to swap places": "다른 시계 위로 드래그하여 자리를 바꿉니다",
+    "World clocks: every clock now has a six-dot handle at the top left — drag a clock onto another to swap their places": "세계 시계: 각 시계 왼쪽 위에 여섯 개의 점이 있는 손잡이가 생겼습니다 — 시계를 다른 시계 위로 드래그하면 자리가 바뀝니다"
 });

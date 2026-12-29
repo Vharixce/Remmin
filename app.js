@@ -12195,6 +12195,7 @@ RemminStore.ready.then(async () => {
         $('clockGrid').innerHTML = clockIds().map((id) => {
             const c = clockInfo(id);
             return `<div class="clock-card" data-clock-id="${id}">
+                <button class="clock-grip" type="button" title="Drag onto another clock to swap places" aria-label="Drag onto another clock to swap places"></button>
                 ${c.local ? '' : `<button class="clock-remove icon-btn" type="button" title="Remove ${escapeHtml(c.name)}" aria-label="Remove ${escapeHtml(c.name)}">&times;</button>`}
                 ${clockFaceSvg()}
                 <div class="clock-name">${escapeHtml(c.name)}</div>
@@ -12281,6 +12282,59 @@ RemminStore.ready.then(async () => {
     const endMarkDrag = (e) => { if (markDrag && e.pointerId === markDrag.id) markDrag = null; };
     $('clockGrid').addEventListener('pointerup', endMarkDrag);
     $('clockGrid').addEventListener('pointercancel', endMarkDrag);
+
+    /* Swap two clocks: drag one by its six-dot handle (top left) onto another clock.
+     * Pointer events (not HTML drag & drop), so it also works on touch screens. */
+    let clockSwap = null; // { fromId, overId, pointerId, moved, x, y }
+    $('clockGrid').addEventListener('pointerdown', (e) => {
+        const grip = e.target.closest('.clock-grip');
+        if (!grip || e.button > 0) return;
+        const card = grip.closest('.clock-card');
+        if (!card || !card.dataset.clockId) return;
+        e.preventDefault();
+        clockSwap = { fromId: card.dataset.clockId, overId: null, pointerId: e.pointerId, moved: false, x: e.clientX, y: e.clientY };
+        try { grip.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+        card.classList.add('dragging');
+    });
+    $('clockGrid').addEventListener('pointermove', (e) => {
+        if (!clockSwap || e.pointerId !== clockSwap.pointerId) return;
+        if (!clockSwap.moved) {
+            if (Math.abs(e.clientX - clockSwap.x) + Math.abs(e.clientY - clockSwap.y) < 6) return; // a click, not a drag
+            clockSwap.moved = true;
+        }
+        const el = document.elementFromPoint(e.clientX, e.clientY);
+        const over = el && el.closest ? el.closest('.clock-card[data-clock-id]') : null;
+        const overId = over && over.dataset.clockId !== clockSwap.fromId ? over.dataset.clockId : null;
+        if (overId !== clockSwap.overId) {
+            clockSwap.overId = overId;
+            document.querySelectorAll('#clockGrid .clock-card[data-clock-id]').forEach((c) => {
+                c.classList.toggle('drag-over', c.dataset.clockId === overId);
+            });
+        }
+    });
+    const endClockSwap = (e) => {
+        if (!clockSwap || e.pointerId !== clockSwap.pointerId) return;
+        const { fromId, moved } = clockSwap;
+        let overId = clockSwap.overId;
+        if (e.type === 'pointerup') {
+            // recompute the target from the pointer position: the last move may have been coalesced
+            const el = document.elementFromPoint(e.clientX, e.clientY);
+            const over = el && el.closest ? el.closest('.clock-card[data-clock-id]') : null;
+            overId = over && over.dataset.clockId !== fromId ? over.dataset.clockId : null;
+        }
+        clockSwap = null;
+        document.querySelectorAll('#clockGrid .clock-card').forEach((c) => c.classList.remove('dragging', 'drag-over'));
+        if (!moved || !overId || overId === fromId) return;
+        const ids = clockIds();
+        const from = ids.indexOf(fromId), to = ids.indexOf(overId);
+        if (from < 0 || to < 0) return;
+        [ids[from], ids[to]] = [ids[to], ids[from]]; // the two clocks exchange places
+        state.prefs.clocks = ids;
+        settingsChanged();
+        renderClocks();
+    };
+    $('clockGrid').addEventListener('pointerup', endClockSwap);
+    $('clockGrid').addEventListener('pointercancel', endClockSwap);
 
     let lastHourStamp = '';
     function updateClocks(now = new Date(), force = false) {
@@ -24642,6 +24696,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'World clocks: every clock now has a six-dot handle at the top left — drag a clock onto another to swap their places',
         'Calendar: new "Scale to fit" button above the time button in the Day and Week overviews — the hours become smaller or larger so the whole day fits on the screen without scrolling',
         'All scrollbars in the app now use the same thin Explorer style (8 px, theme-coloured thumb, no arrow buttons) instead of the default system scrollbar',
         'The grey stripes over the note background are now very soft (6% opacity); the small stripes on the "Show ONLY in Calendar" button stay at 20%',
@@ -24753,7 +24808,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Update 2.3.6: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Update 2.3.7: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)

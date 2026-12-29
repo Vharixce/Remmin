@@ -330,17 +330,30 @@ html:not([lang="en"]) :is(.calendar-month, .calendar-day-title)::first-letter { 
     min-height: 0;
 }
 
-.tree::-webkit-scrollbar,
-.content::-webkit-scrollbar,
-.ct-scroll::-webkit-scrollbar {
+/* Every scrollbar in the app uses the Explorer style: 8 px thin, a var(--border) thumb
+   with rounded ends on a transparent track, no arrow buttons — never the default system
+   scrollbar. Elements that hide their scrollbar on purpose (the draw toolbars) keep their
+   own, more specific rules. Browsers without ::-webkit-scrollbar (Firefox) get the same
+   thin look through the standard properties. */
+::-webkit-scrollbar {
     width: 8px;
+    height: 8px;
 }
-
-.tree::-webkit-scrollbar-thumb,
-.content::-webkit-scrollbar-thumb,
-.ct-scroll::-webkit-scrollbar-thumb {
+::-webkit-scrollbar-thumb {
     background: var(--border);
     border-radius: 4px;
+}
+::-webkit-scrollbar-track {
+    background: transparent;
+}
+::-webkit-scrollbar-corner {
+    background: transparent;
+}
+@supports not selector(::-webkit-scrollbar) {
+    * {
+        scrollbar-width: thin;
+        scrollbar-color: var(--border) transparent;
+    }
 }
 
 .folder {

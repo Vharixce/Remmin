@@ -1883,5 +1883,6 @@ I18N.add('ko', {
     "New Remmin logo: a teal circle with a white feather, on the tab, at the top of the Explorer and as the Windows icon": "새 Remmin 로고: 흰색 깃털이 있는 청록색 원으로, 탭, Explorer 상단 및 Windows 아이콘에 표시됩니다",
     "\"Show ONLY in Calendar\" now keeps the note’s normal background, with light diagonal stripes over it; the calendar button shows the same small stripes, and the Dictate button has a gently pulsing dot while Always Listening is on": "«캘린더에만 표시»는 이제 노트의 기존 배경을 유지한 채 그 위에 밝은 대각선 줄무늬를 표시합니다. 캘린더 버튼에도 같은 작은 줄무늬이 표시되고, «웰이크 문구 항상 기다리기»가 켜져 있는 동안 Dictate 버튼에 부드럽게 깤빡거리는 빛나는 점이 표시됩니다",
     "\"Show ONLY in Calendar\" button: the small stripes now show while the button is off and disappear when it is on, and the grey stripes are softer (20% opacity instead of 50%)": "«캘린더에만 표시» 버튼: 작은 줄무늬이 이제 버튼이 꿈져 있는 동안 표시되고 켜지면 사라집니다. 회색 줄무늬도 더 부드럽워졌습니다(불투명도 50%에서 20%로)",
-    "The grey stripes over the note background are now very soft (6% opacity); the small stripes on the \"Show ONLY in Calendar\" button stay at 20%": "노트 배경의 회색 줄무늬이 이제 매우 부드럽워졌습니다(불투명도 6%). «캘린더에만 표시» 버튼의 작은 줄무늬은 20%로 유지됩니다"
+    "The grey stripes over the note background are now very soft (6% opacity); the small stripes on the \"Show ONLY in Calendar\" button stay at 20%": "노트 배경의 회색 줄무늬이 이제 매우 부드럽워졌습니다(불투명도 6%). «캘린더에만 표시» 버튼의 작은 줄무늬은 20%로 유지됩니다",
+    "All scrollbars in the app now use the same thin Explorer style (8 px, theme-coloured thumb, no arrow buttons) instead of the default system scrollbar": "앱의 모든 스크롤바가 기본 시스템 스크롤바 대신 Explorer와 동일한 양은 스타일(8px, 테마 색상 염지, 화살표 버튼 없음)을 사용합니다"
 });

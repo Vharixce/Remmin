@@ -1891,5 +1891,6 @@ I18N.add('de', {
     "Drag to move this clock to another place": "Ziehen, um diese Uhr an einen anderen Ort zu verschieben",
     "World clocks: every clock now has a six-dot handle at the top left — drag a clock onto another to swap their places": "Weltuhren: jede Uhr hat jetzt einen Griff mit sechs Punkten oben links — ziehe eine Uhr auf eine andere, um die Plätze zu tauschen",
     "World clocks: dragging a clock by its six-dot handle now really carries it — the clock follows your pointer and the other clocks shift live to make room": "Weltuhren: Eine Uhr an ihrem Griff mit sechs Punkten zu ziehen trägt sie jetzt wirklich mit — die Uhr folgt dem Zeiger und die anderen Uhren rücken live zusammen",
-    "The day timelines now start with \"Scale to fit\" switched on, and folders in a note’s Workspace get a thin outline": "Die Tages-Zeitachsen starten jetzt mit aktiviertem \"Einpassen\", und Ordner im Workspace einer Notiz erhalten eine dünne Kontur"
+    "The day timelines now start with \"Scale to fit\" switched on, and folders in a note’s Workspace get a thin outline": "Die Tages-Zeitachsen starten jetzt mit aktiviertem \"Einpassen\", und Ordner im Workspace einer Notiz erhalten eine dünne Kontur",
+    "The moving lines and dots in the background are now switched on by default (Settings → Preferences)": "Die bewegenden Linien und Punkte im Hintergrund sind jetzt standardmäßig eingeschaltet (Einstellungen → Optionen)"
 });

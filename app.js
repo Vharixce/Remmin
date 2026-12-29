@@ -424,7 +424,7 @@ RemminStore.ready.then(async () => {
             webPicType: '', // a picture dragged from a website: the file type to keep ('' = the smallest file)
             closeToTray: true, // desktop app: hide to the system tray when the X button is clicked
             openAtLogin: true, // desktop app: start Remmin automatically when Windows starts (default on: always loaded, so alarms keep firing after a reboot)
-            bgLines: false, // the moving lines and dots on the background (Settings, Preferences)
+            bgLines: true, // the moving lines and dots on the background (Settings, Preferences; on unless turned off)
             alarmVibrate: true, // every alarm also vibrates (Settings, Alarms — can be turned off)
             calendarScaleToFit: true // "Scale to fit" in the day timelines: on unless turned off (the button top left)
         },
@@ -1296,7 +1296,7 @@ RemminStore.ready.then(async () => {
         prefItem('openAtLogin', vBool, { def: true, after: () => {
             if (window.remminDesktop && window.remminDesktop.setOpenAtLogin) window.remminDesktop.setOpenAtLogin(state.prefs.openAtLogin === true);
         } }),
-        prefItem('bgLines', vBool, { def: false, after: () => { if (bgLinesSet) bgLinesSet(state.prefs.bgLines === true); } }),
+        prefItem('bgLines', vBool, { def: true, after: () => { if (bgLinesSet) bgLinesSet(state.prefs.bgLines !== false); } }),
         prefItem('alarmVibrate', vBool, { def: true, after: () => syncNativeAlarms(true) }),
         prefItem('calendarDayStart', vNum(0, 24), { after: calendarRefresh }),
         prefItem('calendarDayEnd', vNum(0, 24), { after: calendarRefresh }),
@@ -24401,7 +24401,7 @@ RemminStore.ready.then(async () => {
             const loginBox = $('openAtLogin');
             if (loginBox) loginBox.checked = state.prefs.openAtLogin === true;
             const bgBox = $('bgLines');
-            if (bgBox) bgBox.checked = state.prefs.bgLines === true;
+            if (bgBox) bgBox.checked = state.prefs.bgLines !== false;
         }
     }
     // Preferences: the language of the site and the colour theme (both on this device only)
@@ -24709,6 +24709,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'The moving lines and dots in the background are now switched on by default (Settings → Preferences)',
         'The day timelines now start with "Scale to fit" switched on, and folders in a note’s Workspace get a thin outline',
         'World clocks: dragging a clock by its six-dot handle now really carries it — the clock follows your pointer and the other clocks shift live to make room',
         'World clocks: every clock now has a six-dot handle at the top left — drag a clock onto another to swap their places',
@@ -24823,7 +24824,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Update 2.3.9: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Update 2.4.0: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)
@@ -29884,7 +29885,7 @@ RemminStore.ready.then(async () => {
     /* ---------------- start ---------------- */
 
     await load();
-    if (state.prefs.bgLines === true && bgLinesSet) bgLinesSet(true); // the background animation, if it was left on
+    if (state.prefs.bgLines !== false && bgLinesSet) bgLinesSet(true); // the background animation (on unless turned off)
     // the saved desktop preferences only exist now: push them to the Electron main process
     if (window.remminDesktop) {
         if (window.remminDesktop.setCloseToTray) window.remminDesktop.setCloseToTray(state.prefs.closeToTray !== false);

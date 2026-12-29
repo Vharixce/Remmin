@@ -3042,12 +3042,19 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
 .ct-scroll { overflow-y: auto; max-height: max(320px, calc(100dvh - 230px)); position: relative; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
 .ct-row { display: grid; grid-template-columns: var(--ct-axis) repeat(var(--ct-cols, 7), minmax(0, 1fr)); }
 .ct-sticky { position: sticky; top: 0; z-index: 3; background: var(--card); border-bottom: 1px solid var(--border); }
-.ct-corner { display: flex; align-items: center; justify-content: center; padding: 4px 2px; }
+.ct-corner { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 4px 2px; }
 .ct-range-btn {
     display: inline-flex; align-items: center; gap: 1px; padding: 3px 4px; border-radius: 5px; border: 1px solid var(--border);
     background: var(--panel); color: var(--text-dim); font: inherit; font-size: 10px; font-variant-numeric: tabular-nums; cursor: pointer; white-space: nowrap;
 }
 .ct-range-btn:hover { color: var(--text); border-color: var(--primary); }
+.ct-fit-btn {
+    display: inline-flex; align-items: center; max-width: 100%; padding: 2px 4px; border-radius: 5px; border: 1px solid var(--border);
+    background: var(--panel); color: var(--text-dim); font: inherit; font-size: 9px; line-height: 1.25; text-align: center;
+    white-space: normal; cursor: pointer;
+}
+.ct-fit-btn:hover { color: var(--text); border-color: var(--primary); }
+.ct-fit-btn.active { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
 .ct-caret { font-size: 9px; margin-left: 1px; }
 .ct-dayhead {
     display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 5px 2px; min-width: 0;
@@ -3119,10 +3126,16 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
 .ct-range-pop label { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .ct-range-pop select { background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px; font: inherit; }
 .ct-range-reset { align-self: flex-start; font-size: 12px; }
+/* Scale to fit (the toggle above the time button): the scroll area takes all the height it may
+   get, and renderTimeView picks the hour height so the whole day fits without scrolling.
+   These heights mirror the max-height rules of .ct-scroll (here and in the calendar layout below). */
+.cal-time.ct-fit .ct-scroll { height: max(320px, calc(100dvh - 230px)); max-height: none; }
+.cal-month-mode .cal-time.ct-fit .ct-scroll { height: max(320px, calc(100dvh - 300px)); }
 @media (max-width: 760px) {
     .cal-time { --ct-axis: 50px; --ct-hour: 48px; }
     .ct-hour { right: 10px; font-size: 10px; }
     .ct-range-btn { font-size: 10px; padding: 2px 3px; }
+    .ct-fit-btn { font-size: 8px; padding: 1px 3px; }
     .ct-min { display: none; }
     /* the week columns are narrow: the start time small on top, then as much of the title as fits */
     .ct-week .ct-event { padding: 1px 2px; font-size: 9px; white-space: normal; }
@@ -3534,6 +3547,13 @@ body:has(> .med) .dialog-modal { z-index: 160; }
     .cal-side .cal-time { --ct-axis: 58px; }
     .cal-side .ct-label, .cal-side .ct-min { display: none; }
     .cal-side .ct-scroll, .cal-side .calendar-quick { scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+}
+/* Scale to fit in the wide layout: the week/day grid keeps its own cap, and in the side panel
+   (Month) the day overview grows to fill the panel next to the month */
+@container calendar (min-width: 700px) {
+    .cal-main .cal-time.ct-fit .ct-scroll { height: max(420px, calc(100dvh - 162px)); }
+    .cal-side .cal-time.ct-fit { flex: 1 1 auto; }
+    .cal-side .cal-time.ct-fit .ct-scroll { height: auto; min-height: 0; }
 }
 /* the date with its buttons, and the "Quick overview" (what is planned that day) */
 .calendar-day-notes[hidden] { display: none; }

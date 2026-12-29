@@ -1299,6 +1299,7 @@ RemminStore.ready.then(async () => {
         prefItem('alarmVibrate', vBool, { def: true, after: () => syncNativeAlarms(true) }),
         prefItem('calendarDayStart', vNum(0, 24), { after: calendarRefresh }),
         prefItem('calendarDayEnd', vNum(0, 24), { after: calendarRefresh }),
+        prefItem('calendarScaleToFit', vBool, { def: false, after: calendarRefresh }),
         prefItem('drawCopyBg', vBool),
         prefItem('collageSnap', vBool),
         prefItem('collageSnapPx', vNum(0, 200)),
@@ -10896,9 +10897,11 @@ RemminStore.ready.then(async () => {
     window.addEventListener('resize', () => {
         clearTimeout(monthFitTimer);
         monthFitTimer = setTimeout(() => {
+            if (state.prefs.activeTab !== 'calendar' || state.prefs.calendarMode === 'clock') return;
             const view = state.prefs.calendarView;
-            if (state.prefs.activeTab === 'calendar' && state.prefs.calendarMode !== 'clock' &&
-                view !== 'week' && view !== 'day') fitMonthChips();
+            if (view !== 'week' && view !== 'day') fitMonthChips();
+            // Scale to fit: the room changed, so draw the timeline again with a new hour height
+            if (state.prefs.calendarScaleToFit && !$('calendarTime').hidden) renderCalendar();
         }, 150);
     });
 
@@ -10982,6 +10985,7 @@ RemminStore.ready.then(async () => {
      * double-click an empty spot for a new note at that time. Notes outside the chosen times,
      * memos (📝) and holidays are shown in the row above the times. */
     const CT_HOUR = 48; // px per hour
+    let ctHourPx = CT_HOUR; // the px per hour of the drawn grid — "Scale to fit" can make it smaller or larger
     const calView = () => (state.prefs.calendarView === 'week' || state.prefs.calendarView === 'day' ? state.prefs.calendarView : 'month');
     // the day the Week / Day view is about: the chosen day, or today
     function calFocusDay() {
@@ -11033,7 +11037,8 @@ RemminStore.ready.then(async () => {
         const cols = ctColumns(view);
         const { start, end, span } = ctRange();
         const now = new Date();
-        const H = CT_HOUR;
+        const fit = state.prefs.calendarScaleToFit === true;
+        let H = CT_HOUR;
         const first = cols[0], last = cols[cols.length - 1];
         if (setTitle) $('calendarMonth').textContent = view === 'day'
             ? `${WEEKDAYS[(first.getDay() + 6) % 7]} ${first.getDate()} ${MONTHS[first.getMonth()]} ${first.getFullYear()}`
@@ -11072,34 +11077,57 @@ RemminStore.ready.then(async () => {
         const hasTop = topCells.some((c) => c.html);
         const sel = state.calendarDay;
         const label = `${start}:00–${end}:00`;
-        const head = `<div class="ct-corner"><button type="button" class="ct-range-btn" id="ctRangeBtn" title="Choose the start and end time of a day (now ${label}${end <= start ? ', the next day' : ''})" aria-haspopup="true">${start}<span class="ct-min">:00</span>–${end}<span class="ct-min">:00</span><span class="ct-caret">▾</span></button></div>` +
+        const head = `<div class="ct-corner"><button type="button" class="ct-fit-btn${fit ? ' active' : ''}" id="ctFitBtn" aria-pressed="${fit}" title="Scale to fit: the hours become smaller or larger so the whole day fits on the screen without scrolling">Scale to fit</button>` +
+            `<button type="button" class="ct-range-btn" id="ctRangeBtn" title="Choose the start and end time of a day (now ${label}${end <= start ? ', the next day' : ''})" aria-haspopup="true">${start}<span class="ct-min">:00</span>–${end}<span class="ct-min">:00</span><span class="ct-caret">▾</span></button></div>` +
             wins.map((w) => `<button type="button" class="ct-dayhead${sameDay(w.d, now) ? ' today' : ''}${sameDay(w.d, sel) ? ' selected' : ''}" data-date="${w.key}" title="${view === 'week' ? 'Show this day' : ''}">` +
                 `<span class="ct-wd">${WEEKDAYS[(w.d.getDay() + 6) % 7]}</span><span class="ct-num">${w.d.getDate()}</span></button>`).join('');
         const top = hasTop ? `<div class="ct-row ct-toprow"><div class="ct-corner ct-top-label">Other</div>${topCells.map(({ w, html }) => `<div class="ct-top-cell" data-date="${w.key}">${html}</div>`).join('')}</div>` : '';
-        const axis = Array.from({ length: span + 1 }, (_, i) => `<div class="ct-hour${i === 0 ? ' first' : ''}${i === span ? ' last' : ''}" style="top:${i * H}px">${(start + i) % 24}:00</div>`).join('');
-        const body = wins.map((w) => {
-            ctLanes(w.events);
-            const ev = w.events.map((e) => {
-                const width = 100 / e.lanes;
-                const tall = Math.min(noteDurationMin(e.n) * 60000, w.we - e.occ) / 3600000 * H;
-                return `<div class="ct-event${isRecurring(e.n) ? ' recurring' : ''}" draggable="true" data-note-id="${e.n.id}" data-date="${e.key}" ` +
-                    `style="top:${(e.occ - w.ws) / 3600000 * H}px;height:${Math.max(18, tall - 2)}px;left:calc(${e.lane * width}% + 2px);width:calc(${width}% - 4px);${noteChipStyle(e.n)}" title="${tip(e.n, e.occ)}">` +
-                    // the Day overview: start – end ("10:00 – 11:30"); the week columns are too narrow for that
-                    `<span class="ct-time">${hm(e.occ)}${view === 'day' && !e.n.memo ? ` – ${hm(noteEnd(e.n, e.occ))}` : ''}</span> <span class="ct-title">${title(e.n)}</span></div>`;
+        // the hour grid for a given height of one hour ("Scale to fit" picks that height)
+        const grid = (h) => {
+            // with small hours the labels would overlap: show every nth one (the tick marks stay)
+            const labelEvery = Math.max(1, Math.ceil(20 / h));
+            const axis = Array.from({ length: span + 1 }, (_, i) => (i === 0 || i === span || i % labelEvery === 0)
+                ? `<div class="ct-hour${i === 0 ? ' first' : ''}${i === span ? ' last' : ''}" style="top:${i * h}px">${(start + i) % 24}:00</div>`
+                : '').join('');
+            const body = wins.map((w) => {
+                ctLanes(w.events);
+                const ev = w.events.map((e) => {
+                    const width = 100 / e.lanes;
+                    const tall = Math.min(noteDurationMin(e.n) * 60000, w.we - e.occ) / 3600000 * h;
+                    return `<div class="ct-event${isRecurring(e.n) ? ' recurring' : ''}" draggable="true" data-note-id="${e.n.id}" data-date="${e.key}" ` +
+                        `style="top:${(e.occ - w.ws) / 3600000 * h}px;height:${Math.max(18, tall - 2)}px;left:calc(${e.lane * width}% + 2px);width:calc(${width}% - 4px);${noteChipStyle(e.n)}" title="${tip(e.n, e.occ)}">` +
+                        // the Day overview: start – end ("10:00 – 11:30"); the week columns are too narrow for that
+                        `<span class="ct-time">${hm(e.occ)}${view === 'day' && !e.n.memo ? ` – ${hm(noteEnd(e.n, e.occ))}` : ''}</span> <span class="ct-title">${title(e.n)}</span></div>`;
+                }).join('');
+                const line = now >= w.ws && now < w.we ? `<div class="ct-now" style="top:${(now - w.ws) / 3600000 * h}px"></div>` : '';
+                return `<div class="ct-col${sameDay(w.d, sel) ? ' selected' : ''}${sameDay(w.d, now) ? ' today' : ''}" data-date="${w.key}">${ev}${line}</div>`;
             }).join('');
-            const line = now >= w.ws && now < w.we ? `<div class="ct-now" style="top:${(now - w.ws) / 3600000 * H}px"></div>` : '';
-            return `<div class="ct-col${sameDay(w.d, sel) ? ' selected' : ''}${sameDay(w.d, now) ? ' today' : ''}" data-date="${w.key}">${ev}${line}</div>`;
-        }).join('');
+            return `<div class="ct-row ct-body" style="height:${span * h}px"><div class="ct-axis">${axis}</div>${body}</div>`;
+        };
 
         const old = host.querySelector('.ct-scroll');
         const scroll = old ? old.scrollTop : 0;
-        host.style.setProperty('--ct-hour', `${H}px`);
         host.style.setProperty('--ct-cols', String(wins.length));
-        host.className = `cal-time ct-${view}`;
+        host.className = `cal-time ct-${view}${fit ? ' ct-fit' : ''}`;
         // one day (Day view, and the day under the month): the "Day overview"
         const name = view === 'day' ? '<span class="ct-label">Day overview</span>' : '';
-        host.innerHTML = `<div class="ct-scroll"><div class="ct-sticky"><div class="ct-row ct-head">${head}${name}</div>${top}</div>` +
-            `<div class="ct-row ct-body" style="height:${span * H}px"><div class="ct-axis">${axis}</div>${body}</div></div>`;
+        const draw = (h) => {
+            host.style.setProperty('--ct-hour', `${h}px`);
+            host.innerHTML = `<div class="ct-scroll"><div class="ct-sticky"><div class="ct-row ct-head">${head}${name}</div>${top}</div>` + grid(h) + '</div>';
+        };
+        if (fit) {
+            // Scale to fit: first draw with tiny hours, so the layout gives the scroll area all the
+            // room it may take (ct-fit in style.css). Measure that room and pick the hour height so
+            // the whole span fits exactly — no scrolling. I18N.now translates first, because a
+            // translated label can change the header height.
+            draw(4);
+            I18N.now(host);
+            const scrollEl = host.querySelector('.ct-scroll');
+            const avail = scrollEl.clientHeight - host.querySelector('.ct-sticky').offsetHeight - 22; // 22 = the .ct-body margins (2 × 10px) + slack
+            if (avail > 0) H = Math.max(6, avail / span);
+        }
+        draw(H);
+        ctHourPx = H;
         host.querySelector('.ct-scroll').scrollTop = scroll;
     }
 
@@ -11110,7 +11138,7 @@ RemminStore.ready.then(async () => {
         const host = $('calendarTime');
         if (!host || host.hidden || state.prefs.activeTab !== 'calendar' || state.prefs.calendarMode === 'clock') return;
         if (!ctWins.length || !host.querySelector('.ct-scroll')) return;
-        const now = new Date(), H = CT_HOUR;
+        const now = new Date(), H = ctHourPx;
         host.querySelectorAll('.ct-col').forEach((col) => {
             const w = ctWins.find((x) => x.key === col.dataset.date);
             if (!w) return;
@@ -11130,7 +11158,7 @@ RemminStore.ready.then(async () => {
         if (!w) return null;
         const { start, span } = ctRange();
         const y = clientY - grab - col.getBoundingClientRect().top;
-        const mins = Math.max(0, Math.min(span * 60 - 15, Math.round(y / CT_HOUR * 60 / 15) * 15));
+        const mins = Math.max(0, Math.min(span * 60 - 15, Math.round(y / ctHourPx * 60 / 15) * 15));
         return new Date(w.d.getFullYear(), w.d.getMonth(), w.d.getDate(), start, mins);
     }
     // move a note to another day and time; for a repeating note the whole series moves
@@ -11243,7 +11271,7 @@ RemminStore.ready.then(async () => {
         const col = e.target.closest('.ct-col');
         if (col) {
             // the 15 minutes you clicked in (10:07 → 10:00, 10:20 → 10:15)
-            const at = ctTimeAt(col, e.clientY - CT_HOUR / 8);
+            const at = ctTimeAt(col, e.clientY - ctHourPx / 8);
             if (at) ctNewNoteAt(at, true);
             return;
         }
@@ -11262,6 +11290,13 @@ RemminStore.ready.then(async () => {
             }
             ctLastClick = { t: now, x: e.clientX, y: e.clientY, key };
         } else ctLastClick = null;
+        const fitBtn = e.target.closest('#ctFitBtn');
+        if (fitBtn) {
+            state.prefs.calendarScaleToFit = state.prefs.calendarScaleToFit !== true;
+            savePrefs();
+            renderCalendar();
+            return;
+        }
         const rangeBtn = e.target.closest('#ctRangeBtn');
         if (rangeBtn) {
             if (ctRangePop.hidden) openCtRange(rangeBtn); else ctRangePop.hidden = true;
@@ -11317,7 +11352,7 @@ RemminStore.ready.then(async () => {
             const at = ctTimeAt(t, e.clientY, ctGrab);
             const w = ctWins.find((x) => x.key === t.dataset.date);
             if (at && w) {
-                ctMark.style.top = `${(at - w.ws) / 3600000 * CT_HOUR}px`;
+                ctMark.style.top = `${(at - w.ws) / 3600000 * ctHourPx}px`;
                 ctMark.textContent = hm(at);
                 if (ctMark.parentNode !== t) t.appendChild(ctMark);
             }
@@ -24607,6 +24642,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'Calendar: new "Scale to fit" button above the time button in the Day and Week overviews — the hours become smaller or larger so the whole day fits on the screen without scrolling',
         'All scrollbars in the app now use the same thin Explorer style (8 px, theme-coloured thumb, no arrow buttons) instead of the default system scrollbar',
         'The grey stripes over the note background are now very soft (6% opacity); the small stripes on the "Show ONLY in Calendar" button stay at 20%',
         '"Show ONLY in Calendar" button: the small stripes now show while the button is off and disappear when it is on, and the grey stripes are softer (20% opacity instead of 50%)',
@@ -24717,7 +24753,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Update 2.3.5: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Update 2.3.6: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)

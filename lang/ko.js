@@ -1880,5 +1880,6 @@ I18N.add('ko', {
     "Dictate: find notes by name and hear what is inside, open a note, add text to a note or change its title, and delete a note (Remmin asks which one when several notes fit)": "받아쓰기: 이름으로 노트를 찾고 내용을 읽어 주고, 노트를 열고, 노트에 텍스트를 추가하거나 제목을 바꾸고, 노트를 삭제합니다(여러 노트가 해당되면 어떤 것인지 묻습니다)",
     "Settings → Preferences: Grey is now the standard colour theme; purple and the other colours stay available": "설정 → 환경설정: 회색이 이제 기본 색상 테마입니다. 보라색과 다른 색상도 계속 사용할 수 있습니다",
     "Desktop app: \"Start Remmin automatically when Windows starts\" in Settings → Preferences, and a new version shows as a small message next to the logo with a Download and restart button (no more popup)": "데스크톱 앱: 설정 → 환경설정에 “Windows 시작 시 Remmin 자동 시작”이 추가되었고, 새 버전은 팝업 대신 로고 옆의 작은 메시지와 “다운로드 후 다시 시작” 버튼으로 표시됩니다",
-    "New Remmin logo: a teal circle with a white feather, on the tab, at the top of the Explorer and as the Windows icon": "새 Remmin 로고: 흰색 깃털이 있는 청록색 원으로, 탭, Explorer 상단 및 Windows 아이콘에 표시됩니다"
+    "New Remmin logo: a teal circle with a white feather, on the tab, at the top of the Explorer and as the Windows icon": "새 Remmin 로고: 흰색 깃털이 있는 청록색 원으로, 탭, Explorer 상단 및 Windows 아이콘에 표시됩니다",
+    "\"Show ONLY in Calendar\" now keeps the note’s normal background, with light diagonal stripes over it; the calendar button shows the same small stripes, and the Dictate button has a gently pulsing dot while Always Listening is on": "«캘린더에만 표시»는 이제 노트의 기존 배경을 유지한 채 그 위에 밝은 대각선 줄무늬를 표시합니다. 캘린더 버튼에도 같은 작은 줄무늬이 표시되고, «웰이크 문구 항상 기다리기»가 켜져 있는 동안 Dictate 버튼에 부드럽게 깤빡거리는 빛나는 점이 표시됩니다"
 });

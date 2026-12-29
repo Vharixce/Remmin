@@ -24607,6 +24607,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        '"Show ONLY in Calendar" now keeps the note’s normal background, with light diagonal stripes over it; the calendar button shows the same small stripes, and the Dictate button has a gently pulsing dot while Always Listening is on',
         'Month view: each day shows as many notes as fit in the cell, the rest under "+X more"; note titles in the timeline overviews (Day/Week) now wrap onto multiple lines',
         'All your settings now sync with remmin.json: preferences, theme, language, voices and the API keys (OpenAI, Mistral, KLIPY). On a new device you only enter the GitHub token; per setting the newest change wins',
         'An unanswered alarm now rings for 1 minute 30 seconds — exactly two sound phases — and then snoozes itself for the snooze minutes set in the note',
@@ -24713,7 +24714,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Update 2.3.1: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Update 2.3.2: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)
@@ -25143,6 +25144,11 @@ RemminStore.ready.then(async () => {
         dict.wakeWanted = want;
         if (want && !dict.wakeOn) startWakeRec();
         else if (!want && dict.wakeOn) stopWakeRec();
+        updateWakeDot();
+    }
+    // the glowing dot on the Dictate button: lit while "Always listen" is on (and not muted)
+    function updateWakeDot() {
+        $('dictateWakeDot').hidden = !(dictateCfg().wake === true && !dict.wakeMuted);
     }
     function startWakeRec() {
         const engine = pickWakeEngine();
@@ -25183,6 +25189,7 @@ RemminStore.ready.then(async () => {
             if (err === 'not-allowed' || err === 'audio-capture' || dict.wakeFails >= 5) {
                 dict.wakeMuted = true;
                 stopWakeRec();
+                updateWakeDot();
                 toast('Hands-free listening stopped. Enable it again in the AI settings.');
             }
         };
@@ -25233,6 +25240,7 @@ RemminStore.ready.then(async () => {
         } catch (_) {
             dict.wakeOn = false;
             dict.wakeMuted = true;
+            updateWakeDot();
             toast('Hands-free listening stopped: no access to the microphone. Enable it again in the AI settings.');
             return;
         }
@@ -25318,6 +25326,7 @@ RemminStore.ready.then(async () => {
             if (wakeVad.fails >= 3) {
                 dict.wakeMuted = true;
                 stopWakeRec();
+                updateWakeDot();
                 toast('Hands-free listening stopped: speech-to-text did not work. Check the AI settings.');
             }
         } finally {
@@ -25339,6 +25348,7 @@ RemminStore.ready.then(async () => {
         // said while only watching: switch the always-listening microphone off for this session
         dict.wakeMuted = true;
         stopWakeRec();
+        updateWakeDot();
         toast('Hands-free listening stopped. Enable it again in the AI settings.');
     }
     function endHandsfree(reason) {

@@ -1880,5 +1880,6 @@ I18N.add('ja', {
     "Dictate: find notes by name and hear what is inside, open a note, add text to a note or change its title, and delete a note (Remmin asks which one when several notes fit)": "ディクテーション：名前でノートを検索して中身を読み上げ、ノートを開き、ノートにテキストを追加したりタイトルを変更したり、ノートを削除できます（複数該当する場合はどれか尋ねます）",
     "Settings → Preferences: Grey is now the standard colour theme; purple and the other colours stay available": "設定 → 環境設定：グレーが標準のカラーテーマになりました。紫やその他の色も引き続き利用できます",
     "Desktop app: \"Start Remmin automatically when Windows starts\" in Settings → Preferences, and a new version shows as a small message next to the logo with a Download and restart button (no more popup)": "デスクトップアプリ：「Windows の起動時に Remmin を自動的に開始する」が設定 → 環境設定に追加され、新しいバージョンはポップアップではなく、ロゴの横の小さなメッセージと「ダウンロードして再起動」ボタンで表示されます",
-    "New Remmin logo: a teal circle with a white feather, on the tab, at the top of the Explorer and as the Windows icon": "新しい Remmin ロゴ：白い羽根のあるティール色の円。タブ、Explorer の上部、Windows アイコンに表示されます"
+    "New Remmin logo: a teal circle with a white feather, on the tab, at the top of the Explorer and as the Windows icon": "新しい Remmin ロゴ：白い羽根のあるティール色の円。タブ、Explorer の上部、Windows アイコンに表示されます",
+    "\"Show ONLY in Calendar\" now keeps the note’s normal background, with light diagonal stripes over it; the calendar button shows the same small stripes, and the Dictate button has a gently pulsing dot while Always Listening is on": "「カレンダーニノミ表示」は、ノートの通常の背景を残したまま、その上に明るい斒めの縞を表示するようになりました。カレンダー ボタンにも同じ小さな縞が表示され、「ウェイクフレーズを常に待つ」がオンの間、Dictate ボタンにゆっくり脈うち光る点が表示されます"
 });

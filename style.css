@@ -2380,7 +2380,12 @@ body.touch-dragging, body.touch-dragging * { -webkit-user-select: none !importan
 
 /* 📆 show only in Calendar */
 .calendar-only-btn { padding-left: 9px; padding-right: 9px; }
-.calendar-only-btn.active { border-color: var(--primary); background: rgba(var(--primary-rgb), .18); }
+.calendar-only-btn.active {
+    border-color: var(--primary);
+    background-color: rgba(var(--primary-rgb), .18);
+    /* the same diagonal stripes as the open note, in miniature, so button and note match */
+    background-image: repeating-linear-gradient(135deg, rgba(120, 120, 130, .5) 0 2px, rgba(120, 120, 130, 0) 2px 5px);
+}
 @media (max-width: 760px) {
     .editor-actions .calendar-only-btn { flex: 0 0 auto; }
     .editor-actions .folder-select { flex: 1 1 calc(100% - 56px); }
@@ -2640,11 +2645,13 @@ body.touch-dragging, body.touch-dragging * { -webkit-user-select: none !importan
 }
 .note-item.calendar-only:hover, .folder-header.folder-hidden:hover { box-shadow: inset 0 0 0 100vmax rgba(255, 255, 255, .06); }
 .note-item.calendar-only .note-item-meta { color: #d4d6da; }
-/* the open note when it is "Show ONLY in Calendar": same stripes as in the Explorer */
-/* the stripes cover the whole right side (top bar included); fixed, so every striped part lines up */
+/* the open note when it is "Show ONLY in Calendar": the normal background stays,
+   with diagonal stripes over it (top-right → bottom-left), a touch lighter than the
+   background, at 50% opacity; fixed, so every striped part lines up */
 .main.calendar-only-main,
 .main.calendar-only-main #viewNote .editor-toolbar {
-    background: repeating-linear-gradient(135deg, #202022 0 7px, #141516 7px 14px) fixed;
+    background-image: repeating-linear-gradient(135deg, rgba(120, 120, 130, .5) 0 7px, rgba(120, 120, 130, 0) 7px 14px);
+    background-attachment: fixed;
     -webkit-backdrop-filter: none; backdrop-filter: none;
 }
 #viewNote.calendar-only-note .editor-header { background: transparent; }
@@ -3560,6 +3567,22 @@ body:has(> .med) .dialog-modal { z-index: 160; }
 
 /* 🎙️ Dictate */
 .dictate-tab, .stopwatch-tab { display: inline-flex; align-items: center; gap: 5px; }
+.dictate-tab-icon { position: relative; display: inline-flex; }
+/* a small glowing dot on the Dictate button while "Always listen for the wake phrase" is on */
+.dictate-wake-dot {
+    position: absolute; top: -2px; right: -4px;
+    width: 7px; height: 7px; border-radius: 50%;
+    background: var(--primary);
+    box-shadow: 0 0 6px 2px rgba(var(--primary-rgb), .8);
+    pointer-events: none;
+    animation: dictate-wake-pulse 2.8s ease-in-out infinite;
+}
+.dictate-wake-dot[hidden] { display: none; }
+@keyframes dictate-wake-pulse {
+    0%, 100% { opacity: .35; transform: scale(.8); }
+    50% { opacity: 1; transform: scale(1.15); }
+}
+@media (prefers-reduced-motion: reduce) { .dictate-wake-dot { animation: none; opacity: .9; } }
 @media (max-width: 760px) { .dictate-tab, .stopwatch-tab { padding-left: 9px; padding-right: 9px; } }
 @media (max-width: 389px) { .dictate-tab-label { display: none; } } /* narrow phones: only 🎙️, so ☰ keeps its room */
 @media (max-width: 1100px) { .stopwatch-tab-label { display: none; } } /* smaller screens: only ⏱ (so it stays clear of ‹ month › in the middle) */

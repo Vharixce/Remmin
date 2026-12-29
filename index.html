@@ -137,7 +137,7 @@
                 <div class="tabs">
                     <button class="tab active" id="tabNote">Note</button>
                     <button class="tab" id="tabCalendar">Calendar</button>
-                    <button class="tab dictate-tab" id="dictateBtn" type="button" title="Dictate: plan or add notes, or ask what is planned, with your voice">🎙️<span class="dictate-tab-label">Dictate</span></button>
+                    <button class="tab dictate-tab" id="dictateBtn" type="button" title="Dictate: plan or add notes, or ask what is planned, with your voice"><span class="dictate-tab-icon">🎙️<span class="dictate-wake-dot" id="dictateWakeDot" hidden></span></span><span class="dictate-tab-label">Dictate</span></button>
                 </div>
                 <div class="broadcast-slot">
                     <div class="broadcast" id="broadcast" aria-live="off" role="button" tabindex="0" title="Click for details" hidden>
@@ -1339,7 +1339,7 @@
                 <div class="settings-sub" data-i18n-html>The broadcast text scrolls along the top of the site, between Calendar and Settings. Write <b>XXX</b> where the summary of the latest patch should go. Leave it empty to hide it. It is synced to your other devices.</div>
                 <div class="plan-row">
                     <label for="broadcastInput">Broadcast text</label>
-                    <input type="text" id="broadcastInput" maxlength="300" autocomplete="off" placeholder="Broadcast: Update 2.3.1: XXX">
+                    <input type="text" id="broadcastInput" maxlength="300" autocomplete="off" placeholder="Broadcast: Update 2.3.2: XXX">
                 </div>
                 <div class="modal-actions"><button class="btn btn-primary" id="broadcastSave" type="button">Save</button></div>
             </div>

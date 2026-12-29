@@ -1880,5 +1880,6 @@ I18N.add('zh', {
     "Dictate: find notes by name and hear what is inside, open a note, add text to a note or change its title, and delete a note (Remmin asks which one when several notes fit)": "口述：按名称查找笔记并朗读其中的内容，打开笔记，向笔记添加文本或更改其标题，以及删除笔记（有多篇符合时，Remmin 会询问是哪一篇）",
     "Settings → Preferences: Grey is now the standard colour theme; purple and the other colours stay available": "设置 → 偏好设置：灰色现在是默认颜色主题；紫色和其他颜色仍然可用",
     "Desktop app: \"Start Remmin automatically when Windows starts\" in Settings → Preferences, and a new version shows as a small message next to the logo with a Download and restart button (no more popup)": "桌面应用：设置 → 偏好设置中新增了“Windows 启动时自动启动 Remmin”，新版本不再弹出窗口，而是在 Logo 旁显示一条小消息，带有“下载并重启”按钮",
-    "New Remmin logo: a teal circle with a white feather, on the tab, at the top of the Explorer and as the Windows icon": "Remmin 新 Logo：带白色羽毛的青绿色圆圈，显示在标签页、资源管理器顶部以及 Windows 图标上"
+    "New Remmin logo: a teal circle with a white feather, on the tab, at the top of the Explorer and as the Windows icon": "Remmin 新 Logo：带白色羽毛的青绿色圆圈，显示在标签页、资源管理器顶部以及 Windows 图标上",
+    "\"Show ONLY in Calendar\" now keeps the note’s normal background, with light diagonal stripes over it; the calendar button shows the same small stripes, and the Dictate button has a gently pulsing dot while Always Listening is on": "“只在日历中显示”现在保留笔记原有的背景，并在其上显示较浅的斜向条纹；日历按钮显示相同的小条纹，“始终聬听唤醒短语”开启时，Dictate 按钮上会显示一个轻轻脉动的发光点"
 });

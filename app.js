@@ -425,7 +425,8 @@ RemminStore.ready.then(async () => {
             closeToTray: true, // desktop app: hide to the system tray when the X button is clicked
             openAtLogin: true, // desktop app: start Remmin automatically when Windows starts (default on: always loaded, so alarms keep firing after a reboot)
             bgLines: false, // the moving lines and dots on the background (Settings, Preferences)
-            alarmVibrate: true // every alarm also vibrates (Settings, Alarms — can be turned off)
+            alarmVibrate: true, // every alarm also vibrates (Settings, Alarms — can be turned off)
+            calendarScaleToFit: true // "Scale to fit" in the day timelines: on unless turned off (the button top left)
         },
         alarms: {},
         // Deleted note/folder ids with the time they were deleted, so a sync
@@ -1299,7 +1300,7 @@ RemminStore.ready.then(async () => {
         prefItem('alarmVibrate', vBool, { def: true, after: () => syncNativeAlarms(true) }),
         prefItem('calendarDayStart', vNum(0, 24), { after: calendarRefresh }),
         prefItem('calendarDayEnd', vNum(0, 24), { after: calendarRefresh }),
-        prefItem('calendarScaleToFit', vBool, { def: false, after: calendarRefresh }),
+        prefItem('calendarScaleToFit', vBool, { def: true, after: calendarRefresh }),
         prefItem('drawCopyBg', vBool),
         prefItem('collageSnap', vBool),
         prefItem('collageSnapPx', vNum(0, 200)),
@@ -10901,7 +10902,7 @@ RemminStore.ready.then(async () => {
             const view = state.prefs.calendarView;
             if (view !== 'week' && view !== 'day') fitMonthChips();
             // Scale to fit: the room changed, so draw the timeline again with a new hour height
-            if (state.prefs.calendarScaleToFit && !$('calendarTime').hidden) renderCalendar();
+            if (state.prefs.calendarScaleToFit !== false && !$('calendarTime').hidden) renderCalendar();
         }, 150);
     });
 
@@ -11037,7 +11038,7 @@ RemminStore.ready.then(async () => {
         const cols = ctColumns(view);
         const { start, end, span } = ctRange();
         const now = new Date();
-        const fit = state.prefs.calendarScaleToFit === true;
+        const fit = state.prefs.calendarScaleToFit !== false;
         let H = CT_HOUR;
         const first = cols[0], last = cols[cols.length - 1];
         if (setTitle) $('calendarMonth').textContent = view === 'day'
@@ -11292,7 +11293,7 @@ RemminStore.ready.then(async () => {
         } else ctLastClick = null;
         const fitBtn = e.target.closest('#ctFitBtn');
         if (fitBtn) {
-            state.prefs.calendarScaleToFit = state.prefs.calendarScaleToFit !== true;
+            state.prefs.calendarScaleToFit = state.prefs.calendarScaleToFit === false;
             savePrefs();
             renderCalendar();
             return;
@@ -24708,6 +24709,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'The day timelines now start with "Scale to fit" switched on, and folders in a note’s Workspace get a thin outline',
         'World clocks: dragging a clock by its six-dot handle now really carries it — the clock follows your pointer and the other clocks shift live to make room',
         'World clocks: every clock now has a six-dot handle at the top left — drag a clock onto another to swap their places',
         'Calendar: new "Scale to fit" button above the time button in the Day and Week overviews — the hours become smaller or larger so the whole day fits on the screen without scrolling',
@@ -24821,7 +24823,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Update 2.3.8: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Update 2.3.9: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)

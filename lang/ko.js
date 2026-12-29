@@ -1890,5 +1890,6 @@ I18N.add('ko', {
     "Calendar: new \"Scale to fit\" button above the time button in the Day and Week overviews — the hours become smaller or larger so the whole day fits on the screen without scrolling": "캘린더: 일 보기와 주 보기의 시간 버튼 위에 새로운 «화면에 맞추기» 버튼 — 하루 전체가 스크롤 없이 화면에 맞도록 시간 간격이 작아지거나 커집니다",
     "Drag to move this clock to another place": "드래그하여 이 시계를 다른 위치로 이동합니다",
     "World clocks: every clock now has a six-dot handle at the top left — drag a clock onto another to swap their places": "세계 시계: 각 시계 왼쪽 위에 여섯 개의 점이 있는 손잡이가 생겼습니다 — 시계를 다른 시계 위로 드래그하면 자리가 바뀝니다",
-    "World clocks: dragging a clock by its six-dot handle now really carries it — the clock follows your pointer and the other clocks shift live to make room": "세계 시계: 여섯 점 손잡이로 시계를 드래그하면 실제로 함께 이동합니다 — 시계가 포인터를 따라오고 다른 시계들이 실시간으로 자리를 만듭니다"
+    "World clocks: dragging a clock by its six-dot handle now really carries it — the clock follows your pointer and the other clocks shift live to make room": "세계 시계: 여섯 점 손잡이로 시계를 드래그하면 실제로 함께 이동합니다 — 시계가 포인터를 따라오고 다른 시계들이 실시간으로 자리를 만듭니다",
+    "The day timelines now start with \"Scale to fit\" switched on, and folders in a note’s Workspace get a thin outline": "일 타임라인이 이제 기본적으로 «화면에 맞추기»가 켜진 상태로 시작하고, 노트 워크스페이스의 폴더에 얇은 윤곽선이 생겼습니다"
 });

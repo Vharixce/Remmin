@@ -3244,6 +3244,7 @@ body.pj-tag-dragging, body.pj-tag-dragging * { cursor: grabbing !important; user
 .drive-item { min-height: 44px; border-bottom: 1px solid rgba(255, 255, 255, .05); border-radius: 6px; cursor: pointer; -webkit-user-select: none; user-select: none; }
 .drive-item:hover { background: var(--hover); }
 .drive-item.dragging { opacity: .45; }
+.drive-item.is-folder { outline: 1px solid var(--border); outline-offset: -1px; }
 .drive-item.is-folder.drag-over { background: rgba(var(--primary-rgb), .22); outline: 1px dashed var(--primary); }
 .drive-item.missing .drive-name { color: var(--text-dim); }
 .drive-icon { display: flex; align-items: center; justify-content: center; width: 34px; height: 34px; font-size: 20px; }

@@ -185,6 +185,16 @@ Plain HTML/CSS/JS — no build step, no npm. Open `index.html` to run.
   the conversation language is irrelevant to the code language.
 - New UI strings go in English; translations are handled via the i18n system.
 
+### No notes in the code (IMPORTANT — standing user instruction)
+- **The agent must never write notes in the code.** No comments that are notes or memos:
+  no TODO/FIXME/NOTE reminders, no change history ("added in 2.4.x", "removed", "moved here"),
+  no comments explaining what was changed, why a decision was made, or what a future agent
+  should do, and nothing addressed to the user.
+- Code must be self-explanatory through naming and structure. If something needs explaining,
+  put it in the commit message or in the reply to the user — never in the code.
+- When changing code, add no new comments; leave existing comments that describe current
+  behavior untouched.
+
 ### Icon rule (IMPORTANT — standing user instruction)
 - **Never leave a plain system emoji as a UI icon.** The site has its own icon system:
   the code keeps normal emoji characters (📋, 🔒, 🧲, …), but the custom colour font

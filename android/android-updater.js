@@ -4,11 +4,13 @@
  * Works like the desktop updater: check GitHub releases for a newer version, show the small
  * message next to the logo, and on "Download and restart" apply it. New web files arrive as a
  * live bundle through @capgo/capacitor-updater (downloaded from the release asset, applied on
- * reload — no reinstall, no store). The plugin refuses a bundle without its SHA-256 checksum,
- * and release asset downloads are CORS-blocked in the WebView, so CI publishes the checksum in
- * the release notes (read through api.github.com, which the WebView may fetch). If the live
- * update fails — or a release has no web bundle — the button opens the full APK download in
- * the system browser instead (Android always asks one confirm tap to install).
+ * reload — no reinstall, no store). A release can declare a minimum native version in its notes;
+ * an older APK then receives the full APK instead, so native fixes and launcher icons arrive.
+ * The plugin refuses a bundle without its SHA-256 checksum, and release asset downloads are
+ * CORS-blocked in the WebView, so CI publishes the checksum in the release notes (read through
+ * api.github.com, which the WebView may fetch). If the live update fails — or a release has no
+ * web bundle — the button opens the full APK download in the system browser instead (Android
+ * always asks one confirm tap to install).
  *
  * The page talks to this through window.remminAndroid, the same shape as the desktop's
  * window.remminDesktop bridge (see the update section in app.js).
@@ -22,6 +24,7 @@
 
     const REPO = 'Vharixce/Remmin';
     const CURRENT = window.REMMIN_VERSION || '0.0.0';
+    const NATIVE_MIN = window.REMMIN_NATIVE_MIN || '';
     const CHECK_MS = 4 * 3600 * 1000; // every 4 hours, like the desktop app
 
     // tell the native layer this bundle booted, BEFORE any network request — without this
@@ -48,25 +51,42 @@
             if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
             const rel = await res.json();
             const version = String(rel.tag_name || rel.name || '').replace(/^v/, '');
-            if (!version || !newer(version, CURRENT)) { available = null; return { available: false, current: CURRENT }; }
+            if (!version) { available = null; return { available: false, current: CURRENT }; }
             const assets = Array.isArray(rel.assets) ? rel.assets : [];
             const web = assets.find((a) => /^Remmin-web-.*\.zip$/i.test(a.name || ''));
             const apk = assets.find((a) => /^Remmin-.*\.apk$/i.test(a.name || ''));
-            const pick = web ? { kind: 'web', url: web.browser_download_url } : apk ? { kind: 'apk', url: apk.browser_download_url } : null;
+            const marked = String(rel.body || '').match(/^android-native-min:\s*(\d+\.\d+\.\d+)\s*$/im);
+            const nativeMin = marked ? marked[1] : (version === CURRENT ? NATIVE_MIN : '');
+            let nativeVersion = '';
+            if (nativeMin && apk && typeof PLUGIN.getBuiltinVersion === 'function') {
+                try {
+                    const info = await PLUGIN.getBuiltinVersion();
+                    nativeVersion = String((info && info.version) || '');
+                } catch (_) {}
+            }
+            const nativeNeeded = !!(nativeMin && apk && newer(nativeMin, nativeVersion));
+            const webNeeded = newer(version, CURRENT);
+            if (!webNeeded && !nativeNeeded) { available = null; return { available: false, current: CURRENT }; }
+            const pick = nativeNeeded ? { kind: 'apk', url: apk.browser_download_url }
+                : web ? { kind: 'web', url: web.browser_download_url }
+                : apk ? { kind: 'apk', url: apk.browser_download_url } : null;
             if (!pick) { available = null; return { available: false, current: CURRENT }; }
             // the bundle checksum travels in the release notes (see the header comment)
             const sum = String(rel.body || '').match(/web-bundle-sha256:\s*([0-9a-f]{64})/i);
             available = { version, ...pick, checksum: sum ? sum[1].toLowerCase() : null,
                 apkUrl: apk ? apk.browser_download_url : null };
-            emit('available', { version });
-            return { available: true, current: CURRENT, version };
+            emit('available', { version, kind: pick.kind });
+            return { available: true, current: CURRENT, version, kind: pick.kind };
         } catch (err) {
             return { error: String((err && err.message) || err) };
         }
     }
 
     window.remminAndroid = {
-        onUpdateAvailable: (f) => listeners.available.push(f),
+        onUpdateAvailable: (f) => {
+            listeners.available.push(f);
+            if (available) { try { f({ version: available.version, kind: available.kind }); } catch (_) {} }
+        },
         onUpdateError: (f) => listeners.error.push(f),
         checkForUpdates: check,
         downloadUpdate: async () => {

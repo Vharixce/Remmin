@@ -1895,5 +1895,6 @@ I18N.add('zh', {
     "The moving lines and dots in the background are now switched on by default (Settings → Preferences)": "背景中的运动线条和圆点现在默认开启（设置 → 偏好设置）",
     "\"Scale to fit\" is now set per device (it no longer syncs), and the day timelines default to 6:00 – midnight": "“适应屏幕”现在按设备单独设置（不再同步），日时间线默认为早上6点至午夜0点",
     "\"Hey Remmin\" is now recognized even when the recognizer hears \"Rimming\" or \"rem in\", and wake snippets hint the name to the speech-to-text": "即使识别器听到“Rimming”或“rem in”，现在也能识别“Hey Remmin”，唤醒片段还会向语音识别发送名称提示",
-    "The new Remmin logo and icon are now used everywhere: the sidebar, favicon, notifications, the Windows installer and tray icon, and the Android launcher icon and splash screen": "全新的 Remmin 标志和图标现已应用到所有位置：侧边栏、网站图标、通知、Windows 安装程序和托盘图标，以及 Android 启动器图标和启动画面"
+    "The new Remmin logo and icon are now used everywhere: the sidebar, favicon, notifications, the Windows installer and tray icon, and the Android launcher icon and splash screen": "全新的 Remmin 标志和图标现已应用到所有位置：侧边栏、网站图标、通知、Windows 安装程序和托盘图标，以及 Android 启动器图标和启动画面",
+    "Android: the new launcher icon and native alarm fixes arrive through the required APK update; alarm changes are scheduled before Remmin closes, and enabled vibration now lasts throughout the alarm": "Android：新的启动器图标和原生闹钟修复需要通过必需的 APK 更新安装；闹钟更改会在 Remmin 关闭前完成调度，开启的振动现在会在整个闹钟期间持续"
 });

@@ -24708,6 +24708,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'Android: the new launcher icon and native alarm fixes arrive through the required APK update; alarm changes are scheduled before Remmin closes, and enabled vibration now lasts throughout the alarm',
         'The new Remmin logo and icon are now used everywhere: the sidebar, favicon, notifications, the Windows installer and tray icon, and the Android launcher icon and splash screen',
         '"Hey Remmin" is now recognized even when the recognizer hears "Rimming" or "rem in", and wake snippets hint the name to the speech-to-text',
         '"Scale to fit" is now set per device (it no longer syncs), and the day timelines default to 6:00 – midnight',
@@ -24826,7 +24827,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Update 2.4.3: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Update 2.4.4: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)
@@ -27077,6 +27078,7 @@ RemminStore.ready.then(async () => {
         savePrefs();
         syncNativeAlarms(true); // the phone vibrates while Remmin is closed too
         if (!alarmVibrateBox.checked) stopAlarmVibration();
+        else if (alarmCycleNote) startAlarmVibration();
     });
     const nativeAlarmTestBtn = $('nativeAlarmTest');
     if (nativeAlarmTestBtn) nativeAlarmTestBtn.addEventListener('click', async () => {
@@ -28445,6 +28447,7 @@ RemminStore.ready.then(async () => {
         const last = note.alarmEnabled ? latestAlarm(note, Date.now()) : null;
         if (last) state.alarms[note.id] = { dueTime: last.at, repeatsLeft: 0, snoozeMinutes: note.alarmSnoozeMinutes, nextAt: null };
         saveAlarms();
+        syncNativeAlarms(true);
     }
 
     function checkAlarms() {
@@ -28501,6 +28504,8 @@ RemminStore.ready.then(async () => {
                 return;
             }
 
+            if (document.hidden && nativeScheduleBridge) return;
+
             // ring now, for at most a minute (Stop or Snooze ends it sooner)
             runtime.rings = (runtime.rings || 0) + 1;
             runtime.lastRing = now - runtime.dueTime >= ALARM_GIVE_UP_MS;
@@ -28525,6 +28530,8 @@ RemminStore.ready.then(async () => {
         ? Capacitor.Plugins.RemminAlarms : null;
     const nativeRinging = new Set(); // noteIds the phone is ringing right now
     let nativeLastSignature = null;
+    let nativeScheduleBridge = false;
+    let nativeVibrationBridge = false;
 
     const NATIVE_RING_HORIZON_MS = 35 * 86400000; // how far ahead occurrence rings are scheduled
     const NATIVE_RINGS_PER_NOTE = 16;
@@ -28544,6 +28551,13 @@ RemminStore.ready.then(async () => {
         return out.sort((a, b) => a - b);
     }
 
+    function nativeRequestCode(noteId, at, kind) {
+        const text = `${noteId}|${at}|${kind}`;
+        let hash = 0;
+        for (let i = 0; i < text.length; i++) hash = (Math.imul(31, hash) + text.charCodeAt(i)) | 0;
+        return hash & 0x7fffffff;
+    }
+
     // everything the phone should ring: occurrence rings + snoozes that are still open
     function buildNativeRings(notes, alarms, now) {
         const rings = [];
@@ -28552,11 +28566,13 @@ RemminStore.ready.then(async () => {
             const title = (String(note.title || '').trim() || 'Untitled').slice(0, 80);
             const snoozeMin = Math.max(1, Number(note.alarmSnoozeMinutes) || 10);
             upcomingAlarmRings(note, now).forEach((at) => rings.push({
+                rc: nativeRequestCode(note.id, at, 'occurrence'),
                 noteId: note.id, title, dueTime: at, at, snoozeMin, snoozes: 0, kind: 'occurrence'
             }));
             const rt = alarms && alarms[note.id];
-            if (rt && rt.nextAt && rt.nextAt > now) rings.push({
-                noteId: note.id, title, dueTime: rt.dueTime, at: rt.nextAt,
+            if (rt && rt.nextAt && !rt.ringing && !nativeRinging.has(note.id) && now - rt.nextAt <= ALARM_GRACE_MS) rings.push({
+                rc: nativeRequestCode(note.id, Math.max(rt.nextAt, now + 1000), 'snooze'),
+                noteId: note.id, title, dueTime: rt.dueTime, at: Math.max(rt.nextAt, now + 1000),
                 snoozeMin: Math.max(1, Number(rt.snoozePick) || snoozeMin), snoozes: rt.snoozes || 0, kind: 'snooze'
             });
         });
@@ -28588,16 +28604,19 @@ RemminStore.ready.then(async () => {
         if (!force && signature === nativeLastSignature) return;
         nativeLastSignature = signature;
         let rings = [];
-        try { rings = buildNativeRings(state.notes, state.alarms, Date.now()); } catch (_) { return; }
+        try { rings = buildNativeRings(state.notes, state.alarms, Date.now()); }
+        catch (_) { nativeLastSignature = null; return; }
         try {
             const p = plugin.sync({ rings, vibrate: state.prefs.alarmVibrate !== false });
-            if (p && p.catch) p.catch(() => {});
-        } catch (_) {}
+            if (p && p.catch) p.catch(() => { if (nativeLastSignature === signature) nativeLastSignature = null; });
+        } catch (_) { nativeLastSignature = null; }
     }
 
     // marks alarms the phone handled while Remmin was not in front, so the app does not ring them again
     function applyNativeAlarmState(st) {
         if (!st) return;
+        nativeScheduleBridge = !!(st.status && st.status.scheduleBridge);
+        nativeVibrationBridge = !!(st.status && st.status.vibrationBridge);
         let changed = false;
         const now = Date.now();
         let toasts = 0;
@@ -28615,10 +28634,21 @@ RemminStore.ready.then(async () => {
                 toast(`⏰ ${h.title} rang while Remmin was closed`, { key: 'native-alarm-' + h.noteId + '-' + h.dueTime });
             }
         });
+        (st.due || []).forEach((d) => {
+            const note = d && noteById(d.noteId);
+            if (!note || !note.alarmEnabled || !note.scheduledAt || now - d.at > ALARM_GRACE_MS) return;
+            const latest = latestAlarm(note, now);
+            if (!latest || latest.at !== d.dueTime) return;
+            const r = state.alarms[d.noteId];
+            if (r && r.dueTime === d.dueTime && (r.ringing || r.nextAt === null || (r.nextAt && r.nextAt > now))) return;
+            state.alarms[d.noteId] = Object.assign({}, r && r.dueTime === d.dueTime ? r : { rings: 0 },
+                { dueTime: d.dueTime, nextAt: d.at, snoozes: d.snoozes || 0 });
+            changed = true;
+        });
         (st.snoozes || []).forEach((s2) => {
             if (!s2 || !noteById(s2.noteId)) return;
             const r = state.alarms[s2.noteId];
-            if (r && r.dueTime === s2.dueTime && r.nextAt === s2.at) return;
+            if (r && r.dueTime === s2.dueTime && (r.ringing || r.nextAt === null || r.nextAt === s2.at || (r.nextAt && r.nextAt > now))) return;
             state.alarms[s2.noteId] = Object.assign({}, r && r.dueTime === s2.dueTime ? r : { rings: 0 },
                 { dueTime: s2.dueTime, nextAt: s2.at, snoozes: s2.snoozes || 0 });
             changed = true;
@@ -28652,7 +28682,7 @@ RemminStore.ready.then(async () => {
                     state.alarms[ev.noteId] = Object.assign({}, r && r.dueTime === ev.dueTime ? r : { rings: 0 },
                         { dueTime: ev.dueTime, nextAt: ev.nextAt, snoozes: ev.snoozes || 0 });
                     saveAlarms();
-                } else if (r && r.dueTime === ev.dueTime && (ev.action === 'stopped' || ev.action === 'timeout' || ev.action === 'replaced')) {
+                } else if (r && r.dueTime === ev.dueTime && (ev.action === 'stopped' || ev.action === 'timeout')) {
                     r.nextAt = null; delete r.ringing;
                     saveAlarms();
                 }
@@ -28753,6 +28783,7 @@ RemminStore.ready.then(async () => {
         if (!plugin) return;
         let st = null;
         try { st = await plugin.getState(); } catch (_) {}
+        if (st) applyNativeAlarmState(st);
         const st2 = (st && st.status) || {};
         const rows = [
             ['exact', st2.exact, 'Exact alarms: allowed', 'Exact alarms: not allowed — tap to allow'],
@@ -28896,21 +28927,45 @@ RemminStore.ready.then(async () => {
     // Remmin is closed the phone vibrates natively (AlarmService); here it vibrates while
     // the alarm rings in front of the user. Same rhythm as the native alarm pattern.
     let alarmVibrateTimer = 0;
+    let alarmNativeVibration = false;
+    let alarmVibrationRequest = 0;
     const alarmVibrateOn = () => state.prefs.alarmVibrate !== false;
     function startAlarmVibration() {
         stopAlarmVibration();
-        if (!alarmVibrateOn() || typeof navigator.vibrate !== 'function') return;
-        const pattern = [0, 500, 250, 500, 250, 800];
+        if (!alarmVibrateOn()) return;
+        const request = ++alarmVibrationRequest;
+        const plugin = nativeAlarms();
+        if (nativeVibrationBridge && plugin && typeof plugin.setVibration === 'function') {
+            alarmNativeVibration = true;
+            try {
+                const p = plugin.setVibration({ on: true });
+                if (p && p.catch) p.catch(() => { if (request === alarmVibrationRequest) alarmNativeVibration = false; });
+            } catch (_) { alarmNativeVibration = false; }
+            return;
+        }
+        if (typeof navigator.vibrate !== 'function') return;
+        const pattern = [0, 500, 250, 500, 250, 800, 250];
         try {
             navigator.vibrate(pattern);
-            alarmVibrateTimer = setInterval(() => { try { navigator.vibrate(pattern); } catch (_) {} }, 2400);
+            alarmVibrateTimer = setInterval(() => { try { navigator.vibrate(pattern); } catch (_) {} }, 2600);
         } catch (_) {}
     }
     function stopAlarmVibration() {
-        if (!alarmVibrateTimer) return; // nothing vibrating: don't touch the vibrator
-        clearInterval(alarmVibrateTimer);
-        alarmVibrateTimer = 0;
-        if (typeof navigator.vibrate === 'function') { try { navigator.vibrate(0); } catch (_) {} }
+        alarmVibrationRequest++;
+        const browserVibration = !!alarmVibrateTimer;
+        if (alarmVibrateTimer) {
+            clearInterval(alarmVibrateTimer);
+            alarmVibrateTimer = 0;
+        }
+        const plugin = nativeAlarms();
+        if (alarmNativeVibration && plugin && typeof plugin.setVibration === 'function') {
+            try {
+                const p = plugin.setVibration({ on: false });
+                if (p && p.catch) p.catch(() => {});
+            } catch (_) {}
+        }
+        alarmNativeVibration = false;
+        if (browserVibration && typeof navigator.vibrate === 'function') { try { navigator.vibrate(0); } catch (_) {} }
     }
 
     function stopAlarmSound() {
@@ -28962,6 +29017,7 @@ RemminStore.ready.then(async () => {
         if (o.cycle && note) { // a real alarm: cycles of sound and silence until it is answered
             alarmCycleNote = note;
             alarmCycleOpts = o;
+            startAlarmVibration();
             alarmCycleStep();
             return;
         }
@@ -29020,7 +29076,6 @@ RemminStore.ready.then(async () => {
 
     function alarmCycleSilence() {
         // the sound phase is over: quiet, then the next cycle (if the cycle is still running)
-        stopAlarmVibration();
         if (alarmAudio) { alarmAudio.pause(); alarmAudio.currentTime = 0; alarmAudio = null; }
         if (alarmMaster) {
             try { alarmMaster.gain.value = 0; alarmMaster.disconnect(); } catch (_) {}
@@ -29035,7 +29090,6 @@ RemminStore.ready.then(async () => {
         if (!note) return;
         const o = alarmCycleOpts || {};
         alarmCycleTimer = 0;
-        startAlarmVibration();
         let saved = RemminStore.get(ALARM_SOUND_KEY);
         if (note.alarmSound && noteOwnSound(note)) saved = note.alarmSound;
         if (saved === ALARM_TTS) {
@@ -29946,7 +30000,7 @@ RemminStore.ready.then(async () => {
 
     window.addEventListener('beforeunload', flushEditor);
     // phones often close a page without beforeunload: save when it goes to the background
-    const saveAll = () => { flushEditor(); storeNotes(true); RemminStore.flush(); };
+    const saveAll = () => { flushEditor(); storeNotes(true); RemminStore.flush(); syncNativeAlarms(true); };
     document.addEventListener('visibilitychange', () => { if (document.hidden) saveAll(); else initNativeAlarms(); });
     window.addEventListener('pagehide', saveAll);
     window.addEventListener('resize', () => {
@@ -29975,7 +30029,7 @@ RemminStore.ready.then(async () => {
     }
     window.Remmin = { exportData, importData, refreshNowLine,
         dictateWake: { wakeMatch, wakeIntent, dictateOrdinalPick, wakeSupported, WAKE_PHRASES, STOP_PHRASES, pickWakeEngine, wakeSrUnavailable },
-        nativeAlarms: { upcomingAlarmRings, buildNativeRings, nativeAlarmSignature },
+        nativeAlarms: { upcomingAlarmRings, buildNativeRings, nativeAlarmSignature, nativeRequestCode },
         purgeTest: { deleteForever, emptyTrashForever, peek: () => ({
             trash: state.trash.map((t) => t.note.id), notes: state.notes.map((n) => n.id),
             media: Object.keys(state.media), mediaGone: Object.keys(state.mediaGone),

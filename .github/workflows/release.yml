@@ -7,8 +7,8 @@ name: Build and release Remmin (Windows + Android)
 # A second job then builds the signed Android APK plus the live-update web bundle
 # (Remmin-web-<version>.zip) and uploads both to the same release; the APK checks
 # GitHub releases itself and applies web bundles through @capgo/capacitor-updater.
-# The Android job skips only when this version's APK is already attached to the
-# release, so a re-run after a failed Android job still delivers the APK.
+# The Android job skips only when this version's APK, web bundle and update metadata
+# are already attached, so a re-run after a failed Android job still delivers them.
 # Windows needs no secrets (Actions provides GITHUB_TOKEN itself, contents: write).
 # Android needs four signing secrets: REMMIN_KEYSTORE (base64 of the .p12 keystore),
 # REMMIN_KEYSTORE_PASSWORD, REMMIN_KEY_ALIAS, REMMIN_KEY_PASSWORD. The job fails with
@@ -97,9 +97,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Skip only when THIS version's APK is already attached to the release — not merely
-      # when the release exists. That way a re-run after a failed Android job (for example
-      # while the signing secrets were still missing) still builds and uploads the APK.
+      # Skip only when THIS version's APK, web bundle and metadata are already attached —
+      # not merely when the release exists. A re-run after a failed Android job (for example
+      # while the signing secrets were still missing) still builds and uploads what is missing.
       - name: Check whether this version already has the APK
         id: check
         shell: bash
@@ -108,13 +108,17 @@ jobs:
         run: |
           VERSION="${{ needs.release.outputs.version }}"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          if gh release view "v$VERSION" --repo "${{ github.repository }}" --json assets \
-              --jq '.[].name' 2>/dev/null | grep -qx "Remmin-$VERSION.apk"; then
+          ASSETS=$(gh release view "v$VERSION" --repo "${{ github.repository }}" --json assets --jq '.[].name' 2>/dev/null || true)
+          BODY=$(gh release view "v$VERSION" --repo "${{ github.repository }}" --json body --jq '.body' 2>/dev/null || true)
+          if grep -qx "Remmin-$VERSION.apk" <<< "$ASSETS" && \
+              grep -qx "Remmin-web-$VERSION.zip" <<< "$ASSETS" && \
+              grep -q '^android-native-min: [0-9]' <<< "$BODY" && \
+              grep -Eq '^web-bundle-sha256: [0-9a-f]{64}\r?$' <<< "$BODY"; then
             echo "apk=true" >> "$GITHUB_OUTPUT"
-            echo "Remmin-$VERSION.apk is already attached to release v$VERSION; nothing to build."
+            echo "Remmin-$VERSION.apk, the web bundle and update metadata are already attached; nothing to build."
           else
             echo "apk=false" >> "$GITHUB_OUTPUT"
-            echo "No APK for v$VERSION yet; building."
+            echo "The APK, web bundle or update metadata is missing for v$VERSION; building."
           fi
 
       - name: Check the signing secrets
@@ -234,6 +238,7 @@ jobs:
           # can read it through the GitHub API. Keep the existing notes; drop a stale
           # checksum line from an earlier re-run of this job.
           gh release view "v$VERSION" --repo "${{ github.repository }}" --json body -q .body \
-            | grep -v '^web-bundle-sha256:' > /tmp/remmin-notes.md || true
-          printf '\nweb-bundle-sha256: %s\n' "$WEB_BUNDLE_SHA256" >> /tmp/remmin-notes.md
+            | grep -v -e '^web-bundle-sha256:' -e '^android-native-min:' > /tmp/remmin-notes.md || true
+          NATIVE_MIN=$(tr -d '\r\n' < native-min-version.txt)
+          printf '\nweb-bundle-sha256: %s\nandroid-native-min: %s\n' "$WEB_BUNDLE_SHA256" "$NATIVE_MIN" >> /tmp/remmin-notes.md
           gh release edit "v$VERSION" --repo "${{ github.repository }}" --notes-file /tmp/remmin-notes.md

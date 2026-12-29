@@ -18,10 +18,6 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
-import android.os.VibrationAttributes;
-import android.os.VibrationEffect;
-import android.os.Vibrator;
-import android.os.VibratorManager;
 import androidx.core.app.NotificationCompat;
 
 /**
@@ -43,11 +39,13 @@ public class AlarmService extends Service {
 
     static PowerManager.WakeLock handoff; // wake lock passed on from AlarmReceiver
     private static AlarmRow current;      // the ring that is sounding right now
+    private static final AlarmVibrator fallbackVibrator = new AlarmVibrator();
+    private static boolean fallbackActive;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private final AlarmVibrator alarmVibrator = new AlarmVibrator();
     private PowerManager.WakeLock wakeLock;
     private MediaPlayer player;
-    private Vibrator vibrator;
     private AudioManager audio;
     private int previousVolume = -1;
 
@@ -65,12 +63,10 @@ public class AlarmService extends Service {
         if (current == null) return;
         if (soundPhase) {
             stopSound();
-            stopVibration();
             soundPhase = false;
             handler.postDelayed(phaseFlip, SILENCE_MS);
         } else {
             startSound();
-            startVibration();
             soundPhase = true;
             handler.postDelayed(phaseFlip, SOUND_PHASE_MS);
         }
@@ -108,6 +104,8 @@ public class AlarmService extends Service {
             cleanupRing(old, "replaced", 0);
         }
         current = row;
+        fallbackActive = false;
+        fallbackVibrator.stop();
         createChannel(this);
         Notification notification = buildNotification(this, row);
         try {
@@ -117,7 +115,12 @@ public class AlarmService extends Service {
             } else {
                 startForeground(NOTIFICATION_ID, notification);
             }
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            current = null;
+            postFallbackNotification(this, row);
+            stopSelf();
+            return;
+        }
         acquireWakeLock();
         if (handoff != null) {
             try { handoff.release(); } catch (Exception ignored) {}
@@ -125,7 +128,7 @@ public class AlarmService extends Service {
         }
         maxAlarmVolume();
         startSound();
-        startVibration();
+        if (AlarmStore.vibrateEnabled(this)) alarmVibrator.start(this);
         soundPhase = true;
         handler.removeCallbacks(phaseFlip);
         handler.postDelayed(phaseFlip, SOUND_PHASE_MS);
@@ -188,7 +191,9 @@ public class AlarmService extends Service {
         handler.removeCallbacks(timeout);
         handler.removeCallbacks(phaseFlip);
         stopSound();
-        stopVibration();
+        alarmVibrator.stop();
+        fallbackActive = false;
+        fallbackVibrator.stop();
         releaseWakeLock();
         restoreVolume();
         try {
@@ -196,7 +201,7 @@ public class AlarmService extends Service {
             nm.cancel(NOTIFICATION_ID);
         } catch (Exception ignored) {}
         if (row != null) {
-            boolean answered = "stopped".equals(action) || "timeout".equals(action) || "replaced".equals(action);
+            boolean answered = "stopped".equals(action) || "timeout".equals(action);
             if (answered && !"test".equals(row.kind)) {
                 AlarmStore.addHandled(this, row.noteId, row.dueTime, row.title);
             }
@@ -255,38 +260,6 @@ public class AlarmService extends Service {
         }
     }
 
-    /* ---- vibration: a repeating alarm pattern ---- */
-
-    private void startVibration() {
-        stopVibration();
-        if (!AlarmStore.vibrateEnabled(this)) return; // Settings → Alarms can turn vibration off
-        try {
-            long[] pattern = {0, 500, 250, 500, 250, 800};
-            VibrationEffect effect = VibrationEffect.createWaveform(pattern, 1);
-            if (Build.VERSION.SDK_INT >= 31) {
-                VibratorManager vm = (VibratorManager) getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
-                vibrator = vm != null ? vm.getDefaultVibrator() : null;
-            } else {
-                vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
-            }
-            if (vibrator == null || !vibrator.hasVibrator()) return;
-            if (Build.VERSION.SDK_INT >= 33) {
-                vibrator.vibrate(effect, new VibrationAttributes.Builder()
-                    .setUsage(VibrationAttributes.USAGE_ALARM).build());
-            } else {
-                vibrator.vibrate(effect, new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ALARM).build());
-            }
-        } catch (Exception ignored) {}
-    }
-
-    private void stopVibration() {
-        if (vibrator != null) {
-            try { vibrator.cancel(); } catch (Exception ignored) {}
-            vibrator = null;
-        }
-    }
-
     /* ---- wake lock ---- */
 
     private void acquireWakeLock() {
@@ -316,7 +289,7 @@ public class AlarmService extends Service {
             Uri sound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
             ch.setSound(sound, new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build());
             ch.enableVibration(true);
-            ch.setVibrationPattern(new long[]{0, 500, 250, 500, 250, 800});
+            ch.setVibrationPattern(new long[]{0, 500, 250, 500, 250, 800, 250});
             ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
             ch.setBypassDnd(true); // takes effect once the user grants Do Not Disturb access
             ch.setShowBadge(false);
@@ -352,6 +325,7 @@ public class AlarmService extends Service {
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
+            .setTimeoutAfter(RING_MS)
             .setAutoCancel(false)
             .setContentIntent(openPi)
             .setFullScreenIntent(fullPi, true)
@@ -368,9 +342,25 @@ public class AlarmService extends Service {
 
     /** Last resort when the foreground service cannot be started: still make noise and vibrate. */
     static void postFallbackNotification(Context ctx, AlarmRow row) {
+        fallbackActive = true;
+        fallbackVibrator.stop();
         try {
             NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
             nm.notify(NOTIFICATION_ID, buildNotification(ctx, row));
         } catch (Exception ignored) {}
+        if (AlarmStore.vibrateEnabled(ctx)) fallbackVibrator.start(ctx, RING_MS);
+    }
+
+    @Override
+    public void onDestroy() {
+        current = null;
+        handler.removeCallbacks(timeout);
+        handler.removeCallbacks(phaseFlip);
+        stopSound();
+        alarmVibrator.stop();
+        if (!fallbackActive) fallbackVibrator.stop();
+        releaseWakeLock();
+        restoreVolume();
+        super.onDestroy();
     }
 }

@@ -45,7 +45,7 @@ public class AlarmRow {
         if (o == null) return null;
         try {
             return new AlarmRow(
-                o.getInt("rc"),
+                o.optInt("rc", 0),
                 o.optString("noteId", ""),
                 o.optString("title", "Alarm"),
                 o.optLong("dueTime", 0),

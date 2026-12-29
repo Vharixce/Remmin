@@ -15,7 +15,9 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -28,6 +30,7 @@ import java.util.Set;
 public class RemminAlarmsPlugin extends Plugin {
     private static volatile boolean appInForeground = false;
     private static RemminAlarmsPlugin instance;
+    private final AlarmVibrator foregroundVibrator = new AlarmVibrator();
 
     public static void setAppInForeground(boolean value) { appInForeground = value; }
     public static boolean isAppInForeground() { return appInForeground; }
@@ -68,13 +71,11 @@ public class RemminAlarmsPlugin extends Plugin {
 
     /** Replaces the whole phone schedule with the rings the web app sends. */
     @PluginMethod
-    public void sync(PluginCall call) {
+    public synchronized void sync(PluginCall call) {
         Context ctx = getContext();
         Boolean vibrate = call.getBoolean("vibrate");
         AlarmStore.setVibrateEnabled(ctx, vibrate == null || vibrate); // default on
-        for (AlarmRow r : AlarmStore.getRows(ctx)) AlarmScheduler.cancel(ctx, r);
-        AlarmStore.clearRows(ctx);
-        int scheduled = 0;
+        List<AlarmRow> rows = new ArrayList<>();
         Set<Integer> used = new HashSet<>();
         JSArray rings = call.getArray("rings");
         if (rings != null) {
@@ -83,16 +84,18 @@ public class RemminAlarmsPlugin extends Plugin {
                 try {
                     AlarmRow row = AlarmRow.fromJson(rings.getJSONObject(i));
                     if (row == null || row.at <= now) continue;
+                    if (row.rc == 0) row.rc = AlarmScheduler.requestCodeFor(row.noteId, row.at, row.kind);
                     while (used.contains(row.rc)) row.rc = (row.rc + 1) & 0x7fffffff;
                     used.add(row.rc);
-                    AlarmStore.putRow(ctx, row);
-                    AlarmScheduler.schedule(ctx, row);
-                    scheduled++;
+                    rows.add(row);
                 } catch (Exception ignored) {}
             }
         }
+        for (AlarmRow r : AlarmStore.getRows(ctx)) AlarmScheduler.cancel(ctx, r);
+        AlarmStore.replaceRows(ctx, rows);
+        for (AlarmRow row : rows) AlarmScheduler.schedule(ctx, row);
         JSObject ret = new JSObject();
-        ret.put("scheduled", scheduled);
+        ret.put("scheduled", rows.size());
         call.resolve(ret);
     }
 
@@ -103,10 +106,14 @@ public class RemminAlarmsPlugin extends Plugin {
         JSObject ret = new JSObject();
         ret.put("handled", AlarmStore.drainHandled(ctx));
         JSArray snoozes = new JSArray();
+        JSArray due = new JSArray();
+        long now = System.currentTimeMillis();
         for (AlarmRow r : AlarmStore.getRows(ctx)) {
             if ("snooze".equals(r.kind)) snoozes.put(r.toJson());
+            if (r.at <= now) due.put(r.toJson());
         }
         ret.put("snoozes", snoozes);
+        ret.put("due", due);
         JSArray ringing = new JSArray();
         AlarmRow current = AlarmService.currentRow();
         if (current != null) ringing.put(current.noteId);
@@ -126,6 +133,21 @@ public class RemminAlarmsPlugin extends Plugin {
         AlarmScheduler.schedule(ctx, row);
         JSObject ret = new JSObject();
         ret.put("at", at);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void setVibration(PluginCall call) {
+        Boolean on = call.getBoolean("on");
+        if (on == null) {
+            call.reject("on required");
+            return;
+        }
+        boolean started = false;
+        if (on) started = foregroundVibrator.start(getContext());
+        else foregroundVibrator.stop();
+        JSObject ret = new JSObject();
+        ret.put("started", started);
         call.resolve(ret);
     }
 
@@ -168,6 +190,9 @@ public class RemminAlarmsPlugin extends Plugin {
 
     private JSObject statusObject(Context ctx) {
         JSObject s = new JSObject();
+        s.put("scheduleBridge", true);
+        s.put("vibrationBridge", true);
+        s.put("vibrator", AlarmVibrator.available(ctx));
         try {
             AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
             s.put("exact", Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms());

@@ -1895,5 +1895,6 @@ I18N.add('ko', {
     "The moving lines and dots in the background are now switched on by default (Settings → Preferences)": "배경의 움직이는 선과 점이 이제 기본적으로 켜져 있습니다 (설정 → 환경 설정)",
     "\"Scale to fit\" is now set per device (it no longer syncs), and the day timelines default to 6:00 – midnight": "«화면에 맞추기»는 이제 기기별로 설정되며(더 이상 동기화되지 않음), 일 타임라인의 기본값은 오전 6시부터 자정까지입니다",
     "\"Hey Remmin\" is now recognized even when the recognizer hears \"Rimming\" or \"rem in\", and wake snippets hint the name to the speech-to-text": "«Hey Remmin»은 인식기가 «Rimming»이나 «rem in»으로 들어도 이제 인식되며, 웨이크 조각은 음성 인식에 이름 힌트를 보냅니다",
-    "The new Remmin logo and icon are now used everywhere: the sidebar, favicon, notifications, the Windows installer and tray icon, and the Android launcher icon and splash screen": "새 Remmin 로고와 아이콘이 이제 모든 곳에 적용됩니다: 사이드바, 파비콘, 알림, Windows 설치 프로그램과 트레이 아이콘, Android 런처 아이콘과 스플래시 화면"
+    "The new Remmin logo and icon are now used everywhere: the sidebar, favicon, notifications, the Windows installer and tray icon, and the Android launcher icon and splash screen": "새 Remmin 로고와 아이콘이 이제 모든 곳에 적용됩니다: 사이드바, 파비콘, 알림, Windows 설치 프로그램과 트레이 아이콘, Android 런처 아이콘과 스플래시 화면",
+    "Android: the new launcher icon and native alarm fixes arrive through the required APK update; alarm changes are scheduled before Remmin closes, and enabled vibration now lasts throughout the alarm": "Android: 필수 APK 업데이트를 통해 새 런처 아이콘과 네이티브 알람 수정 사항이 적용됩니다. 알람 변경 사항은 Remmin이 닫히기 전에 예약되며, 켜진 진동은 이제 알람 내내 지속됩니다"
 });

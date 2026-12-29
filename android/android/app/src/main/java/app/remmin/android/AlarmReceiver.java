@@ -14,10 +14,10 @@ public class AlarmReceiver extends BroadcastReceiver {
         if (rc < 0) return;
         AlarmRow row = AlarmStore.getRow(ctx, rc);
         if (row == null) return;
-        AlarmStore.removeRow(ctx, rc); // one-shot: consumed
 
         // While Remmin is in front, the app itself rings the alarm (checkAlarms in app.js).
-        if (RemminAlarmsPlugin.isAppInForeground()) return;
+        if (RemminAlarmsPlugin.isAppInForeground() && !"test".equals(row.kind)) return;
+        AlarmStore.removeRow(ctx, rc); // one-shot: consumed
 
         // Keep the CPU on until the service holds its own wake lock.
         PowerManager.WakeLock wl = null;

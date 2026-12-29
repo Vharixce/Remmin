@@ -47,7 +47,7 @@ public class AlarmStore {
     private static void saveRows(Context ctx, List<AlarmRow> rows) {
         JSONArray arr = new JSONArray();
         for (AlarmRow r : rows) arr.put(r.toJson());
-        prefs(ctx).edit().putString(KEY_RINGS, arr.toString()).apply();
+        prefs(ctx).edit().putString(KEY_RINGS, arr.toString()).commit();
     }
 
     public static synchronized void putRow(Context ctx, AlarmRow row) {
@@ -68,7 +68,11 @@ public class AlarmStore {
     }
 
     public static synchronized void clearRows(Context ctx) {
-        prefs(ctx).edit().putString(KEY_RINGS, "[]").apply();
+        prefs(ctx).edit().putString(KEY_RINGS, "[]").commit();
+    }
+
+    public static synchronized void replaceRows(Context ctx, List<AlarmRow> rows) {
+        saveRows(ctx, rows);
     }
 
     public static synchronized void addHandled(Context ctx, String noteId, long dueTime, String title) {

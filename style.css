@@ -2651,10 +2651,10 @@ body.touch-dragging, body.touch-dragging * { -webkit-user-select: none !importan
 .note-item.calendar-only .note-item-meta { color: #d4d6da; }
 /* the open note when it is "Show ONLY in Calendar": the normal background stays,
    with diagonal stripes over it (top-right → bottom-left), a touch lighter than the
-   background, at 20% opacity; fixed, so every striped part lines up */
+   background, at 6% opacity; fixed, so every striped part lines up */
 .main.calendar-only-main,
 .main.calendar-only-main #viewNote .editor-toolbar {
-    background-image: repeating-linear-gradient(135deg, rgba(120, 120, 130, .2) 0 7px, rgba(120, 120, 130, 0) 7px 14px);
+    background-image: repeating-linear-gradient(135deg, rgba(120, 120, 130, .06) 0 7px, rgba(120, 120, 130, 0) 7px 14px);
     background-attachment: fixed;
     -webkit-backdrop-filter: none; backdrop-filter: none;
 }

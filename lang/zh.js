@@ -1882,5 +1882,6 @@ I18N.add('zh', {
     "Desktop app: \"Start Remmin automatically when Windows starts\" in Settings → Preferences, and a new version shows as a small message next to the logo with a Download and restart button (no more popup)": "桌面应用：设置 → 偏好设置中新增了“Windows 启动时自动启动 Remmin”，新版本不再弹出窗口，而是在 Logo 旁显示一条小消息，带有“下载并重启”按钮",
     "New Remmin logo: a teal circle with a white feather, on the tab, at the top of the Explorer and as the Windows icon": "Remmin 新 Logo：带白色羽毛的青绿色圆圈，显示在标签页、资源管理器顶部以及 Windows 图标上",
     "\"Show ONLY in Calendar\" now keeps the note’s normal background, with light diagonal stripes over it; the calendar button shows the same small stripes, and the Dictate button has a gently pulsing dot while Always Listening is on": "“只在日历中显示”现在保留笔记原有的背景，并在其上显示较浅的斜向条纹；日历按钮显示相同的小条纹，“始终聬听唤醒短语”开启时，Dictate 按钮上会显示一个轻轻脉动的发光点",
-    "\"Show ONLY in Calendar\" button: the small stripes now show while the button is off and disappear when it is on, and the grey stripes are softer (20% opacity instead of 50%)": "“只在日历中显示”按钮：小条纹现在在按钮关闭时显示，开启时消失；灰色条纹也更柔和了（不透明度从50%改为20%）"
+    "\"Show ONLY in Calendar\" button: the small stripes now show while the button is off and disappear when it is on, and the grey stripes are softer (20% opacity instead of 50%)": "“只在日历中显示”按钮：小条纹现在在按钮关闭时显示，开启时消失；灰色条纹也更柔和了（不透明度从50%改为20%）",
+    "The grey stripes over the note background are now very soft (6% opacity); the small stripes on the \"Show ONLY in Calendar\" button stay at 20%": "笔记背景上的灰色条纹现在非常柔和（不透明度6%）；“只在日历中显示”按钮上的小条纹保持 20%"
 });

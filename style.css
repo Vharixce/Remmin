@@ -2383,8 +2383,12 @@ body.touch-dragging, body.touch-dragging * { -webkit-user-select: none !importan
 .calendar-only-btn.active {
     border-color: var(--primary);
     background-color: rgba(var(--primary-rgb), .18);
-    /* the same diagonal stripes as the open note, in miniature, so button and note match */
-    background-image: repeating-linear-gradient(135deg, rgba(120, 120, 130, .5) 0 2px, rgba(120, 120, 130, 0) 2px 5px);
+}
+/* small diagonal stripes on the 📆 button while it is NOT pressed: a hint of the striped
+   look the note gets when you press it. Pressed, the button stays plain — the note itself
+   shows the stripes then. Scoped to #calendarOnlyBtn, so the 📝 memo button stays plain */
+#calendarOnlyBtn:not(.active):not(:disabled) {
+    background-image: repeating-linear-gradient(135deg, rgba(120, 120, 130, .2) 0 2px, rgba(120, 120, 130, 0) 2px 5px);
 }
 @media (max-width: 760px) {
     .editor-actions .calendar-only-btn { flex: 0 0 auto; }
@@ -2647,10 +2651,10 @@ body.touch-dragging, body.touch-dragging * { -webkit-user-select: none !importan
 .note-item.calendar-only .note-item-meta { color: #d4d6da; }
 /* the open note when it is "Show ONLY in Calendar": the normal background stays,
    with diagonal stripes over it (top-right → bottom-left), a touch lighter than the
-   background, at 50% opacity; fixed, so every striped part lines up */
+   background, at 20% opacity; fixed, so every striped part lines up */
 .main.calendar-only-main,
 .main.calendar-only-main #viewNote .editor-toolbar {
-    background-image: repeating-linear-gradient(135deg, rgba(120, 120, 130, .5) 0 7px, rgba(120, 120, 130, 0) 7px 14px);
+    background-image: repeating-linear-gradient(135deg, rgba(120, 120, 130, .2) 0 7px, rgba(120, 120, 130, 0) 7px 14px);
     background-attachment: fixed;
     -webkit-backdrop-filter: none; backdrop-filter: none;
 }

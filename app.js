@@ -24607,6 +24607,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        '"Show ONLY in Calendar" button: the small stripes now show while the button is off and disappear when it is on, and the grey stripes are softer (20% opacity instead of 50%)',
         '"Show ONLY in Calendar" now keeps the note’s normal background, with light diagonal stripes over it; the calendar button shows the same small stripes, and the Dictate button has a gently pulsing dot while Always Listening is on',
         'Month view: each day shows as many notes as fit in the cell, the rest under "+X more"; note titles in the timeline overviews (Day/Week) now wrap onto multiple lines',
         'All your settings now sync with remmin.json: preferences, theme, language, voices and the API keys (OpenAI, Mistral, KLIPY). On a new device you only enter the GitHub token; per setting the newest change wins',
@@ -24714,7 +24715,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Update 2.3.2: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Update 2.3.3: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)

@@ -1121,7 +1121,7 @@ I18N.add('nl', {
     "Remmin was updated on another device: reload this page (Ctrl+F5) to get the new version. Until then this device only fetches.": "Remmin is bijgewerkt op een ander apparaat: laad deze pagina opnieuw (Ctrl+F5) voor de nieuwe versie. Tot die tijd haalt dit apparaat alleen op.",
     "Reload": "Opnieuw laden",
     "{0}: paused": "{0}: gepauzeerd",
-    "Sync paused for 5 minutes: the file kept changing back and forth. Is Remmin open on another device or tab with an older version? Reload it there.": "Sync 5 minuten gepauzeerd: het bestand bleef heen en weer veranderen. Staat Remmin open op een ander apparaat of tabblad met een oudere versie? Laad het daar opnieuw.",
+    "Sync paused for 1 minute: the file kept changing back and forth. Is Remmin open on another device or tab with an older version? Reload it there.": "Sync 1 minuut gepauzeerd: het bestand bleef heen en weer veranderen. Staat Remmin open op een ander apparaat of tabblad met een oudere versie? Laad het daar opnieuw.",
     "{0}: pushing…": "{0}: versturen…",
     "Fetched changes from {0} and pushed yours": "Wijzigingen opgehaald van {0} en de jouwe verstuurd",
     "Fetched the latest changes from {0}": "Laatste wijzigingen opgehaald van {0}",
@@ -1946,5 +1946,6 @@ I18N.add('nl', {
     "Could not prepare the custom alarm sound for screen-off use. Keep Remmin open and try again.": "Kon het eigen alarmgeluid niet klaarmaken voor gebruik met het scherm uit. Houd Remmin open en probeer het opnieuw.",
     "Choose alarm sounds": "Alarmgeluiden kiezen",
     "Choose a custom file, an Android system sound, or a spoken title in Alarm Sound Settings. These choices also work when Remmin is closed or the screen is off. While Remmin is open, each note keeps its own sound settings.": "Kies een eigen bestand, een Android-systeemgeluid of een voorgelezen titel in Instellingen alarmgeluid. Deze keuzes werken ook als Remmin gesloten is of het scherm uit staat. Als Remmin open staat, behoudt elke notitie zijn eigen geluidinstellingen.",
-    "Android: the required APK update lets you choose custom sounds, Android system sounds or spoken titles for alarms while the screen is off or Remmin is closed, and fixes phone text-to-speech cutting off in alarms and Dictate": "Android: met de vereiste APK-update kun je eigen geluiden, Android-systeemgeluiden of voorgelezen titels kiezen voor alarmen terwijl het scherm uit staat of Remmin gesloten is, en is het vroegtijdig stoppen van tekst-naar-spraak op de telefoon in alarmen en Dictee verholpen"
+    "Android: the required APK update lets you choose custom sounds, Android system sounds or spoken titles for alarms while the screen is off or Remmin is closed, and fixes phone text-to-speech cutting off in alarms and Dictate": "Android: met de vereiste APK-update kun je eigen geluiden, Android-systeemgeluiden of voorgelezen titels kiezen voor alarmen terwijl het scherm uit staat of Remmin gesloten is, en is het vroegtijdig stoppen van tekst-naar-spraak op de telefoon in alarmen en Dictee verholpen",
+    "Sync now pauses for 1 minute instead of 5 minutes when the file keeps changing back and forth, so automatic syncing resumes sooner": "Sync pauzeert nu 1 minuut in plaats van 5 minuten als het bestand blijft heen en weer veranderen, zodat automatisch synchroniseren eerder verdergaat"
 });

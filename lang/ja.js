@@ -1114,7 +1114,7 @@ I18N.add('ja', {
     "Remmin was updated on another device: reload this page (Ctrl+F5) to get the new version. Until then this device only fetches.": "Remmin が別の端末で更新されました。このページを再読み込み（Ctrl+F5）すると新しいバージョンになります。それまでこの端末は取得のみ行います。",
     "Reload": "再読み込み",
     "{0}: paused": "{0}：一時停止中",
-    "Sync paused for 5 minutes: the file kept changing back and forth. Is Remmin open on another device or tab with an older version? Reload it there.": "同期を 5 分間停止しました：ファイルが行ったり来たり変わり続けています。別の端末やタブで古いバージョンの Remmin が開いていませんか？そちらを再読み込みしてください。",
+    "Sync paused for 1 minute: the file kept changing back and forth. Is Remmin open on another device or tab with an older version? Reload it there.": "同期を 1 分間停止しました：ファイルが行ったり来たり変わり続けています。別の端末やタブで古いバージョンの Remmin が開いていませんか？そちらを再読み込みしてください。",
     "{0}: pushing…": "{0}：送信中…",
     "Fetched changes from {0} and pushed yours": "{0} から変更を取得し、あなたの変更を送信しました",
     "Fetched the latest changes from {0}": "{0} から最新の変更を取得しました",
@@ -1915,5 +1915,6 @@ I18N.add('ja', {
     "Could not prepare the custom alarm sound for screen-off use. Keep Remmin open and try again.": "画面オフ時に使用するカスタムアラーム音を準備できませんでした。Remmin を開いたまま、もう一度お試しください。",
     "Choose alarm sounds": "アラーム音を選択",
     "Choose a custom file, an Android system sound, or a spoken title in Alarm Sound Settings. These choices also work when Remmin is closed or the screen is off. While Remmin is open, each note keeps its own sound settings.": "アラーム音設定で、カスタムファイル、Android システムサウンド、タイトルの読み上げを選択できます。この選択は、Remmin が閉じているときや画面がオフのときも機能します。Remmin を開いている間は、各ノート独自のサウンド設定が保持されます。",
-    "Android: the required APK update lets you choose custom sounds, Android system sounds or spoken titles for alarms while the screen is off or Remmin is closed, and fixes phone text-to-speech cutting off in alarms and Dictate": "Android: 必要な APK 更新で、画面オフ時や Remmin の終了時に鳴るアラームに、カスタムサウンド、Android システムサウンド、タイトルの読み上げを選択できるようになり、アラームとディクテーションでスマートフォンのテキスト読み上げが途中で途切れる問題も修正しました"
+    "Android: the required APK update lets you choose custom sounds, Android system sounds or spoken titles for alarms while the screen is off or Remmin is closed, and fixes phone text-to-speech cutting off in alarms and Dictate": "Android: 必要な APK 更新で、画面オフ時や Remmin の終了時に鳴るアラームに、カスタムサウンド、Android システムサウンド、タイトルの読み上げを選択できるようになり、アラームとディクテーションでスマートフォンのテキスト読み上げが途中で途切れる問題も修正しました",
+    "Sync now pauses for 1 minute instead of 5 minutes when the file keeps changing back and forth, so automatic syncing resumes sooner": "ファイルが行ったり来たり変わり続ける場合の同期の一時停止を5分から1分に短縮し、自動同期がより早く再開するようにしました"
 });

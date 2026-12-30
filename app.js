@@ -24711,6 +24711,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'Sync now pauses for 1 minute instead of 5 minutes when the file keeps changing back and forth, so automatic syncing resumes sooner',
         'Android: the required APK update lets you choose custom sounds, Android system sounds or spoken titles for alarms while the screen is off or Remmin is closed, and fixes phone text-to-speech cutting off in alarms and Dictate',
         'Android: the new launcher icon and native alarm fixes arrive through the required APK update; alarm changes are scheduled before Remmin closes, and enabled vibration now lasts throughout the alarm',
         'The new Remmin logo and icon are now used everywhere: the sidebar, favicon, notifications, the Windows installer and tray icon, and the Android launcher icon and splash screen',
@@ -24831,7 +24832,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Update 2.4.5: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Update 2.4.6: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)
@@ -28065,9 +28066,9 @@ RemminStore.ready.then(async () => {
                     const now = Date.now();
                     pushTimes = pushTimes.filter((t) => now - t < 3 * 60000);
                     if (pushTimes.length >= 8) {
-                        syncPausedUntil = now + 5 * 60000;
+                        syncPausedUntil = now + 60000;
                         updateGithubStatus(`${p.label}: paused`);
-                        toast('Sync paused for 5 minutes: the file kept changing back and forth. Is Remmin open on another device or tab with an older version? Reload it there.', { label: 'Sync now', onClick: () => { syncPausedUntil = 0; pushTimes = []; syncAll(configuredProviders()); } });
+                        toast('Sync paused for 1 minute: the file kept changing back and forth. Is Remmin open on another device or tab with an older version? Reload it there.', { label: 'Sync now', onClick: () => { syncPausedUntil = 0; pushTimes = []; syncAll(configuredProviders()); } });
                         return;
                     }
                     pushTimes.push(now);

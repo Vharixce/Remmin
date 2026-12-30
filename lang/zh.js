@@ -1114,7 +1114,7 @@ I18N.add('zh', {
     "Remmin was updated on another device: reload this page (Ctrl+F5) to get the new version. Until then this device only fetches.": "Remmin 已在其他设备上更新：请重新加载此页面（Ctrl+F5）以获取新版本。在此之前，本设备只会获取数据。",
     "Reload": "重新加载",
     "{0}: paused": "{0}：已暂停",
-    "Sync paused for 5 minutes: the file kept changing back and forth. Is Remmin open on another device or tab with an older version? Reload it there.": "同步暂停 5 分钟：文件一直来回变化。Remmin 是否在其他设备或标签页中以旧版本打开？请在那里重新加载。",
+    "Sync paused for 1 minute: the file kept changing back and forth. Is Remmin open on another device or tab with an older version? Reload it there.": "同步暂停 1 分钟：文件一直来回变化。Remmin 是否在其他设备或标签页中以旧版本打开？请在那里重新加载。",
     "{0}: pushing…": "{0}：正在推送…",
     "Fetched changes from {0} and pushed yours": "已从 {0} 获取更改并推送了你的更改",
     "Fetched the latest changes from {0}": "已从 {0} 获取最新更改",
@@ -1915,5 +1915,6 @@ I18N.add('zh', {
     "Could not prepare the custom alarm sound for screen-off use. Keep Remmin open and try again.": "无法准备用于息屏时的自定义闹钟声音。请保持 Remmin 打开后重试。",
     "Choose alarm sounds": "选择闹钟声音",
     "Choose a custom file, an Android system sound, or a spoken title in Alarm Sound Settings. These choices also work when Remmin is closed or the screen is off. While Remmin is open, each note keeps its own sound settings.": "在闹钟声音设置中选择自定义文件、Android 系统声音或朗读标题。这些选择在 Remmin 关闭或屏幕关闭时也有效。Remmin 打开时，每篇笔记仍保留自己的声音设置。",
-    "Android: the required APK update lets you choose custom sounds, Android system sounds or spoken titles for alarms while the screen is off or Remmin is closed, and fixes phone text-to-speech cutting off in alarms and Dictate": "Android：通过必需的 APK 更新，您可以在息屏或 Remmin 关闭时为闹钟选择自定义声音、Android 系统声音或朗读标题，并修复了手机文字转语音在闹钟和口述中途中断的问题"
+    "Android: the required APK update lets you choose custom sounds, Android system sounds or spoken titles for alarms while the screen is off or Remmin is closed, and fixes phone text-to-speech cutting off in alarms and Dictate": "Android：通过必需的 APK 更新，您可以在息屏或 Remmin 关闭时为闹钟选择自定义声音、Android 系统声音或朗读标题，并修复了手机文字转语音在闹钟和口述中途中断的问题",
+    "Sync now pauses for 1 minute instead of 5 minutes when the file keeps changing back and forth, so automatic syncing resumes sooner": "当文件持续来回变化时，同步暂停时间从5分钟缩短为1分钟，因此自动同步会更快恢复"
 });

@@ -8,9 +8,6 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
-import android.media.AudioAttributes;
-import android.media.AudioFocusRequest;
-import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
@@ -39,21 +36,11 @@ public class MediaService extends Service {
 
     private MediaSession session;
     private PowerManager.WakeLock wakeLock;
-    private AudioManager audioManager;
-    private AudioFocusRequest focusRequest;
     private String state = "stopped";
     private String title = "Remmin";
     private long durationMs = 0;
     private long positionMs = 0;
     private boolean foreground = false;
-
-    // another app took the sound (a call, another player): pause in the page
-    private final AudioManager.OnAudioFocusChangeListener focusListener = new AudioManager.OnAudioFocusChangeListener() {
-        @Override
-        public void onAudioFocusChange(int focusChange) {
-            if (focusChange == AudioManager.AUDIOFOCUS_LOSS) RemminMediaPlugin.notifyMediaEvent("pause");
-        }
-    };
 
     @Override
     public IBinder onBind(Intent intent) { return null; }
@@ -62,7 +49,6 @@ public class MediaService extends Service {
     public void onCreate() {
         super.onCreate();
         running = true;
-        audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         session = new MediaSession(this, "RemminMedia");
         session.setCallback(new MediaSession.Callback() {
             @Override public void onPlay() { RemminMediaPlugin.notifyMediaEvent("play"); }
@@ -101,7 +87,7 @@ public class MediaService extends Service {
             return;
         }
         session.setActive(true);
-        if (playing) { acquireWakeLock(); requestFocus(); } else { releaseWakeLock(); abandonFocus(); }
+        if (playing) acquireWakeLock(); else releaseWakeLock();
         showForeground(playing);
     }
 
@@ -202,31 +188,8 @@ public class MediaService extends Service {
         } catch (Exception ignored) {}
     }
 
-    private void requestFocus() {
-        try {
-            if (audioManager == null || focusRequest != null) return;
-            AudioAttributes attrs = new AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                .build();
-            focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                .setAudioAttributes(attrs)
-                .setOnAudioFocusChangeListener(focusListener)
-                .build();
-            audioManager.requestAudioFocus(focusRequest);
-        } catch (Exception ignored) {}
-    }
-
-    private void abandonFocus() {
-        try {
-            if (audioManager != null && focusRequest != null) audioManager.abandonAudioFocusRequest(focusRequest);
-        } catch (Exception ignored) {}
-        focusRequest = null;
-    }
-
     private void teardown() {
         releaseWakeLock();
-        abandonFocus();
         try { if (foreground) stopForeground(true); } catch (Exception ignored) {}
         foreground = false;
         try { session.setActive(false); } catch (Exception ignored) {}
@@ -237,7 +200,6 @@ public class MediaService extends Service {
     public void onDestroy() {
         running = false;
         releaseWakeLock();
-        abandonFocus();
         try { if (session != null) session.release(); } catch (Exception ignored) {}
         super.onDestroy();
     }

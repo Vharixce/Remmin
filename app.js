@@ -1236,6 +1236,7 @@ RemminStore.ready.then(async () => {
         settingsTouched(true);
     }
     const ALARM_SOUND_KEY = 'remmin.alarmSound.v1';
+    const ANDROID_SOUND_KEY = 'remmin.androidAlarmSound.v1';
     // 🗣️ the alarm "sound" that is a voice saying the title of the note (a note's alarmSound, or the sound for all notes)
     const ALARM_TTS = 'tts:title';
     const ALARM_TTS_NAME = 'Title text to speech';
@@ -1281,10 +1282,10 @@ RemminStore.ready.then(async () => {
             return out;
         }),
         storeItem('email', EMAIL_ADDRESS_KEY, vStr(200)),
-        storeItem('alarmSound', ALARM_SOUND_KEY, (v) => (typeof v === 'string' && (v === '' || v === ALARM_TTS || /^data:(?:audio|video)\//.test(v)) ? v : undefined),
-            { after: () => { if (typeof refreshAlarmSoundModal === 'function') refreshAlarmSoundModal(); } }),
+        storeItem('alarmSound', ALARM_SOUND_KEY, (v) => (typeof v === 'string' && (v === '' || v === ALARM_TTS || /^data:(?:audio|video)\//.test(v) || /^android:(?:default|(?:content|file|android\.resource):\/\/\S+)$/.test(v)) ? v : undefined),
+            { after: () => { if (typeof refreshAlarmSoundModal === 'function') refreshAlarmSoundModal(); syncNativeAlarms(true); } }),
         prefItem('alarmSounds', (v) => (Array.isArray(v) ? v
-            .filter((x) => x && typeof x.src === 'string' && (isMediaRef(x.src) || /^(?:data:(?:audio|video)\/|https?:\/\/)/.test(x.src)))
+            .filter((x) => x && typeof x.src === 'string' && (isMediaRef(x.src) || /^(?:data:(?:audio|video)\/|https?:\/\/)/.test(x.src) || /^android:(?:default|(?:content|file|android\.resource):\/\/\S+)$/.test(x.src)))
             .slice(0, 50).map((x) => ({ src: x.src, name: String(x.name || 'Audio').slice(0, 80) })) : undefined),
             { after: () => { if ($('alarmSoundModal').classList.contains('active')) refreshAlarmSoundModal(); } }),
         // preferences
@@ -8447,12 +8448,14 @@ RemminStore.ready.then(async () => {
             run: () => setNoteAlarmSound(note, on ? '' : src, name)
         };
     }
-    function setNoteAlarmSound(note, src, name) {
+    async function setNoteAlarmSound(note, src, name) {
         if (!note) return;
         if (src) { note.alarmSound = src; note.alarmSoundName = (name || 'Audio').slice(0, 80); } else { delete note.alarmSound; delete note.alarmSoundName; }
         touch(note);
         saveNotes();
+        const synced = await syncNativeAlarms(true);
         if (note.id === state.currentNoteId) updateScheduleUi(note);
+        if (!synced) return;
         if (!src) { toast('The alarm of this note plays the standard sound again'); return; }
         toast(!note.scheduledAt ? `⏰ "${note.alarmSoundName}" will be the alarm sound: give the note a date and turn on Alarm (in Scheduled)`
             : !note.alarmEnabled ? `⏰ "${note.alarmSoundName}" will be the alarm sound: turn on Alarm in Scheduled`
@@ -10524,11 +10527,11 @@ RemminStore.ready.then(async () => {
     });
     $('alarmEnabled').addEventListener('change', scheduleChanged);
     // what the alarm of a note plays: its own sound, the default custom sound, or the standard sound
-    const noteOwnSound = (note) => !!(note && note.alarmSound && (!isMediaRef(note.alarmSound) || mediaMeta(note.alarmSound)));
+    const noteOwnSound = (note) => !!(note && typeof note.alarmSound === 'string' && note.alarmSound && (!isMediaRef(note.alarmSound) || mediaMeta(note.alarmSound)));
     function alarmSoundText(note) {
-        if (noteOwnSound(note)) return note.alarmSound === ALARM_TTS ? `🗣️ ${ALARM_TTS_NAME}` : `🎵 ${note.alarmSoundName || 'Audio'}`;
+        if (noteOwnSound(note)) return note.alarmSound === ALARM_TTS ? `🗣️ ${ALARM_TTS_NAME}` : note.alarmSound.startsWith('android:') ? `🔔 ${note.alarmSoundName || 'Android sound'}` : `🎵 ${note.alarmSoundName || 'Audio'}`;
         const def = RemminStore.get(ALARM_SOUND_KEY);
-        return def === ALARM_TTS ? `🗣️ ${ALARM_TTS_NAME} (all notes)` : def ? '🎵 Custom sound (all notes)' : '🔔 Standard sound';
+        return def === ALARM_TTS ? `🗣️ ${ALARM_TTS_NAME} (all notes)` : typeof def === 'string' && def.startsWith('android:') ? '🔔 Android sound (all notes)' : def ? '🎵 Custom sound (all notes)' : '🔔 Standard sound';
     }
     function updateAlarmSoundLabel(note) {
         const el = $('edAlarmSound');
@@ -10536,13 +10539,13 @@ RemminStore.ready.then(async () => {
         el.querySelector('.alarm-sound-name').textContent = alarmSoundText(note);
         el.querySelector('.alarm-sound-del').hidden = !noteOwnSound(note) && !RemminStore.get(ALARM_SOUND_KEY);
     }
-    $('edAlarmSound').addEventListener('click', (e) => {
+    $('edAlarmSound').addEventListener('click', async (e) => {
         const note = noteById(state.currentNoteId);
         if (!note) return;
         if (e.target.closest('.alarm-sound-del')) {
             // back to the standard sound: this note's own sound, else the custom sound for all notes
-            if (noteOwnSound(note)) setNoteAlarmSound(note, '', '');
-            else { RemminStore.remove(ALARM_SOUND_KEY); settingsChanged(); updateAlarmSoundLabel(note); toast('Alarms play the standard sound again'); }
+            if (noteOwnSound(note)) await setNoteAlarmSound(note, '', '');
+            else { RemminStore.remove(ALARM_SOUND_KEY); settingsChanged(); const synced = await syncNativeAlarms(true); updateAlarmSoundLabel(note); if (synced) toast('Alarms play the standard sound again'); }
             return;
         }
         openAlarmSoundSettings();
@@ -24708,6 +24711,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'Android: the required APK update lets you choose custom sounds, Android system sounds or spoken titles for alarms while the screen is off or Remmin is closed, and fixes phone text-to-speech cutting off in alarms and Dictate',
         'Android: the new launcher icon and native alarm fixes arrive through the required APK update; alarm changes are scheduled before Remmin closes, and enabled vibration now lasts throughout the alarm',
         'The new Remmin logo and icon are now used everywhere: the sidebar, favicon, notifications, the Windows installer and tray icon, and the Android launcher icon and splash screen',
         '"Hey Remmin" is now recognized even when the recognizer hears "Rimming" or "rem in", and wake snippets hint the name to the speech-to-text',
@@ -24827,7 +24831,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Update 2.4.4: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Update 2.4.5: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)
@@ -25102,7 +25106,8 @@ RemminStore.ready.then(async () => {
             try {
                 const blob = await mistralTtsBlob(svc, sample, voiceId);
                 const audio = new Audio();
-                audio.src = URL.createObjectURL(blob);
+                audio.src = await speechAudioUrl(blob);
+                audio.onended = () => revokeSpeechAudioUrl(audio.src);
                 audio.play();
                 $('mistralHelp').textContent = 'Mistral voice is ready!';
             } catch (err) {
@@ -25482,7 +25487,11 @@ RemminStore.ready.then(async () => {
     // after an answer: wait until the spoken answer has finished, then listen for the follow-up
     async function scheduleHandsfreeTurn() {
         if (!dict.handsfree) return;
-        await Promise.race([whenDictateSpeechDone(), new Promise((r) => setTimeout(r, 20000))]);
+        const waitStarted = Date.now();
+        while (dict.handsfree && dictSpeech.on) {
+            await Promise.race([whenDictateSpeechDone(), new Promise((r) => setTimeout(r, 20000))]);
+            if (Date.now() - waitStarted >= 300000) { stopDictateSpeech(); break; }
+        }
         if (!dict.handsfree || dict.recorder || dict.busy) return;
         if (!$('dictateModal').classList.contains('active')) return;
         startDictate();
@@ -25658,16 +25667,31 @@ RemminStore.ready.then(async () => {
     });
 
     /* ---- reading the answer aloud: the OpenAI voice, or the voice of the browser ---- */
-    const dictSpeech = { el: null, url: '', on: false, token: 0, primed: false, waiters: [] };
+    const dictSpeech = { el: null, url: '', primeUrl: '', on: false, playing: false, browser: false, token: 0, primeToken: 0, primed: false, priming: false, utter: null, watchdog: null, waiters: [] };
     // browsers only play sound that follows a click: start (silent) playing in the click, the answer plays later in the same element
     function primeDictateAudio() {
         if (!dictSpeech.el) dictSpeech.el = new Audio();
         const el = dictSpeech.el;
-        if (!dictSpeech.primed && !dictSpeech.on) {
-            try {
-                el.src = URL.createObjectURL(dictateSilentWav());
-                el.play().then(() => { el.pause(); dictSpeech.primed = true; }, () => {});
-            } catch (_) { /* later */ }
+        if (!dictSpeech.primed && !dictSpeech.priming && !dictSpeech.on) {
+            const token = ++dictSpeech.primeToken;
+            const url = URL.createObjectURL(dictateSilentWav());
+            dictSpeech.priming = true;
+            dictSpeech.primeUrl = url;
+            const finish = (ok) => {
+                if (token !== dictSpeech.primeToken) {
+                    revokeSpeechAudioUrl(url);
+                    return;
+                }
+                dictSpeech.priming = false;
+                if (dictSpeech.primeUrl === url) dictSpeech.primeUrl = '';
+                if (ok && !dictSpeech.on && el.src === url) {
+                    el.pause();
+                    dictSpeech.primed = true;
+                }
+                revokeSpeechAudioUrl(url);
+            };
+            el.src = url;
+            el.play().then(() => finish(true), () => finish(false));
         }
         if (window.speechSynthesis) { try { speechSynthesis.resume(); } catch (_) { /* fine */ } }
     }
@@ -25683,13 +25707,29 @@ RemminStore.ready.then(async () => {
         updateWakeWatch(); // the wake watcher stays off while Remmin speaks (it must not hear itself)
     }
     function stopDictateSpeech() {
+        const browser = dictSpeech.browser;
         dictSpeech.token++;
-        if (window.speechSynthesis) { try { speechSynthesis.cancel(); } catch (_) { /* fine */ } }
-        if (dictSpeech.el) dictSpeech.el.pause();
+        dictSpeech.primeToken++;
+        dictSpeech.priming = false;
+        dictSpeech.playing = false;
+        dictSpeech.browser = false;
+        dictSpeech.utter = null;
+        clearTimeout(dictSpeech.watchdog);
+        dictSpeech.watchdog = null;
+        if (dictSpeech.primeUrl) { revokeSpeechAudioUrl(dictSpeech.primeUrl); dictSpeech.primeUrl = ''; }
+        if (browser && window.speechSynthesis) { try { speechSynthesis.cancel(); } catch (_) {} }
+        if (dictSpeech.el) {
+            dictSpeech.el.onended = null;
+            dictSpeech.el.onerror = null;
+            dictSpeech.el.onpause = null;
+            dictSpeech.el.pause();
+        }
+        if (dictSpeech.url) { revokeSpeechAudioUrl(dictSpeech.url); dictSpeech.url = ''; }
         setDictateSaying(false);
     }
     function speakWithBrowser(text, lang) {
         if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return false;
+        const token = dictSpeech.token;
         const u = new SpeechSynthesisUtterance(text);
         const want = (lang || document.documentElement.lang || 'en').toLowerCase();
         const voices = speechSynthesis.getVoices();
@@ -25697,15 +25737,44 @@ RemminStore.ready.then(async () => {
         const voice = voices.find((v) => v.lang.toLowerCase().startsWith(want) && /natural|online|google/i.test(v.name)) ||
             voices.find((v) => v.lang.toLowerCase().startsWith(want));
         if (voice) { u.voice = voice; u.lang = voice.lang; } else if (lang) u.lang = lang;
-        u.onend = u.onerror = () => setDictateSaying(false);
-        speechSynthesis.cancel();
-        speechSynthesis.speak(u);
+        const finish = () => {
+            if (token !== dictSpeech.token || dictSpeech.utter !== u) return;
+            clearTimeout(dictSpeech.watchdog);
+            dictSpeech.watchdog = null;
+            dictSpeech.utter = null;
+            dictSpeech.browser = false;
+            setDictateSaying(false);
+        };
+        u.onend = finish;
+        u.onerror = finish;
+        dictSpeech.utter = u;
+        dictSpeech.browser = true;
+        const start = () => {
+            if (token !== dictSpeech.token || dictSpeech.utter !== u) return;
+            clearTimeout(dictSpeech.watchdog);
+            dictSpeech.watchdog = setTimeout(() => {
+                if (token !== dictSpeech.token || dictSpeech.utter !== u) return;
+                try { speechSynthesis.cancel(); } catch (_) {}
+                finish();
+            }, Math.max(5000, text.length * 120 + 3000));
+            try { speechSynthesis.speak(u); setDictateSaying(true); } catch (_) { finish(); }
+        };
         setDictateSaying(true);
+        if (speechSynthesis.speaking || speechSynthesis.pending) {
+            try { speechSynthesis.cancel(); } catch (_) {}
+            setTimeout(start, 60);
+        } else start();
         return true;
     }
     // opts: { mode, voice, svc } (default: the saved settings), report: say it when it can't be heard
     // true inside the Capacitor APK (Android); false in the browser, on Pages and on the desktop
     const isNativePlatform = () => !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
+    async function speechAudioUrl(blob) {
+        return isNativePlatform() ? blobToDataUrl(blob) : URL.createObjectURL(blob);
+    }
+    function revokeSpeechAudioUrl(url) {
+        if (typeof url === 'string' && url.startsWith('blob:')) URL.revokeObjectURL(url);
+    }
     async function speakDictate(text, lang, opts = {}) {
         text = String(text || '').trim();
         if (!text) return;
@@ -25721,6 +25790,19 @@ RemminStore.ready.then(async () => {
         const svc = 'svc' in opts ? opts.svc : ttsService(pid);
         if (svc && svc.id === pid) {
             setDictateSaying(true);
+            let fallback = false;
+            const browserFallback = (err) => {
+                if (fallback || token !== dictSpeech.token) return;
+                fallback = true;
+                dictSpeech.playing = false;
+                setDictateSaying(false);
+                if (err && err.name === 'NotAllowedError') {
+                    if (opts.report !== false || isNativePlatform()) toast('Press 🔊 to hear the answer');
+                    return;
+                }
+                if (opts.report || isNativePlatform()) toast(`The ${pid === 'mistral' ? 'Mistral' : 'AI'} voice did not work${err && err.message ? `: ${err.message}` : ''}. The browser voice is used.`);
+                speakWithBrowser(text, lang);
+            };
             try {
                 const blob = pid === 'mistral'
                     ? await mistralTtsBlob(svc, text.slice(0, 4000), mistralVoiceForText(text, lang))
@@ -25731,30 +25813,28 @@ RemminStore.ready.then(async () => {
                 if (token !== dictSpeech.token) return; // stopped meanwhile
                 if (!dictSpeech.el) dictSpeech.el = new Audio();
                 const el = dictSpeech.el;
-                if (dictSpeech.url) URL.revokeObjectURL(dictSpeech.url);
-                if (isNativePlatform()) {
-                    // Android's WebView can stay silent on blob: audio; a data: URL plays reliably
-                    dictSpeech.url = '';
-                    el.src = await new Promise((res, rej) => {
-                        const r = new FileReader();
-                        r.onload = () => res(r.result);
-                        r.onerror = () => rej(r.error || new Error('Could not read the audio'));
-                        r.readAsDataURL(blob);
-                    });
-                } else {
-                    dictSpeech.url = URL.createObjectURL(blob);
-                    el.src = dictSpeech.url;
-                }
-                el.onended = () => setDictateSaying(false);
+                if (dictSpeech.url) { revokeSpeechAudioUrl(dictSpeech.url); dictSpeech.url = ''; }
+                const url = await speechAudioUrl(blob);
+                if (token !== dictSpeech.token) { revokeSpeechAudioUrl(url); return; }
+                dictSpeech.url = url;
+                el.src = url;
+                el.onended = () => {
+                    if (token !== dictSpeech.token) return;
+                    dictSpeech.playing = false;
+                    setDictateSaying(false);
+                };
+                el.onpause = () => {
+                    if (token !== dictSpeech.token || !dictSpeech.playing || el.ended) return;
+                    dictSpeech.playing = false;
+                    setDictateSaying(false);
+                };
+                el.onerror = () => browserFallback(new Error('Audio playback failed'));
+                dictSpeech.playing = true;
                 await el.play();
                 return;
             } catch (err) {
-                if (token !== dictSpeech.token) return;
-                setDictateSaying(false);
-                if (err && err.name === 'NotAllowedError') { if (opts.report !== false || isNativePlatform()) toast('Press 🔊 to hear the answer'); return; }
-                // no AI voice (e.g. the key may not use it): the browser's voice.
-                // On the phone the failure used to be silent — say what happened so it can be fixed.
-                if (opts.report || isNativePlatform()) toast(`The ${pid === 'mistral' ? 'Mistral' : 'AI'} voice did not work${err && err.message ? `: ${err.message}` : ''}. The browser voice is used.`);
+                browserFallback(err);
+                return;
             }
         } else if (opts.report) {
             toast(pid === 'mistral' ? 'The Mistral voice needs a Mistral API key: add it in AI settings. The browser voice reads now.'
@@ -26131,7 +26211,7 @@ RemminStore.ready.then(async () => {
         ra.seek = null;
         ra.done = false;
         ra.paused = false;
-        if (ra.url) { URL.revokeObjectURL(ra.url); ra.url = ''; }
+        if (ra.url) { revokeSpeechAudioUrl(ra.url); ra.url = ''; }
         readBar();
     }
     // the end of the text: the bar stays (▶ or ⏮ reads it again, ⏪ goes back a bit, ✕ closes it)
@@ -26232,8 +26312,10 @@ RemminStore.ready.then(async () => {
         if (at + 1 < ra.parts.length) readAiPiece(at + 1);
         if (!ra.el) ra.el = new Audio();
         const el = ra.el;
-        if (ra.url) URL.revokeObjectURL(ra.url);
-        ra.url = URL.createObjectURL(blob);
+        const url = await speechAudioUrl(blob);
+        if (tok !== ra.tok) { revokeSpeechAudioUrl(url); return; }
+        if (ra.url) revokeSpeechAudioUrl(ra.url);
+        ra.url = url;
         el.src = ra.url;
         el.defaultPlaybackRate = ra.rate; // (a new sound starts at the default speed)
         el.playbackRate = ra.rate;
@@ -26289,8 +26371,10 @@ RemminStore.ready.then(async () => {
         if (at + 1 < ra.parts.length) readMistralPiece(at + 1);
         if (!ra.el) ra.el = new Audio();
         const el = ra.el;
-        if (ra.url) URL.revokeObjectURL(ra.url);
-        ra.url = URL.createObjectURL(blob);
+        const url = await speechAudioUrl(blob);
+        if (tok !== ra.tok) { revokeSpeechAudioUrl(url); return; }
+        if (ra.url) revokeSpeechAudioUrl(ra.url);
+        ra.url = url;
         el.src = ra.url;
         el.defaultPlaybackRate = ra.rate; // (a new sound starts at the default speed)
         el.playbackRate = ra.rate;
@@ -26441,11 +26525,15 @@ RemminStore.ready.then(async () => {
     // the audio may only start in a click: start a silent sound in it, the AI voice plays later in the same element
     function readPrime() {
         if (!ra.el) ra.el = new Audio();
-        try {
-            const el = ra.el;
-            el.src = URL.createObjectURL(dictateSilentWav());
-            el.play().then(() => el.pause(), () => {});
-        } catch (_) { /* later */ }
+        const el = ra.el;
+        const token = ++ra.tok;
+        const url = URL.createObjectURL(dictateSilentWav());
+        el.src = url;
+        el.play().then(() => {
+            if (token !== ra.tok || el.src !== url) { revokeSpeechAudioUrl(url); return; }
+            el.pause();
+            revokeSpeechAudioUrl(url);
+        }, () => revokeSpeechAudioUrl(url));
         if (window.speechSynthesis) { try { speechSynthesis.cancel(); speechSynthesis.resume(); } catch (_) { /* fine */ } }
     }
     /* Read out loud: text, or a promise of it (a file that is still being read). Call it in a click. */
@@ -27080,12 +27168,19 @@ RemminStore.ready.then(async () => {
         if (!alarmVibrateBox.checked) stopAlarmVibration();
         else if (alarmCycleNote) startAlarmVibration();
     });
+    const nativeAlarmSoundSettingsBtn = $('nativeAlarmSoundSettings');
+    if (nativeAlarmSoundSettingsBtn) nativeAlarmSoundSettingsBtn.addEventListener('click', () => openAlarmSoundSettings());
     const nativeAlarmTestBtn = $('nativeAlarmTest');
     if (nativeAlarmTestBtn) nativeAlarmTestBtn.addEventListener('click', async () => {
         const plugin = nativeAlarms();
         if (!plugin) return;
-        try { await plugin.test(); toast('Test alarm scheduled — lock the phone and wait'); }
-        catch (_) { toast('Could not schedule the test alarm'); }
+        try {
+            const src = effectiveAlarmSound(noteById(state.currentNoteId));
+            const sound = src && src !== ALARM_TTS && !src.startsWith('android:') ? await ensureNativeSound(src, true) : src;
+            if (src && src !== ALARM_TTS && !src.startsWith('android:') && !sound) return;
+            await plugin.test({ sound });
+            toast('Test alarm scheduled — lock the phone and wait');
+        } catch (_) { toast('Could not schedule the test alarm'); }
     });
     $('settingsClose').addEventListener('click', closeModals);
     $('settingsBackdrop').addEventListener('click', closeModals);
@@ -28532,6 +28627,94 @@ RemminStore.ready.then(async () => {
     let nativeLastSignature = null;
     let nativeScheduleBridge = false;
     let nativeVibrationBridge = false;
+    const nativeSoundCache = new Map();
+    const nativeSoundPending = new Map();
+    const nativeSoundHashes = new Map();
+    const nativeSoundFailures = new Map();
+    let nativeSoundErrorAt = 0;
+    function nativeSoundFailed(src) {
+        const now = Date.now();
+        if (src) nativeSoundFailures.set(src, now);
+        if (now - nativeSoundErrorAt < 60000) return;
+        nativeSoundErrorAt = now;
+        toast('Could not prepare the custom alarm sound for screen-off use. Keep Remmin open and try again.');
+    }
+    let nativeSyncPromise = null;
+    let nativeSyncRequested = false;
+    let nativeSyncForce = false;
+    let nativeSyncRetryAt = 0;
+
+    function effectiveAlarmSound(note) {
+        if (note && note.alarmSound && noteOwnSound(note)) return note.alarmSound;
+        const def = RemminStore.get(ALARM_SOUND_KEY);
+        return typeof def === 'string' ? def : '';
+    }
+
+    function nativeSoundHash(src) {
+        if (typeof src !== 'string' || !src) return '';
+        if (src === ALARM_TTS || src.startsWith('android:') || isMediaRef(src)) return src;
+        if (!nativeSoundHashes.has(src)) nativeSoundHashes.set(src, mediaHash(src));
+        return nativeSoundHashes.get(src);
+    }
+
+    function nativeSoundDescriptor(src) {
+        if (typeof src !== 'string' || !src) return '';
+        if (src === ALARM_TTS || src.startsWith('android:')) return src;
+        return nativeSoundCache.get(src) || '';
+    }
+
+    function androidSoundPref() {
+        try {
+            const p = JSON.parse(RemminStore.get(ANDROID_SOUND_KEY) || '{}');
+            return p && typeof p.sound === 'string' && p.sound.startsWith('android:')
+                ? { sound: p.sound, name: String(p.name || 'Android sound').slice(0, 80) }
+                : { sound: '', name: '' };
+        } catch (_) { return { sound: '', name: '' }; }
+    }
+
+    function androidSoundItem() {
+        const p = androidSoundPref();
+        return { src: p.sound, name: p.name || 'Android sound' };
+    }
+
+    async function ensureNativeSound(src, retry = false) {
+        if (typeof src !== 'string' || !src) return '';
+        if (src === ALARM_TTS || src.startsWith('android:')) return src;
+        if (nativeSoundCache.has(src)) return nativeSoundCache.get(src);
+        if (nativeSoundPending.has(src)) return nativeSoundPending.get(src);
+        const failedAt = nativeSoundFailures.get(src) || 0;
+        if (!retry && failedAt && Date.now() - failedAt < 30000) return '';
+        const run = (async () => {
+            const plugin = nativeAlarms();
+            if (!plugin || typeof plugin.putSound !== 'function' || /^https?:\/\//i.test(src)) { nativeSoundFailed(src); return ''; }
+            let blob;
+            try { blob = isMediaRef(src) ? await mediaBlob(src) : await dataUrlToBlobAsync(src); } catch (_) { nativeSoundFailed(src); return ''; }
+            if (!blob || !blob.size || blob.size > 25 * 1048576) { nativeSoundFailed(src); return ''; }
+            const id = `s${isMediaRef(src) ? src.slice(6) : mediaHash(src)}`;
+            const mime = (blob.type || (isMediaRef(src) ? mediaMime(src) : 'audio/mpeg')).split(';')[0] || 'application/octet-stream';
+            const step = 3 * 1048576;
+            for (let offset = 0, index = 0; offset < blob.size; offset += step, index++) {
+                const data = await blobToBase64(blob.slice(offset, offset + step));
+                await plugin.putSound({ id, mime, data, append: index > 0, complete: offset + step >= blob.size });
+            }
+            const descriptor = `file:${id}`;
+            nativeSoundFailures.delete(src);
+            nativeSoundCache.set(src, descriptor);
+            return descriptor;
+        })().catch(() => { nativeSoundFailed(src); return ''; });
+        nativeSoundPending.set(src, run);
+        try { return await run; } finally { nativeSoundPending.delete(src); }
+    }
+
+    async function prepareNativeSounds(retry = false) {
+        const sources = new Set();
+        state.notes.forEach((note) => {
+            if (note.alarmEnabled && note.scheduledAt) sources.add(effectiveAlarmSound(note));
+        });
+        const pending = [...sources].filter((src) => src && src !== ALARM_TTS && !src.startsWith('android:'));
+        const prepared = await Promise.all(pending.map((src) => ensureNativeSound(src, retry)));
+        return prepared.every(Boolean);
+    }
 
     const NATIVE_RING_HORIZON_MS = 35 * 86400000; // how far ahead occurrence rings are scheduled
     const NATIVE_RINGS_PER_NOTE = 16;
@@ -28565,15 +28748,16 @@ RemminStore.ready.then(async () => {
             if (!note.alarmEnabled || !note.scheduledAt) return;
             const title = (String(note.title || '').trim() || 'Untitled').slice(0, 80);
             const snoozeMin = Math.max(1, Number(note.alarmSnoozeMinutes) || 10);
+            const sound = nativeSoundDescriptor(effectiveAlarmSound(note));
             upcomingAlarmRings(note, now).forEach((at) => rings.push({
                 rc: nativeRequestCode(note.id, at, 'occurrence'),
-                noteId: note.id, title, dueTime: at, at, snoozeMin, snoozes: 0, kind: 'occurrence'
+                noteId: note.id, title, dueTime: at, at, snoozeMin, snoozes: 0, kind: 'occurrence', sound
             }));
             const rt = alarms && alarms[note.id];
             if (rt && rt.nextAt && !rt.ringing && !nativeRinging.has(note.id) && now - rt.nextAt <= ALARM_GRACE_MS) rings.push({
                 rc: nativeRequestCode(note.id, Math.max(rt.nextAt, now + 1000), 'snooze'),
                 noteId: note.id, title, dueTime: rt.dueTime, at: Math.max(rt.nextAt, now + 1000),
-                snoozeMin: Math.max(1, Number(rt.snoozePick) || snoozeMin), snoozes: rt.snoozes || 0, kind: 'snooze'
+                snoozeMin: Math.max(1, Number(rt.snoozePick) || snoozeMin), snoozes: rt.snoozes || 0, kind: 'snooze', sound
             });
         });
         rings.sort((a, b) => a.at - b.at);
@@ -28583,12 +28767,12 @@ RemminStore.ready.then(async () => {
     // cheap fingerprint of everything that can move a ring, so the 5-secondly checkAlarms
     // only recomputes and re-syncs when something actually changed
     function nativeAlarmSignature() {
-        const parts = [];
+        const parts = [['default-sound', nativeSoundHash(RemminStore.get(ALARM_SOUND_KEY) || '')]];
         state.notes.forEach((n) => {
             if (!n.alarmEnabled || !n.scheduledAt) return;
             parts.push([n.id, n.title, n.scheduledAt, n.alarmEarlyMin || 0, n.alarmSnoozeMinutes || 10,
                 n.repeatMode || '', (n.repeatWeekdays || []).join(''), n.repeatEndDate || '',
-                (n.skipDates || []).join(',')].join('|'));
+                (n.skipDates || []).join(','), nativeSoundHash(effectiveAlarmSound(n))].join('|'));
         });
         Object.keys(state.alarms).forEach((id) => {
             const r = state.alarms[id];
@@ -28599,17 +28783,39 @@ RemminStore.ready.then(async () => {
 
     function syncNativeAlarms(force = false) {
         const plugin = nativeAlarms();
-        if (!plugin) return;
-        const signature = nativeAlarmSignature();
-        if (!force && signature === nativeLastSignature) return;
-        nativeLastSignature = signature;
-        let rings = [];
-        try { rings = buildNativeRings(state.notes, state.alarms, Date.now()); }
-        catch (_) { nativeLastSignature = null; return; }
-        try {
-            const p = plugin.sync({ rings, vibrate: state.prefs.alarmVibrate !== false });
-            if (p && p.catch) p.catch(() => { if (nativeLastSignature === signature) nativeLastSignature = null; });
-        } catch (_) { nativeLastSignature = null; }
+        if (!plugin) return Promise.resolve(true);
+        nativeSyncRequested = true;
+        nativeSyncForce = nativeSyncForce || force;
+        if (nativeSyncPromise) return nativeSyncPromise;
+        let synced = true;
+        nativeSyncPromise = (async () => {
+            while (nativeSyncRequested) {
+                nativeSyncRequested = false;
+                const forceNow = nativeSyncForce;
+                nativeSyncForce = false;
+                const signature = nativeAlarmSignature();
+                const retryNow = nativeSyncRetryAt > 0 && Date.now() >= nativeSyncRetryAt;
+                if (retryNow) nativeSyncRetryAt = 0;
+                if (!forceNow && !retryNow && signature === nativeLastSignature) continue;
+                try {
+                    const ready = await prepareNativeSounds(forceNow || retryNow);
+                    if (signature !== nativeAlarmSignature()) {
+                        nativeSyncRequested = true;
+                        continue;
+                    }
+                    const rings = buildNativeRings(state.notes, state.alarms, Date.now());
+                    await plugin.sync({ rings, vibrate: state.prefs.alarmVibrate !== false });
+                    nativeLastSignature = signature;
+                    if (ready) { nativeSyncRetryAt = 0; synced = true; }
+                    else { nativeSyncRetryAt = Date.now() + 30000; synced = false; }
+                } catch (_) { nativeLastSignature = null; nativeSyncRetryAt = 0; synced = false; }
+            }
+            return synced;
+        })().finally(() => {
+            nativeSyncPromise = null;
+            if (nativeSyncRequested) syncNativeAlarms(nativeSyncForce);
+        });
+        return nativeSyncPromise;
     }
 
     // marks alarms the phone handled while Remmin was not in front, so the app does not ring them again
@@ -28665,7 +28871,7 @@ RemminStore.ready.then(async () => {
             const st = await plugin.getState();
             applyNativeAlarmState(st);
         } catch (_) {}
-        syncNativeAlarms(true);
+        await syncNativeAlarms(true);
     }
 
     function listenNativeAlarmEvents() {
@@ -28687,6 +28893,14 @@ RemminStore.ready.then(async () => {
                     saveAlarms();
                 }
                 syncNativeAlarms(true);
+            });
+            plugin.addListener('soundEvent', (ev) => {
+                if (!ev || (ev.action !== 'end' && ev.action !== 'error')) return;
+                alarmNativeSound = false;
+                if (alarmLibPlaying.startsWith('android:')) {
+                    alarmLibPlaying = '';
+                    if ($('alarmSoundModal').classList.contains('active')) refreshAlarmSoundModal();
+                }
             });
         } catch (_) {}
     }
@@ -28885,6 +29099,38 @@ RemminStore.ready.then(async () => {
     }
 
     let alarmAudio = null, alarmContext = null, alarmMaster = null, alarmStopTimer = null;
+    let alarmNativeSound = false;
+    let alarmNativeSoundRequest = 0;
+
+    function stopNativeAlarmSound() {
+        alarmNativeSoundRequest++;
+        alarmNativeSound = false;
+        const plugin = nativeAlarms();
+        if (plugin && typeof plugin.stopSound === 'function') {
+            try { const p = plugin.stopSound(); if (p && p.catch) p.catch(() => {}); } catch (_) {}
+        }
+    }
+
+    function playNativeAlarmSound(src, loop, onError) {
+        const plugin = nativeAlarms();
+        if (typeof src !== 'string' || !src.startsWith('android:') || !plugin || typeof plugin.playSound !== 'function') return false;
+        const request = ++alarmNativeSoundRequest;
+        alarmNativeSound = true;
+        try {
+            const p = plugin.playSound({ sound: src, loop: !!loop });
+            if (p && p.catch) p.catch(() => {
+                if (request !== alarmNativeSoundRequest) return;
+                alarmNativeSound = false;
+                if (onError) onError();
+            });
+        } catch (_) {
+            if (request === alarmNativeSoundRequest) {
+                alarmNativeSound = false;
+                if (onError) onError();
+            }
+        }
+        return true;
+    }
 
     function getAudioContext() {
         try {
@@ -28972,6 +29218,7 @@ RemminStore.ready.then(async () => {
         stopAlarmCycle();
         clearTimeout(alarmStopTimer);
         stopAlarmVibration();
+        stopNativeAlarmSound();
         stopAlarmSpeech();
         if (alarmAudio) { alarmAudio.pause(); alarmAudio.currentTime = 0; alarmAudio = null; }
         if (alarmMaster) {
@@ -29023,15 +29270,13 @@ RemminStore.ready.then(async () => {
         }
         alarmStopTimer = setTimeout(stopAlarmSound, ms);
         startAlarmVibration();
-        let saved = RemminStore.get(ALARM_SOUND_KEY);
         // a note can have its own alarm sound (one of its audio files, or its title said aloud)
-        if (note && note.alarmSound) {
-            if (noteOwnSound(note)) saved = note.alarmSound;
-        }
+        const saved = effectiveAlarmSound(note);
         if (saved === ALARM_TTS) {
             speakAlarmTitle(note, 0, { intro: true, final: !!o.final, onFail: () => { if (!alarmMaster) playBeepPattern(ms); } });
             return;
         }
+        if (saved && playNativeAlarmSound(saved, true, () => playBeepPattern(ms))) return;
         if (saved) {
             const audio = alarmAudio = new Audio();
             audio.loop = true;
@@ -29076,6 +29321,7 @@ RemminStore.ready.then(async () => {
 
     function alarmCycleSilence() {
         // the sound phase is over: quiet, then the next cycle (if the cycle is still running)
+        stopNativeAlarmSound();
         if (alarmAudio) { alarmAudio.pause(); alarmAudio.currentTime = 0; alarmAudio = null; }
         if (alarmMaster) {
             try { alarmMaster.gain.value = 0; alarmMaster.disconnect(); } catch (_) {}
@@ -29090,8 +29336,7 @@ RemminStore.ready.then(async () => {
         if (!note) return;
         const o = alarmCycleOpts || {};
         alarmCycleTimer = 0;
-        let saved = RemminStore.get(ALARM_SOUND_KEY);
-        if (note.alarmSound && noteOwnSound(note)) saved = note.alarmSound;
+        const saved = effectiveAlarmSound(note);
         if (saved === ALARM_TTS) {
             let done = false;
             const toSilence = () => {
@@ -29118,14 +29363,17 @@ RemminStore.ready.then(async () => {
             return;
         }
         // a custom sound or the standard tune: at most ALARM_SOUND_PHASE_MS, then silence
-        if (saved) {
-            const audio = alarmAudio = new Audio();
-            audio.loop = true;
-            setAudioSrc(audio, saved).then(() => (alarmAudio === audio ? audio.play() : null)).catch(() => {
-                if (alarmAudio === audio) { alarmAudio = null; playBeepPattern(ALARM_SOUND_PHASE_MS); }
-            });
-        } else {
-            playBeepPattern(ALARM_SOUND_PHASE_MS);
+        const native = saved && playNativeAlarmSound(saved, true, () => playBeepPattern(ALARM_SOUND_PHASE_MS));
+        if (!native) {
+            if (saved) {
+                const audio = alarmAudio = new Audio();
+                audio.loop = true;
+                setAudioSrc(audio, saved).then(() => (alarmAudio === audio ? audio.play() : null)).catch(() => {
+                    if (alarmAudio === audio) { alarmAudio = null; playBeepPattern(ALARM_SOUND_PHASE_MS); }
+                });
+            } else {
+                playBeepPattern(ALARM_SOUND_PHASE_MS);
+            }
         }
         alarmCycleTimer = setTimeout(alarmCycleSilence, ALARM_SOUND_PHASE_MS);
     }
@@ -29206,7 +29454,7 @@ RemminStore.ready.then(async () => {
         const text = `${o.final ? `${I18N.tr('Final Alarm.')} ` : ''}${title}`;
         // the voice follows the language of the title (textLang falls back to the website language of the settings)
         const lang = textLang(title);
-        const run = { stopped: false, el: null, url: '', timer: null, intro: null, onDone: o.onDone || null };
+        const run = { stopped: false, el: null, url: '', timer: null, startTimer: null, intro: null, utter: null, browser: false, playing: false, fallback: false, onDone: o.onDone || null };
         alarmSpeech = run;
         if (o.intro) run.intro = playAlarmIntro();
         const voiceFrom = Date.now() + (run.intro ? ALARM_INTRO_MS : 0);
@@ -29226,41 +29474,89 @@ RemminStore.ready.then(async () => {
             run.timer = setTimeout(() => next(sayOnce), 1300);
         };
         const withBrowser = () => {
+            if (run.fallback) return true;
             if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return false;
+            run.fallback = true;
+            run.browser = true;
             said = 0;
             const sayOnce = () => {
+                if (run.stopped) return;
                 const u = new SpeechSynthesisUtterance(text);
                 const voice = browserVoiceFor(lang);
                 if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = lang;
+                run.utter = u;
                 // watchdog: some Android WebViews never fire onend/onerror — without this the
                 // alarm would go quiet after the intro tune; treat the silence like an error
                 let settled = false;
-                const watchdog = setTimeout(() => {
-                    if (settled || run.stopped) return;
+                let watchdog = null;
+                const start = () => {
+                    if (run.stopped || run.utter !== u) return;
+                    watchdog = setTimeout(() => {
+                        if (settled || run.stopped || run.utter !== u) return;
+                        settled = true;
+                        if (said <= 1) fail(); else pause(sayOnce);
+                    }, Math.max(5000, text.length * 120 + 3000));
+                    try { speechSynthesis.speak(u); } catch (_) { settled = true; clearTimeout(watchdog); fail(); }
+                };
+                u.onend = () => {
+                    if (run.utter !== u) return;
                     settled = true;
-                    if (said <= 1) fail(); else pause(sayOnce);
-                }, Math.max(5000, text.length * 120 + 3000));
-                u.onend = () => { settled = true; clearTimeout(watchdog); pause(sayOnce); };
+                    clearTimeout(watchdog);
+                    run.utter = null;
+                    pause(sayOnce);
+                };
                 // not allowed / no voice at the first time: the beeps instead
-                u.onerror = () => { settled = true; clearTimeout(watchdog); if (!run.stopped) { if (said <= 1) fail(); else pause(sayOnce); } };
-                try { speechSynthesis.cancel(); speechSynthesis.speak(u); } catch (_) { settled = true; clearTimeout(watchdog); fail(); }
+                u.onerror = () => {
+                    if (run.utter !== u) return;
+                    settled = true;
+                    clearTimeout(watchdog);
+                    run.utter = null;
+                    if (!run.stopped) { if (said <= 1) fail(); else pause(sayOnce); }
+                };
+                if (speechSynthesis.speaking || speechSynthesis.pending) {
+                    try { speechSynthesis.cancel(); } catch (_) {}
+                    run.startTimer = setTimeout(start, 60);
+                } else start();
             };
             begin(() => next(sayOnce));
             return true;
         };
-        alarmAiVoice(text, lang).then((blob) => {
+        alarmAiVoice(text, lang).then(async (blob) => {
             if (run.stopped) return;
-            if (blob) {
-                run.url = URL.createObjectURL(blob);
-                const el = run.el = new Audio(run.url);
+            if (!blob) { if (!withBrowser()) fail(); return; }
+            try {
+                const url = await speechAudioUrl(blob);
+                if (run.stopped) { revokeSpeechAudioUrl(url); return; }
+                run.url = url;
+                const el = run.el = new Audio(url);
                 const sayOnce = () => {
-                    el.currentTime = 0;
-                    el.play().catch(() => { if (!run.stopped) { el.onended = null; if (!withBrowser()) fail(); } });
+                    if (run.stopped) return;
+                    try { el.currentTime = 0; } catch (_) {}
+                    run.playing = true;
+                    el.play().catch(() => {
+                        if (run.stopped) return;
+                        run.playing = false;
+                        if (!withBrowser()) fail();
+                    });
                 };
-                el.onended = () => pause(sayOnce);
+                el.onended = () => {
+                    if (run.stopped) return;
+                    run.playing = false;
+                    pause(sayOnce);
+                };
+                el.onpause = () => {
+                    if (run.stopped || !run.playing || el.ended) return;
+                    run.playing = false;
+                    if (!withBrowser()) fail();
+                };
+                el.onerror = () => {
+                    if (run.stopped) return;
+                    run.playing = false;
+                    if (!withBrowser()) fail();
+                };
                 begin(() => next(sayOnce));
-            } else if (!withBrowser()) fail();
-        });
+            } catch (_) { if (!run.stopped && !withBrowser()) fail(); }
+        }).catch(() => { if (!run.stopped && !withBrowser()) fail(); });
     }
     function stopAlarmSpeech() {
         const run = alarmSpeech;
@@ -29268,10 +29564,18 @@ RemminStore.ready.then(async () => {
         run.stopped = true;
         alarmSpeech = null;
         clearTimeout(run.timer);
-        if (run.el) { run.el.onended = null; run.el.pause(); run.el.removeAttribute('src'); }
-        if (run.url) URL.revokeObjectURL(run.url);
+        clearTimeout(run.startTimer);
+        if (run.el) {
+            run.el.onended = null;
+            run.el.onpause = null;
+            run.el.onerror = null;
+            run.el.pause();
+            run.el.removeAttribute('src');
+        }
+        if (run.url) revokeSpeechAudioUrl(run.url);
+        run.utter = null;
         if (run.intro) { try { run.intro.gain.value = 0; run.intro.disconnect(); } catch (_) { /* done */ } }
-        if (window.speechSynthesis) { try { speechSynthesis.cancel(); } catch (_) { /* fine */ } }
+        if (run.browser && window.speechSynthesis) { try { speechSynthesis.cancel(); } catch (_) {} }
         if (run.onDone) run.onDone();
     }
 
@@ -29280,8 +29584,9 @@ RemminStore.ready.then(async () => {
         const note = noteById(state.currentNoteId);
         $('alarmSoundStatus').textContent = `This note plays: ${alarmSoundText(note).replace(/^\S+ /, '')}`;
         $('standardAlarmSoundBtn').disabled = !noteOwnSound(note) && !RemminStore.get(ALARM_SOUND_KEY);
-        const custom = !!RemminStore.get(ALARM_SOUND_KEY);
-        $('alarmDefaultStatus').textContent = RemminStore.get(ALARM_SOUND_KEY) === ALARM_TTS ? ALARM_TTS_NAME : custom ? 'Custom sound' : 'Standard sound';
+        const defaultSound = RemminStore.get(ALARM_SOUND_KEY) || '';
+        const custom = !!defaultSound;
+        $('alarmDefaultStatus').textContent = defaultSound === ALARM_TTS ? ALARM_TTS_NAME : defaultSound.startsWith('android:') ? 'Android sound' : custom ? 'Custom sound' : 'Standard sound';
         $('alarmDefaultReset').hidden = !custom;
         renderAlarmLib(note);
         updateAlarmSoundLabel(note);
@@ -29295,7 +29600,16 @@ RemminStore.ready.then(async () => {
     function renderAlarmLib(note) {
         const def = RemminStore.get(ALARM_SOUND_KEY) || '';
         const list = alarmLib();
-        $('alarmLibKeep').hidden = !(noteOwnSound(note) && note.alarmSound !== ALARM_TTS && !alarmLibHas(note.alarmSound));
+        $('alarmLibKeep').hidden = !(noteOwnSound(note) && note.alarmSound !== ALARM_TTS && !String(note.alarmSound).startsWith('android:') && !alarmLibHas(note.alarmSound));
+        const android = androidSoundItem();
+        const androidMine = !!(note && android.src && note.alarmSound === android.src);
+        const androidAll = !!(android.src && def === android.src);
+        const androidRow = isNativePlatform() ? `<div class="alarm-lib-item alarm-lib-android${androidMine ? ' on' : ''}" data-i="android">` +
+            `<button type="button" class="alarm-lib-play" title="Listen to the Android sound" aria-label="Listen"${android.src ? '' : ' disabled'}>${android.src && alarmLibPlaying === android.src ? '⏸' : '▶'}</button>` +
+            `<span class="alarm-lib-name" title="Choose a sound from Android">🔔 <span data-i18n-html>Android sound</span> <span class="dim"${android.src ? ' translate="no"' : ''}>${escapeHtml(android.src ? android.name : 'not chosen')}</span></span>` +
+            '<button type="button" class="btn alarm-android-pick">Choose…</button>' +
+            `<button type="button" class="btn alarm-lib-use${androidMine ? ' active' : ''}" title="${androidMine ? 'Click: this note plays the standard sound again' : 'The alarm of this note plays this Android sound'}"${note && android.src ? '' : ' disabled'}>${androidMine ? '✓ This note' : 'This note'}</button>` +
+            `<button type="button" class="btn alarm-lib-all${androidAll ? ' active' : ''}" title="${androidAll ? 'Click: notes without their own sound play the standard sound again' : 'Notes without their own sound play this Android sound'}"${android.src ? '' : ' disabled'}>${androidAll ? '✓ All notes' : 'All notes'}</button></div>` : '';
         // 🗣️ always first: the voice that says the title (not a file, so it cannot be removed)
         const ttsMine = !!(note && note.alarmSound === ALARM_TTS), ttsAll = def === ALARM_TTS;
         const ttsRow = `<div class="alarm-lib-item alarm-lib-tts${ttsMine ? ' on' : ''}" data-i="tts">` +
@@ -29303,7 +29617,7 @@ RemminStore.ready.then(async () => {
             `<span class="alarm-lib-name" title="A voice says the title of the note">🗣️ ${ALARM_TTS_NAME} <span class="dim">(says the title)</span></span>` +
             `<button type="button" class="btn alarm-lib-use${ttsMine ? ' active' : ''}" title="${ttsMine ? 'Click: this note plays the standard sound again' : 'The alarm of this note says its title'}"${note ? '' : ' disabled'}>${ttsMine ? '✓ This note' : 'This note'}</button>` +
             `<button type="button" class="btn alarm-lib-all${ttsAll ? ' active' : ''}" title="${ttsAll ? 'Click: notes without their own sound play the standard sound again' : 'Notes without their own sound say their title'}">${ttsAll ? '✓ All notes' : 'All notes'}</button></div>`;
-        $('alarmLibList').innerHTML = ttsRow + (list.length ? list.map((x, i) => {
+        $('alarmLibList').innerHTML = androidRow + ttsRow + (list.length ? list.map((x, i) => {
             const data = isMediaRef(x.src) ? mediaMeta(x.src) : x.src;
             const missing = !data;
             const mine = !!(note && note.alarmSound === x.src);
@@ -29321,14 +29635,35 @@ RemminStore.ready.then(async () => {
     function stopAlarmLibPreview() {
         if (alarmLibAudio) { alarmLibAudio.pause(); alarmLibAudio.removeAttribute('src'); }
         alarmLibAudio = null;
+        if (alarmLibPlaying.startsWith('android:')) stopNativeAlarmSound();
         const tts = alarmLibPlaying === ALARM_TTS;
         alarmLibPlaying = '';
         if (tts) stopAlarmSpeech();
     }
+    async function pickAndroidSound() {
+        const plugin = nativeAlarms();
+        if (!plugin || typeof plugin.pickSystemSound !== 'function') {
+            toast('The Android sound picker is not available in this version');
+            return;
+        }
+        try {
+            const result = await plugin.pickSystemSound({ current: androidSoundPref().sound });
+            if (!result || result.cancelled) return;
+            if (typeof result.sound !== 'string' || !result.sound.startsWith('android:')) throw new Error('invalid sound');
+            RemminStore.set(ANDROID_SOUND_KEY, JSON.stringify({ sound: result.sound, name: String(result.name || 'Android sound').slice(0, 80) }));
+            await syncNativeAlarms(true);
+            refreshAlarmSoundModal();
+            toast('Android sound chosen. Apply it with “This note” or “All notes”.');
+        } catch (_) { toast('Could not choose the Android sound'); }
+    }
     $('alarmLibList').addEventListener('click', async (e) => {
         const row = e.target.closest('.alarm-lib-item');
-        const x = row && (row.dataset.i === 'tts' ? { src: ALARM_TTS, name: ALARM_TTS_NAME } : alarmLib()[Number(row.dataset.i)]);
-        if (!x) return;
+        if (row && row.dataset.i === 'android' && e.target.closest('.alarm-android-pick')) {
+            await pickAndroidSound();
+            return;
+        }
+        const x = row && (row.dataset.i === 'tts' ? { src: ALARM_TTS, name: ALARM_TTS_NAME } : row.dataset.i === 'android' ? androidSoundItem() : alarmLib()[Number(row.dataset.i)]);
+        if (!x || !x.src) return;
         const note = noteById(state.currentNoteId);
         const data = isMediaRef(x.src) ? mediaMeta(x.src) : x.src;
         if (e.target.closest('.alarm-lib-play')) {
@@ -29342,27 +29677,39 @@ RemminStore.ready.then(async () => {
                     onFail: () => toast('This browser cannot read aloud')
                 });
             } else if (!again && data) {
-                const audio = alarmLibAudio = new Audio();
-                alarmLibPlaying = x.src;
-                audio.addEventListener('ended', () => { if (alarmLibAudio === audio) { stopAlarmLibPreview(); refreshAlarmSoundModal(); } });
-                setAudioSrc(audio, x.src).then(() => (alarmLibAudio === audio ? audio.play() : null))
-                    .catch(() => { if (alarmLibAudio !== audio) return; toast('This sound cannot be played in this browser'); stopAlarmLibPreview(); refreshAlarmSoundModal(); });
+                const native = x.src.startsWith('android:') && playNativeAlarmSound(x.src, false, () => {
+                    if (alarmLibPlaying !== x.src) return;
+                    alarmLibPlaying = '';
+                    toast('This Android sound cannot be played');
+                    refreshAlarmSoundModal();
+                });
+                if (native) {
+                    alarmLibPlaying = x.src;
+                } else {
+                    const audio = alarmLibAudio = new Audio();
+                    alarmLibPlaying = x.src;
+                    audio.addEventListener('ended', () => { if (alarmLibAudio === audio) { stopAlarmLibPreview(); refreshAlarmSoundModal(); } });
+                    setAudioSrc(audio, x.src).then(() => (alarmLibAudio === audio ? audio.play() : null))
+                        .catch(() => { if (alarmLibAudio !== audio) return; toast('This sound cannot be played in this browser'); stopAlarmLibPreview(); refreshAlarmSoundModal(); });
+                }
             }
         } else if (e.target.closest('.alarm-lib-use')) {
             if (!note) return;
-            setNoteAlarmSound(note, note.alarmSound === x.src ? '' : x.src, x.name);
+            await setNoteAlarmSound(note, note.alarmSound === x.src ? '' : x.src, x.name);
         } else if (e.target.closest('.alarm-lib-all')) {
             if (!data) return;
+            let message = '';
             if (alarmIsDefault(x.src)) {
                 RemminStore.remove(ALARM_SOUND_KEY);
-                toast('Notes without their own sound play the standard sound again');
+                message = 'Notes without their own sound play the standard sound again';
             } else {
                 const text = isMediaRef(x.src) ? await mediaText(x.src).catch(() => '') : x.src;
                 if (!text) { toast('This sound could not be read'); return; }
                 RemminStore.set(ALARM_SOUND_KEY, text);
-                toast(`"${x.name}" is now the alarm sound of notes without their own sound`);
+                message = `"${x.name}" is now the alarm sound of notes without their own sound`;
             }
             settingsChanged();
+            if (await syncNativeAlarms(true)) toast(message);
         } else if (e.target.closest('.alarm-lib-del')) {
             alarmLibRemove(x.src);
             return;
@@ -29395,14 +29742,14 @@ RemminStore.ready.then(async () => {
         const note = noteById(state.currentNoteId);
         const f = await readAlarmFile(e.target);
         if (!f || !note) return;
-        setNoteAlarmSound(note, mediaIdFor(f.src), f.name);
+        await setNoteAlarmSound(note, mediaIdFor(f.src), f.name);
         alarmLibAdd(f.src, f.name, true); // and kept in the list, to pick it again for other notes
         refreshAlarmSoundModal();
     });
-    $('standardAlarmSoundBtn').addEventListener('click', () => {
+    $('standardAlarmSoundBtn').addEventListener('click', async () => {
         const note = noteById(state.currentNoteId);
-        if (noteOwnSound(note)) setNoteAlarmSound(note, '', '');
-        else if (RemminStore.get(ALARM_SOUND_KEY)) { RemminStore.remove(ALARM_SOUND_KEY); settingsChanged(); toast('Alarms play the standard sound again'); }
+        if (noteOwnSound(note)) await setNoteAlarmSound(note, '', '');
+        else if (RemminStore.get(ALARM_SOUND_KEY)) { RemminStore.remove(ALARM_SOUND_KEY); settingsChanged(); if (await syncNativeAlarms(true)) toast('Alarms play the standard sound again'); }
         refreshAlarmSoundModal();
     });
     // the sound for every note that has no sound of its own
@@ -29413,13 +29760,14 @@ RemminStore.ready.then(async () => {
             RemminStore.set(ALARM_SOUND_KEY, f.src);
             alarmLibAdd(f.src, f.name, true);
             settingsChanged();
-            toast(`"${f.name}" is now the alarm sound of notes without their own sound`);
+            if (await syncNativeAlarms(true)) toast(`"${f.name}" is now the alarm sound of notes without their own sound`);
         } catch (_) { toast('This sound file is too large to store'); }
         refreshAlarmSoundModal();
     });
-    $('alarmDefaultReset').addEventListener('click', () => {
+    $('alarmDefaultReset').addEventListener('click', async () => {
         RemminStore.remove(ALARM_SOUND_KEY);
         settingsChanged();
+        await syncNativeAlarms(true);
         refreshAlarmSoundModal();
     });
     $('testAlarmSoundBtn').addEventListener('click', () => {

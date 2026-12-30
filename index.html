@@ -1283,9 +1283,10 @@
                 <label class="check-row"><input type="checkbox" id="alarmVibrate"> Also vibrate when an alarm rings</label>
                 <div class="settings-sub">On by default: the phone vibrates with every alarm, while Remmin is open and while it is closed. The status above refreshes live while this tab is open.</div>
                 <div class="modal-actions">
+                    <button class="btn" id="nativeAlarmSoundSettings" type="button">Choose alarm sounds</button>
                     <button class="btn" id="nativeAlarmTest" type="button">Test alarm in 10 seconds</button>
                 </div>
-                <div class="settings-sub">When Remmin is closed, the phone's standard alarm sound is used. Custom alarm sounds and spoken titles play while Remmin is open.</div>
+                <div class="settings-sub">Choose a custom file, an Android system sound, or a spoken title in Alarm Sound Settings. These choices also work when Remmin is closed or the screen is off. While Remmin is open, each note keeps its own sound settings.</div>
             </div>
             <div class="settings-section" data-settings-panel="prefs" hidden>
                 <div class="settings-title">Colour theme</div>
@@ -1339,7 +1340,7 @@
                 <div class="settings-sub" data-i18n-html>The broadcast text scrolls along the top of the site, between Calendar and Settings. Write <b>XXX</b> where the summary of the latest patch should go. Leave it empty to hide it. It is synced to your other devices.</div>
                 <div class="plan-row">
                     <label for="broadcastInput">Broadcast text</label>
-                    <input type="text" id="broadcastInput" maxlength="300" autocomplete="off" placeholder="Broadcast: Update 2.4.4: XXX">
+                    <input type="text" id="broadcastInput" maxlength="300" autocomplete="off" placeholder="Broadcast: Update 2.4.5: XXX">
                 </div>
                 <div class="modal-actions"><button class="btn btn-primary" id="broadcastSave" type="button">Save</button></div>
             </div>

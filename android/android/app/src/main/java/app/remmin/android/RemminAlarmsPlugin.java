@@ -1,20 +1,32 @@
 package app.remmin.android;
 
+import android.app.Activity;
 import android.app.AlarmManager;
 import android.app.NotificationManager;
 import android.content.Context;
 import android.content.Intent;
+import android.media.AudioAttributes;
+import android.media.MediaPlayer;
+import android.media.Ringtone;
+import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
 import android.provider.Settings;
+import android.util.Base64;
+import androidx.activity.result.ActivityResult;
 import androidx.core.app.NotificationManagerCompat;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -31,6 +43,8 @@ public class RemminAlarmsPlugin extends Plugin {
     private static volatile boolean appInForeground = false;
     private static RemminAlarmsPlugin instance;
     private final AlarmVibrator foregroundVibrator = new AlarmVibrator();
+    private MediaPlayer soundPlayer;
+    private static final long MAX_SOUND_BYTES = 25L * 1024 * 1024;
 
     public static void setAppInForeground(boolean value) { appInForeground = value; }
     public static boolean isAppInForeground() { return appInForeground; }
@@ -122,13 +136,191 @@ public class RemminAlarmsPlugin extends Plugin {
         call.resolve(ret);
     }
 
+    @PluginMethod
+    public synchronized void putSound(PluginCall call) {
+        Context ctx = getContext();
+        String id = call.getString("id", "");
+        File target = AlarmStore.soundFile(ctx, id);
+        if (target == null) {
+            call.reject("Invalid sound id");
+            return;
+        }
+        boolean append = Boolean.TRUE.equals(call.getBoolean("append"));
+        boolean complete = Boolean.TRUE.equals(call.getBoolean("complete"));
+        File part = new File(target.getPath() + ".part");
+        try {
+            File parent = target.getParentFile();
+            if (parent != null && !parent.exists() && !parent.mkdirs()) throw new Exception("Could not create the sound directory");
+            byte[] bytes = Base64.decode(call.getString("data", ""), Base64.DEFAULT);
+            long already = append ? part.length() : 0;
+            if (already + bytes.length > MAX_SOUND_BYTES) throw new Exception("The alarm sound is too large");
+            try (OutputStream out = new FileOutputStream(part, append)) {
+                out.write(bytes);
+            }
+            if (complete) {
+                if (target.exists() && !target.delete()) throw new Exception("Could not replace the alarm sound");
+                if (!part.renameTo(target)) throw new Exception("Could not finish the alarm sound");
+            }
+            JSObject ret = new JSObject();
+            ret.put("id", id);
+            ret.put("complete", complete);
+            call.resolve(ret);
+        } catch (Exception e) {
+            if (!append) {
+                try { part.delete(); } catch (Exception ignored) {}
+            }
+            call.reject("Could not store the alarm sound");
+        }
+    }
+
+    private boolean copySystemSound(Context ctx, Uri uri) {
+        File target = AlarmStore.soundFile(ctx, AlarmStore.systemSoundId(uri.toString()));
+        if (target == null) return false;
+        File part = new File(target.getPath() + ".part");
+        try {
+            File parent = target.getParentFile();
+            if (parent != null && !parent.exists() && !parent.mkdirs()) throw new Exception("Could not create the sound directory");
+            long total = 0;
+            try (InputStream in = ctx.getContentResolver().openInputStream(uri);
+                 OutputStream out = new FileOutputStream(part, false)) {
+                if (in == null) throw new Exception("Could not open the alarm sound");
+                byte[] buffer = new byte[8192];
+                int count;
+                while ((count = in.read(buffer)) != -1) {
+                    total += count;
+                    if (total > MAX_SOUND_BYTES) throw new Exception("The alarm sound is too large");
+                    out.write(buffer, 0, count);
+                }
+            }
+            if (total == 0) throw new Exception("The alarm sound is empty");
+            if (target.exists() && !target.delete()) throw new Exception("Could not replace the alarm sound");
+            if (!part.renameTo(target)) throw new Exception("Could not finish the alarm sound");
+            return true;
+        } catch (Exception e) {
+            try { part.delete(); } catch (Exception ignored) {}
+            return false;
+        }
+    }
+
+    @PluginMethod
+    public void pickSystemSound(PluginCall call) {
+        Intent intent = new Intent(RingtoneManager.ACTION_RINGTONE_PICKER);
+        intent.putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM);
+        intent.putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true);
+        intent.putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false);
+        intent.putExtra(RingtoneManager.EXTRA_RINGTONE_DEFAULT_URI, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM));
+        String current = call.getString("current", "");
+        if (current.startsWith("android:")) {
+            String value = current.substring(8);
+            if (value.length() > 0 && !"default".equals(value)) {
+                intent.putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Uri.parse(value));
+            }
+        }
+        startActivityForResult(call, intent, "systemSoundPicked");
+    }
+
+    @ActivityCallback
+    public void systemSoundPicked(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        if (result.getResultCode() != Activity.RESULT_OK) {
+            JSObject ret = new JSObject();
+            ret.put("cancelled", true);
+            call.resolve(ret);
+            return;
+        }
+        try {
+            Intent data = result.getData();
+            Uri uri = data != null ? data.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI) : null;
+            boolean useDefault = uri == null || uri.equals(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM));
+            String name = "Android alarm sound";
+            if (uri != null) {
+                try {
+                    Ringtone ringtone = RingtoneManager.getRingtone(getContext(), uri);
+                    if (ringtone != null && ringtone.getTitle(getContext()) != null) name = ringtone.getTitle(getContext());
+                } catch (Exception ignored) {}
+            }
+            if (!useDefault && !copySystemSound(getContext(), uri)) throw new Exception("Could not copy the alarm sound");
+            JSObject ret = new JSObject();
+            ret.put("uri", uri != null ? uri.toString() : "");
+            ret.put("sound", useDefault ? "android:default" : "android:" + uri.toString());
+            ret.put("name", name);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("Could not use the Android sound");
+        }
+    }
+
+    @PluginMethod
+    public synchronized void playSound(PluginCall call) {
+        stopSoundPlayer();
+        Uri uri = AlarmStore.soundUri(getContext(), call.getString("sound", ""));
+        if (uri == null) {
+            call.reject("No alarm sound is available");
+            return;
+        }
+        try {
+            MediaPlayer player = new MediaPlayer();
+            soundPlayer = player;
+            player.setDataSource(getContext(), uri);
+            player.setAudioAttributes(new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build());
+            player.setLooping(Boolean.TRUE.equals(call.getBoolean("loop")));
+            player.setOnCompletionListener(mp -> {
+                synchronized (RemminAlarmsPlugin.this) {
+                    if (soundPlayer == mp) soundPlayer = null;
+                }
+                try { mp.release(); } catch (Exception ignored) {}
+                notifySoundEvent("end");
+            });
+            player.setOnErrorListener((mp, what, extra) -> {
+                synchronized (RemminAlarmsPlugin.this) {
+                    if (soundPlayer == mp) soundPlayer = null;
+                }
+                try { mp.release(); } catch (Exception ignored) {}
+                notifySoundEvent("error");
+                return true;
+            });
+            player.prepare();
+            player.start();
+            call.resolve();
+        } catch (Exception e) {
+            stopSoundPlayer();
+            call.reject("Could not play the alarm sound");
+        }
+    }
+
+    @PluginMethod
+    public synchronized void stopSound(PluginCall call) {
+        stopSoundPlayer();
+        call.resolve();
+    }
+
+    private void stopSoundPlayer() {
+        MediaPlayer player = soundPlayer;
+        soundPlayer = null;
+        if (player != null) {
+            try { player.stop(); } catch (Exception ignored) {}
+            try { player.release(); } catch (Exception ignored) {}
+        }
+    }
+
+    private void notifySoundEvent(String action) {
+        try {
+            JSObject event = new JSObject();
+            event.put("action", action);
+            notifyListeners("soundEvent", event);
+        } catch (Exception ignored) {}
+    }
+
     /** Schedules a test ring in 10 seconds, so the user can lock the phone and try. */
     @PluginMethod
     public void test(PluginCall call) {
         Context ctx = getContext();
         long at = System.currentTimeMillis() + 10000;
         AlarmRow row = new AlarmRow(AlarmScheduler.requestCodeFor("__test__", at, "test"),
-            "__test__", "Test alarm", at, at, 5, 0, "test");
+            "__test__", "Test alarm", at, at, 5, 0, "test", call.getString("sound", ""));
         AlarmStore.putRow(ctx, row);
         AlarmScheduler.schedule(ctx, row);
         JSObject ret = new JSObject();

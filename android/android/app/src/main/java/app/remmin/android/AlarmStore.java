@@ -2,6 +2,11 @@ package app.remmin.android;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.media.RingtoneManager;
+import android.net.Uri;
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.ArrayList;
@@ -25,6 +30,36 @@ public class AlarmStore {
 
     public static synchronized void setVibrateEnabled(Context ctx, boolean on) {
         prefs(ctx).edit().putBoolean(KEY_VIBRATE, on).apply();
+    }
+
+    public static File soundFile(Context ctx, String id) {
+        if (id == null || !id.matches("[A-Za-z0-9_-]{1,100}")) return null;
+        return new File(new File(ctx.getFilesDir(), "alarm-sounds"), id);
+    }
+
+    public static String systemSoundId(String uri) {
+        return "system-" + UUID.nameUUIDFromBytes(uri.getBytes(StandardCharsets.UTF_8)).toString();
+    }
+
+    public static Uri soundUri(Context ctx, String sound) {
+        if (sound != null && sound.startsWith("file:")) {
+            File file = soundFile(ctx, sound.substring(5));
+            if (file != null && file.isFile()) return Uri.fromFile(file);
+        }
+        if (sound != null && sound.startsWith("android:")) {
+            String value = sound.substring(8);
+            if (value.length() > 0 && !"default".equals(value)) {
+                try {
+                    File local = soundFile(ctx, systemSoundId(value));
+                    if (local != null && local.isFile()) return Uri.fromFile(local);
+                    return Uri.parse(value);
+                } catch (Exception ignored) {}
+            }
+        }
+        Uri uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+        if (uri == null) uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+        if (uri == null) uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+        return uri;
     }
 
     public static synchronized List<AlarmRow> getRows(Context ctx) {

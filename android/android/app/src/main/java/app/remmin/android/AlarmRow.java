@@ -13,9 +13,15 @@ public class AlarmRow {
     public int snoozeMin;
     public int snoozes;     // snoozes already taken for this dueTime
     public String kind;     // "occurrence" | "snooze" | "test"
+    public String sound;
 
     public AlarmRow(int rc, String noteId, String title, long dueTime, long at,
                     int snoozeMin, int snoozes, String kind) {
+        this(rc, noteId, title, dueTime, at, snoozeMin, snoozes, kind, "");
+    }
+
+    public AlarmRow(int rc, String noteId, String title, long dueTime, long at,
+                    int snoozeMin, int snoozes, String kind, String sound) {
         this.rc = rc;
         this.noteId = noteId != null ? noteId : "";
         this.title = title != null ? title : "Alarm";
@@ -24,6 +30,7 @@ public class AlarmRow {
         this.snoozeMin = snoozeMin;
         this.snoozes = snoozes;
         this.kind = kind != null ? kind : "occurrence";
+        this.sound = sound != null ? sound : "";
     }
 
     public JSONObject toJson() {
@@ -37,6 +44,7 @@ public class AlarmRow {
             o.put("snoozeMin", snoozeMin);
             o.put("snoozes", snoozes);
             o.put("kind", kind);
+            o.put("sound", sound);
         } catch (Exception ignored) {}
         return o;
     }
@@ -52,7 +60,8 @@ public class AlarmRow {
                 o.optLong("at", 0),
                 o.optInt("snoozeMin", 10),
                 o.optInt("snoozes", 0),
-                o.optString("kind", "occurrence"));
+                o.optString("kind", "occurrence"),
+                o.optString("sound", ""));
         } catch (Exception e) {
             return null;
         }
@@ -67,6 +76,7 @@ public class AlarmRow {
         i.putExtra("snoozeMin", snoozeMin);
         i.putExtra("snoozes", snoozes);
         i.putExtra("kind", kind);
+        i.putExtra("sound", sound);
     }
 
     public static AlarmRow fromIntent(Intent i) {
@@ -82,6 +92,7 @@ public class AlarmRow {
             i.getLongExtra("at", 0),
             i.getIntExtra("snoozeMin", 10),
             i.getIntExtra("snoozes", 0),
-            kind != null ? kind : "occurrence");
+            kind != null ? kind : "occurrence",
+            i.getStringExtra("sound"));
     }
 }

@@ -18,7 +18,9 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.speech.tts.TextToSpeech;
 import androidx.core.app.NotificationCompat;
+import java.util.Locale;
 
 /**
  * Rings an alarm while Remmin is not in front: alarm sound at full alarm volume, repeating
@@ -46,6 +48,10 @@ public class AlarmService extends Service {
     private final AlarmVibrator alarmVibrator = new AlarmVibrator();
     private PowerManager.WakeLock wakeLock;
     private MediaPlayer player;
+    private TextToSpeech speech;
+    private boolean speechReady;
+    private boolean speechStarting;
+    private int speechGeneration;
     private AudioManager audio;
     private int previousVolume = -1;
 
@@ -66,8 +72,8 @@ public class AlarmService extends Service {
             soundPhase = false;
             handler.postDelayed(phaseFlip, SILENCE_MS);
         } else {
-            startSound();
             soundPhase = true;
+            startSound();
             handler.postDelayed(phaseFlip, SOUND_PHASE_MS);
         }
     }
@@ -127,9 +133,9 @@ public class AlarmService extends Service {
             handoff = null;
         }
         maxAlarmVolume();
+        soundPhase = true;
         startSound();
         if (AlarmStore.vibrateEnabled(this)) alarmVibrator.start(this);
-        soundPhase = true;
         handler.removeCallbacks(phaseFlip);
         handler.postDelayed(phaseFlip, SOUND_PHASE_MS);
         // Show the full-screen alarm directly (works while the exact alarm has the app
@@ -173,7 +179,7 @@ public class AlarmService extends Service {
     private long scheduleSnooze(AlarmRow row) {
         long at = System.currentTimeMillis() + Math.max(1, row.snoozeMin) * 60000L;
         AlarmRow snooze = new AlarmRow(AlarmScheduler.requestCodeFor(row.noteId, at, "snooze"),
-            row.noteId, row.title, row.dueTime, at, row.snoozeMin, row.snoozes + 1, "snooze");
+            row.noteId, row.title, row.dueTime, at, row.snoozeMin, row.snoozes + 1, "snooze", row.sound);
         AlarmStore.putRow(this, snooze);
         AlarmScheduler.schedule(this, snooze);
         return at;
@@ -190,7 +196,7 @@ public class AlarmService extends Service {
     private void cleanupRing(AlarmRow row, String action, long snoozeAt) {
         handler.removeCallbacks(timeout);
         handler.removeCallbacks(phaseFlip);
-        stopSound();
+        releaseSound();
         alarmVibrator.stop();
         fallbackActive = false;
         fallbackVibrator.stop();
@@ -233,22 +239,88 @@ public class AlarmService extends Service {
 
     private void startSound() {
         stopSound();
+        if (current != null && "tts:title".equals(current.sound)) startSpeech();
+        else startPlayer();
+    }
+
+    private void startPlayer() {
+        if (!soundPhase) return;
+        stopSound();
         try {
-            Uri uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
-            if (uri == null) uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
-            if (uri == null) uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
-            if (uri == null) return;
-            player = new MediaPlayer();
-            player.setDataSource(this, uri);
-            player.setAudioAttributes(new AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ALARM)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build());
-            player.setLooping(true);
-            player.prepare();
-            player.start();
+            playUri(AlarmStore.soundUri(this, current != null ? current.sound : ""));
         } catch (Exception e) {
             stopSound();
+            if (current == null || current.sound == null || current.sound.isEmpty()) return;
+            try { playUri(AlarmStore.soundUri(this, "")); } catch (Exception ignored) { stopSound(); }
+        }
+    }
+
+    private void playUri(Uri uri) throws Exception {
+        if (uri == null) return;
+        player = new MediaPlayer();
+        player.setDataSource(this, uri);
+        player.setAudioAttributes(new AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ALARM)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build());
+        player.setLooping(true);
+        player.prepare();
+        player.start();
+    }
+
+    private void startSpeech() {
+        if (current == null) return;
+        if (speech == null) {
+            speechStarting = true;
+            final int generation = ++speechGeneration;
+            speech = new TextToSpeech(this, status -> {
+                if (generation != speechGeneration || current == null) return;
+                speechStarting = false;
+                if (status != TextToSpeech.SUCCESS) {
+                    speechReady = false;
+                    startPlayer();
+                    return;
+                }
+                try {
+                    speechReady = true;
+                    int language = speech.setLanguage(Locale.getDefault());
+                    if (language < 0) {
+                        speechReady = false;
+                        startPlayer();
+                        return;
+                    }
+                    speech.setAudioAttributes(new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build());
+                    speech.setSpeechRate(1.0f);
+                    if (soundPhase) speakCurrentTitle();
+                } catch (Exception e) {
+                    speechReady = false;
+                    startPlayer();
+                }
+            });
+            return;
+        }
+        if (speechReady) speakCurrentTitle();
+        else if (!speechStarting) startPlayer();
+    }
+
+    private void speakCurrentTitle() {
+        if (current == null || speech == null || !speechReady) return;
+        String title = current.title != null && !current.title.trim().isEmpty() ? current.title : "Alarm";
+        try {
+            for (int i = 0; i < 6; i++) {
+                int queue = i == 0 ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD;
+                int result = speech.speak(title, queue, null, "remmin-alarm-" + speechGeneration + "-" + i);
+                if (result == TextToSpeech.ERROR) {
+                    startPlayer();
+                    return;
+                }
+                if (i < 5) speech.playSilence(1300, TextToSpeech.QUEUE_ADD, null);
+            }
+        } catch (Exception e) {
+            startPlayer();
         }
     }
 
@@ -257,6 +329,20 @@ public class AlarmService extends Service {
             try { player.stop(); } catch (Exception ignored) {}
             try { player.release(); } catch (Exception ignored) {}
             player = null;
+        }
+        if (speech != null) {
+            try { speech.stop(); } catch (Exception ignored) {}
+        }
+    }
+
+    private void releaseSound() {
+        stopSound();
+        speechGeneration++;
+        speechStarting = false;
+        speechReady = false;
+        if (speech != null) {
+            try { speech.shutdown(); } catch (Exception ignored) {}
+            speech = null;
         }
     }
 
@@ -356,7 +442,7 @@ public class AlarmService extends Service {
         current = null;
         handler.removeCallbacks(timeout);
         handler.removeCallbacks(phaseFlip);
-        stopSound();
+        releaseSound();
         alarmVibrator.stop();
         if (!fallbackActive) fallbackVibrator.stop();
         releaseWakeLock();

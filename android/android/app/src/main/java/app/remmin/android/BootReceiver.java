@@ -4,7 +4,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 
-/** After a reboot, package replacement or clock change: put every pending ring back. */
+/** After a reboot, package replacement or clock change: put every pending ring and the widget clock back. */
 public class BootReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context ctx, Intent intent) {
@@ -16,6 +16,9 @@ public class BootReceiver extends BroadcastReceiver {
             case Intent.ACTION_TIME_CHANGED:
             case Intent.ACTION_TIMEZONE_CHANGED:
                 AlarmScheduler.rescheduleAll(ctx);
+                RemminWidgetProvider.updateAll(ctx);
+                RemminWidgetProvider.scheduleRefresh(ctx);
+                RemminWidgetPlugin.requestRefresh();
                 break;
             default:
                 break;

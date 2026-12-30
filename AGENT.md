@@ -58,7 +58,7 @@ Plain HTML/CSS/JS — no build step, no npm. Open `index.html` to run.
 - `android/` — the Capacitor Android shell (APK). Layout: `android/` is the Capacitor root
   (`package.json` pins @capacitor/core|cli|android 9.2.1 + @capgo/capacitor-updater 9.1.9,
   `capacitor.config.json` appId `app.remmin.android`, webDir `web`, plugin config
-  `autoUpdate: false` + `statsUrl: ""` = fully manual mode, no Capgo cloud), `android/android/`
+  `autoUpdate: false` + `statsUrl: ""` = plugin auto mode off, no Capgo cloud; the JS bridge controls updates), `android/android/`
   is the generated native Gradle project (commit it; minSdk 26, compileSdk/targetSdk 37 (the API 37 platform ships as platforms;android-37.0/.1/.2 — minor versions; androidx.core 1.19.1 requires minCompileSdk 37, verified in its AAR metadata),
   AGP 9.4.1, Gradle 9.8.2), `android/web/` is the generated staging dir (gitignored, rebuilt by
   `sync-web.js`), `android/node_modules/` is gitignored (CI uses `npm ci` with the committed
@@ -68,15 +68,21 @@ Plain HTML/CSS/JS — no build step, no npm. Open `index.html` to run.
   major*10000+minor*100+patch, monotonic across the odometer rollover, and
   `REMMIN_NATIVE_MIN` from `android/native-min-version.txt`) and injects their script
   tags into the STAGED index.html only. `android/android-updater.js` is the in-APK update
-  bridge: no-op outside Capacitor; calls `notifyAppReady()` first, then checks the public
-  GitHub releases API (startup + every 4 h) and exposes `window.remminAndroid` with the same
-  shape as the desktop's `window.remminDesktop` (app.js picks whichever bridge exists). A newer
-  release with a `Remmin-web-*.zip` asset is applied live via the Capgo plugin
-  (`download({url, version})` then `set({id})`, terminal reload); a release with only an APK
-  opens the APK download in the system browser. CI also publishes `android-native-min` in the
-  release notes: when that minimum is newer than the installed APK, the updater offers the full
-  APK instead of the web bundle. Bump `android/native-min-version.txt` for every Java, manifest
-  or native-resource change; leave it unchanged for web-only releases. Requires **node >= 24** locally (Capacitor CLI 9);
+  bridge: no-op outside Capacitor; checks the public GitHub releases API (startup, throttled
+  foreground/network checks + every 4 h) and exposes `window.remminAndroid` with the same shape
+  as the desktop's `window.remminDesktop` (app.js picks whichever bridge exists). app.js calls
+  `notifyAppReady()` at its entry point, before storage or network initialization; the updater waits
+  for that signal before its first check, and a script parse failure prevents it, so a broken bundle
+  rolls back. A newer
+  `Remmin-web-*.zip` downloads automatically through `download({url, version, checksum})` and
+  `next({id})`, then activates on background/restart; the manual button uses `set({id})` for an
+  immediate reload. Native-only releases offer the APK download in the system browser. CI also
+  publishes `android-native-min` in the release notes: when that minimum is newer than the
+  installed APK, the updater offers the full APK instead of the web bundle. The native
+  `RemminWidget*` classes provide the resizable 3×2–4×6 agenda widget; app.js projects scheduled,
+  non-private occurrences into its persistent snapshot and consumes refresh/new/open actions.
+  Bump `android/native-min-version.txt` for every Java, manifest or native-resource change; leave
+  it unchanged for web-only releases. Requires **node >= 24** locally (Capacitor CLI 9);
   on this machine use the portable node at `C:\tmp\node24\node-v24.24.0-win-x64`.
   Signing: `android/android/app/build.gradle` reads `REMMIN_KEYSTORE_PATH/PASSWORD`,
   `REMMIN_KEY_ALIAS`, `REMMIN_KEY_PASSWORD` from the environment (PKCS12 keystore, alias

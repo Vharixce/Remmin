@@ -4,4 +4,9 @@
     <string name="title_activity_main">Remmin</string>
     <string name="package_name">app.remmin.android</string>
     <string name="custom_url_scheme">app.remmin.android</string>
+    <string name="widget_name">Remmin agenda</string>
+    <string name="widget_description">Upcoming notes and appointments</string>
+    <string name="widget_refresh">Refresh</string>
+    <string name="widget_add">New note</string>
+    <string name="widget_no_notes">No notes today</string>
 </resources>

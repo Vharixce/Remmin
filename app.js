@@ -4,6 +4,8 @@
  * or account is required. GitHub / a server can keep a synced copy.
  */
 
+if (window.remminAndroid && window.remminAndroid.notifyAppReady) window.remminAndroid.notifyAppReady();
+
 /* ---------------- storage: IndexedDB ----------------
  * Small things (settings, folders, alarms…) are kept in memory and are read and written through this layer
  * (synchronously, from memory); every change is written to IndexedDB right after.
@@ -24711,6 +24713,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'Android: the required APK update enables automatic background web updates and adds a resizable agenda widget (3×2 to 4×6) with refresh and note shortcuts',
         'Spoken-title alarms now play the new ringtone before the voice, including screen-off and closed-app alarms in the required Android APK update',
         'Sync now pauses for 1 minute instead of 5 minutes when the file keeps changing back and forth, so automatic syncing resumes sooner',
         'Android: the required APK update lets you choose custom sounds, Android system sounds or spoken titles for alarms while the screen is off or Remmin is closed, and fixes phone text-to-speech cutting off in alarms and Dictate',
@@ -24833,7 +24836,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Update 2.4.7: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Update 2.4.8: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)
@@ -25162,6 +25165,7 @@ RemminStore.ready.then(async () => {
                     const r = await updater.checkForUpdates();
                     if (r.dev) { status.textContent = 'Only in the installed app'; toast('Update checks only work in the installed desktop app'); }
                     else if (r.error) { status.textContent = 'Check failed'; toast(`Update check failed: ${r.error}`); }
+                    else if (r.automatic) { status.textContent = r.scheduled ? I18N.tr('Update scheduled') : I18N.tr('Downloading…'); if (r.scheduled) toast(I18N.tr('Update scheduled')); }
                     else if (r.available) { status.textContent = `Remmin ${r.current} — version ${r.version} available`; showUpdateBadge(r.version); toast(`Remmin ${r.version} is available: use the message at the top left`); }
                     else { status.textContent = `Remmin ${r.current} — up to date`; toast(`Remmin ${r.current} is up to date`); }
                 } catch (err) {
@@ -28615,6 +28619,7 @@ RemminStore.ready.then(async () => {
 
         if (changed) saveAlarms();
         syncNativeAlarms();
+        syncNativeWidget();
     }
 
     /* ---- Android: alarms that also ring while Remmin is closed or the phone is locked ----
@@ -28904,6 +28909,120 @@ RemminStore.ready.then(async () => {
                     if ($('alarmSoundModal').classList.contains('active')) refreshAlarmSoundModal();
                 }
             });
+        } catch (_) {}
+    }
+
+    const nativeWidget = () => (isNativePlatform() && window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.RemminWidget)
+        ? Capacitor.Plugins.RemminWidget : null;
+    const NATIVE_WIDGET_HORIZON_MS = 35 * 86400000;
+    const NATIVE_WIDGET_MAX = 50;
+    let nativeWidgetLastSignature = null;
+    let nativeWidgetPromise = null;
+    let nativeWidgetRequested = false;
+    let nativeWidgetForce = false;
+    let nativeWidgetRetryAt = 0;
+
+    function buildNativeWidgetItems(notes, now) {
+        const items = [];
+        (notes || []).forEach((note) => {
+            if (!note || !note.scheduledAt || note.private) return;
+            const duration = noteDurationMin(note);
+            const title = (String(note.title || '').trim() || I18N.tr('Untitled')).slice(0, 160);
+            const text = htmlToText(note.html || textToHtml(note.content || '')).replace(/\s+/g, ' ').trim().slice(0, 300);
+            const color = /^#[0-9a-f]{6}$/i.test(note.color || '') ? note.color : '#3e3e3e';
+            const textColor = textColorFor(color);
+            const add = (at) => {
+                if (at - now > NATIVE_WIDGET_HORIZON_MS) return;
+                const end = at + (note.memo ? 0 : duration * 60000);
+                if (end <= now) return;
+                items.push({ noteId: note.id, at, durationMin: duration, memo: !!note.memo,
+                    title, text, color, textColor });
+            };
+            const previous = latestOccurrence(note, now);
+            if (previous) add(previous.getTime());
+            let occ = nextOccurrence(note, now);
+            let guard = 0;
+            while (occ && guard++ < NATIVE_WIDGET_MAX) {
+                if (occ.getTime() - now > NATIVE_WIDGET_HORIZON_MS) break;
+                add(occ.getTime());
+                occ = nextOccurrence(note, occ.getTime());
+            }
+        });
+        items.sort((a, b) => a.at - b.at || String(a.noteId).localeCompare(String(b.noteId)));
+        return items.slice(0, NATIVE_WIDGET_MAX);
+    }
+
+    function nativeWidgetSignature() {
+        const parts = [['widget', 1, Math.floor(Date.now() / 300000), I18N.lang || '']];
+        state.notes.forEach((n) => {
+            if (!n.scheduledAt || n.private) return;
+            parts.push([n.id, n.modifiedAt || '', n.title || '', n.scheduledAt, n.durationMin || 60,
+                n.color || '', n.memo ? 1 : 0, n.repeatMode || '', (n.repeatWeekdays || []).join(''),
+                n.repeatEndDate || '', (n.skipDates || []).join(','), (n.content || '').length,
+                (n.html || '').length].join('|'));
+        });
+        return parts.join('\n');
+    }
+
+    function syncNativeWidget(force = false) {
+        const plugin = nativeWidget();
+        if (!plugin || typeof plugin.sync !== 'function') return Promise.resolve(true);
+        nativeWidgetRequested = true;
+        nativeWidgetForce = nativeWidgetForce || force;
+        if (nativeWidgetPromise) return nativeWidgetPromise;
+        let synced = true;
+        nativeWidgetPromise = (async () => {
+            while (nativeWidgetRequested) {
+                nativeWidgetRequested = false;
+                const forceNow = nativeWidgetForce;
+                nativeWidgetForce = false;
+                const signature = nativeWidgetSignature();
+                const retryNow = nativeWidgetRetryAt > 0 && Date.now() >= nativeWidgetRetryAt;
+                if (!forceNow && !retryNow && signature === nativeWidgetLastSignature) continue;
+                nativeWidgetRetryAt = 0;
+                try {
+                    const items = buildNativeWidgetItems(state.notes, Date.now());
+                    await plugin.sync({ items, emptyText: I18N.tr('No notes today'),
+                        refreshLabel: I18N.tr('Refresh'), addLabel: I18N.tr('New note') });
+                    nativeWidgetLastSignature = signature;
+                    synced = true;
+                    if (signature !== nativeWidgetSignature()) nativeWidgetRequested = true;
+                } catch (_) {
+                    nativeWidgetLastSignature = signature;
+                    nativeWidgetRetryAt = Date.now() + 30000;
+                    synced = false;
+                }
+            }
+            return synced;
+        })().finally(() => {
+            nativeWidgetPromise = null;
+            if (nativeWidgetRequested) syncNativeWidget(nativeWidgetForce);
+        });
+        return nativeWidgetPromise;
+    }
+
+    function listenNativeWidgetEvents() {
+        const plugin = nativeWidget();
+        if (!plugin || typeof plugin.addListener !== 'function') return;
+        try {
+            const sub = plugin.addListener('widgetEvent', (ev) => {
+                if (ev && ev.action === 'refresh') syncNativeWidget(true);
+            });
+            if (sub && sub.catch) sub.catch(() => {});
+        } catch (_) {}
+    }
+
+    async function consumeNativeWidgetAction() {
+        const plugin = nativeWidget();
+        if (!plugin || typeof plugin.consumeAction !== 'function') return;
+        try {
+            const ev = await plugin.consumeAction();
+            if (!ev || !ev.action) return;
+            if (ev.action === 'new') { newNote(); return; }
+            if (ev.action === 'open' && ev.noteId && noteById(ev.noteId)) {
+                setTab('note');
+                selectNote(ev.noteId);
+            }
         } catch (_) {}
     }
 
@@ -30362,17 +30481,23 @@ RemminStore.ready.then(async () => {
     document.addEventListener('pointerdown', () => { getAudioContext(); }, { once: true });
 
     listenNativeAlarmEvents();
+    listenNativeWidgetEvents();
     initNativeMedia();
     const alarmsTabBtn = document.querySelector('.settings-tab[data-tab="alarms"]');
     if (alarmsTabBtn) alarmsTabBtn.hidden = !nativeAlarms();
     await initNativeAlarms();
+    await syncNativeWidget(true);
+    await consumeNativeWidgetAction();
     checkAlarms();
     setInterval(checkAlarms, 5000);
 
     window.addEventListener('beforeunload', flushEditor);
     // phones often close a page without beforeunload: save when it goes to the background
-    const saveAll = () => { flushEditor(); storeNotes(true); RemminStore.flush(); syncNativeAlarms(true); };
-    document.addEventListener('visibilitychange', () => { if (document.hidden) saveAll(); else initNativeAlarms(); });
+    const saveAll = () => { flushEditor(); storeNotes(true); RemminStore.flush(); syncNativeAlarms(true); syncNativeWidget(true); };
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) saveAll();
+        else { initNativeAlarms(); syncNativeWidget(); consumeNativeWidgetAction(); }
+    });
     window.addEventListener('pagehide', saveAll);
     window.addEventListener('resize', () => {
         fitCanvas();
@@ -30401,6 +30526,7 @@ RemminStore.ready.then(async () => {
     window.Remmin = { exportData, importData, refreshNowLine,
         dictateWake: { wakeMatch, wakeIntent, dictateOrdinalPick, wakeSupported, WAKE_PHRASES, STOP_PHRASES, pickWakeEngine, wakeSrUnavailable },
         nativeAlarms: { upcomingAlarmRings, buildNativeRings, nativeAlarmSignature, nativeRequestCode },
+        nativeWidget: { buildNativeWidgetItems, nativeWidgetSignature },
         purgeTest: { deleteForever, emptyTrashForever, peek: () => ({
             trash: state.trash.map((t) => t.note.id), notes: state.notes.map((n) => n.id),
             media: Object.keys(state.media), mediaGone: Object.keys(state.mediaGone),

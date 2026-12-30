@@ -1916,5 +1916,6 @@ I18N.add('ja', {
     "Choose alarm sounds": "アラーム音を選択",
     "Choose a custom file, an Android system sound, or a spoken title in Alarm Sound Settings. These choices also work when Remmin is closed or the screen is off. While Remmin is open, each note keeps its own sound settings.": "アラーム音設定で、カスタムファイル、Android システムサウンド、タイトルの読み上げを選択できます。この選択は、Remmin が閉じているときや画面がオフのときも機能します。Remmin を開いている間は、各ノート独自のサウンド設定が保持されます。",
     "Android: the required APK update lets you choose custom sounds, Android system sounds or spoken titles for alarms while the screen is off or Remmin is closed, and fixes phone text-to-speech cutting off in alarms and Dictate": "Android: 必要な APK 更新で、画面オフ時や Remmin の終了時に鳴るアラームに、カスタムサウンド、Android システムサウンド、タイトルの読み上げを選択できるようになり、アラームとディクテーションでスマートフォンのテキスト読み上げが途中で途切れる問題も修正しました",
-    "Sync now pauses for 1 minute instead of 5 minutes when the file keeps changing back and forth, so automatic syncing resumes sooner": "ファイルが行ったり来たり変わり続ける場合の同期の一時停止を5分から1分に短縮し、自動同期がより早く再開するようにしました"
+    "Sync now pauses for 1 minute instead of 5 minutes when the file keeps changing back and forth, so automatic syncing resumes sooner": "ファイルが行ったり来たり変わり続ける場合の同期の一時停止を5分から1分に短縮し、自動同期がより早く再開するようにしました",
+    "Spoken-title alarms now play the new ringtone before the voice, including screen-off and closed-app alarms in the required Android APK update": "タイトルを読み上げるアラームは、音声の前に新しい着信音を再生するようになりました。画面オフ時やアプリ終了時のアラームにも、必須の Android APK 更新で同じ導入音が追加されます"
 });

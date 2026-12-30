@@ -1916,5 +1916,6 @@ I18N.add('zh', {
     "Choose alarm sounds": "选择闹钟声音",
     "Choose a custom file, an Android system sound, or a spoken title in Alarm Sound Settings. These choices also work when Remmin is closed or the screen is off. While Remmin is open, each note keeps its own sound settings.": "在闹钟声音设置中选择自定义文件、Android 系统声音或朗读标题。这些选择在 Remmin 关闭或屏幕关闭时也有效。Remmin 打开时，每篇笔记仍保留自己的声音设置。",
     "Android: the required APK update lets you choose custom sounds, Android system sounds or spoken titles for alarms while the screen is off or Remmin is closed, and fixes phone text-to-speech cutting off in alarms and Dictate": "Android：通过必需的 APK 更新，您可以在息屏或 Remmin 关闭时为闹钟选择自定义声音、Android 系统声音或朗读标题，并修复了手机文字转语音在闹钟和口述中途中断的问题",
-    "Sync now pauses for 1 minute instead of 5 minutes when the file keeps changing back and forth, so automatic syncing resumes sooner": "当文件持续来回变化时，同步暂停时间从5分钟缩短为1分钟，因此自动同步会更快恢复"
+    "Sync now pauses for 1 minute instead of 5 minutes when the file keeps changing back and forth, so automatic syncing resumes sooner": "当文件持续来回变化时，同步暂停时间从5分钟缩短为1分钟，因此自动同步会更快恢复",
+    "Spoken-title alarms now play the new ringtone before the voice, including screen-off and closed-app alarms in the required Android APK update": "朗读标题的闹钟现在会先播放新铃声再播放语音；必需的 Android APK 更新还会为息屏和应用关闭时的闹钟加入相同的前奏"
 });

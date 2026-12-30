@@ -24711,6 +24711,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'Spoken-title alarms now play the new ringtone before the voice, including screen-off and closed-app alarms in the required Android APK update',
         'Sync now pauses for 1 minute instead of 5 minutes when the file keeps changing back and forth, so automatic syncing resumes sooner',
         'Android: the required APK update lets you choose custom sounds, Android system sounds or spoken titles for alarms while the screen is off or Remmin is closed, and fixes phone text-to-speech cutting off in alarms and Dictate',
         'Android: the new launcher icon and native alarm fixes arrive through the required APK update; alarm changes are scheduled before Remmin closes, and enabled vibration now lasts throughout the alarm',
@@ -24832,7 +24833,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Update 2.4.6: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Update 2.4.7: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)
@@ -29434,20 +29435,35 @@ RemminStore.ready.then(async () => {
         return voices.find((v) => v.lang.toLowerCase().startsWith(want) && /natural|online|google/i.test(v.name)) ||
             voices.find((v) => v.lang.toLowerCase().startsWith(want)) || null;
     }
-    // first a short bit of the alarm tune ("bi-bi-bi-bieeep", under 1 s), so it is clear an alarm goes off before the voice starts
-    const ALARM_INTRO = [[1046.5, 0.00, 0.09], [1318.5, 0.14, 0.09], [1568.0, 0.28, 0.09], [2093.0, 0.42, 0.35]];
-    const ALARM_INTRO_MS = 1000; // the voice starts after this (the tune ends at ~0.8 s)
+    const ALARM_INTRO_TIMEOUT_MS = 15000;
     function playAlarmIntro() {
-        const ctx = getAudioContext();
-        if (!ctx) return null;
-        const out = ctx.createGain();
-        out.gain.value = 0.16;
-        out.connect(ctx.destination);
-        const start = ctx.currentTime + 0.05;
-        ALARM_INTRO.forEach(([freq, offset, dur]) => beep(ctx, out, freq, start + offset, dur));
-        return out;
+        let el;
+        try { el = new Audio('sfx/ringtone1.mp3'); } catch (_) { return null; }
+        el.preload = 'auto';
+        let timer = 0;
+        let finish = () => {};
+        const done = new Promise((resolve) => {
+            let settled = false;
+            finish = () => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                el.onended = null;
+                el.onerror = null;
+                try { el.pause(); } catch (_) {}
+                resolve();
+            };
+            el.onended = finish;
+            el.onerror = finish;
+            timer = setTimeout(finish, ALARM_INTRO_TIMEOUT_MS);
+        });
+        try {
+            const playing = el.play();
+            if (playing && playing.catch) playing.catch(finish);
+        } catch (_) { finish(); }
+        return { el, done, finish };
     }
-    // times: how often (0 = until stopped); o.intro: the tune first; o.final: "Final Alarm" before the title;
+    // times: how often (0 = until stopped); o.intro: the ringtone first; o.final: "Final Alarm" before the title;
     // o.onDone: after it stopped, o.onFail: no voice could be played, o.onTimesDone: the wanted number of sayings is reached
     function speakAlarmTitle(note, times = 0, o = {}) {
         stopAlarmSpeech();
@@ -29458,9 +29474,11 @@ RemminStore.ready.then(async () => {
         const run = { stopped: false, el: null, url: '', timer: null, startTimer: null, intro: null, utter: null, browser: false, playing: false, fallback: false, onDone: o.onDone || null };
         alarmSpeech = run;
         if (o.intro) run.intro = playAlarmIntro();
-        const voiceFrom = Date.now() + (run.intro ? ALARM_INTRO_MS : 0);
-        // the first time: after the tune (the OpenAI voice is fetched meanwhile)
-        const begin = (fn) => { const wait = voiceFrom - Date.now(); if (wait > 0) run.timer = setTimeout(fn, wait); else fn(); };
+        const begin = (fn) => {
+            if (run.stopped) return;
+            if (!run.intro) { fn(); return; }
+            run.intro.done.then(() => { if (!run.stopped) fn(); });
+        };
         let said = 0;
         const fail = () => { if (alarmSpeech !== run) return; stopAlarmSpeech(); if (o.onFail) o.onFail(); };
         const next = (sayOnce) => {
@@ -29487,7 +29505,7 @@ RemminStore.ready.then(async () => {
                 if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = lang;
                 run.utter = u;
                 // watchdog: some Android WebViews never fire onend/onerror — without this the
-                // alarm would go quiet after the intro tune; treat the silence like an error
+                // alarm would go quiet after the intro; treat the silence like an error
                 let settled = false;
                 let watchdog = null;
                 const start = () => {
@@ -29575,7 +29593,11 @@ RemminStore.ready.then(async () => {
         }
         if (run.url) revokeSpeechAudioUrl(run.url);
         run.utter = null;
-        if (run.intro) { try { run.intro.gain.value = 0; run.intro.disconnect(); } catch (_) { /* done */ } }
+        if (run.intro) {
+            run.intro.finish();
+            run.intro.el.pause();
+            run.intro.el.removeAttribute('src');
+        }
         if (run.browser && window.speechSynthesis) { try { speechSynthesis.cancel(); } catch (_) {} }
         if (run.onDone) run.onDone();
     }

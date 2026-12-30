@@ -25,7 +25,7 @@ const FILES = [
     'i18n.js', 'import-stream.js', 'index.html', 'lame.min.js',
     'remmin_logo_and_icon.png', 'remmin_logo_and_icon.svg', 'style.css'
 ];
-const DIRS = ['emoji', 'lang', 'vendor/eld', 'vendor/three', 'vendor/tinyld'];
+const DIRS = ['emoji', 'lang', 'sfx', 'vendor/eld', 'vendor/three', 'vendor/tinyld'];
 
 const copy = (from, to) => {
     fs.mkdirSync(path.dirname(to), { recursive: true });

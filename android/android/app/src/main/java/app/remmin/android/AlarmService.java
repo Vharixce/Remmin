@@ -8,6 +8,7 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.content.res.AssetFileDescriptor;
 import android.media.AudioAttributes;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
@@ -38,6 +39,7 @@ public class AlarmService extends Service {
     private static final long SOUND_PHASE_MS = 30 * 1000; // per cycle: 30 s of sound …
     private static final long SILENCE_MS = 30 * 1000;     // … then 30 s of silence, repeating
     private static final int MAX_SNOOZES = 5;
+    private static final long INTRO_TIMEOUT_MS = 15000;
 
     static PowerManager.WakeLock handoff; // wake lock passed on from AlarmReceiver
     private static AlarmRow current;      // the ring that is sounding right now
@@ -48,6 +50,7 @@ public class AlarmService extends Service {
     private final AlarmVibrator alarmVibrator = new AlarmVibrator();
     private PowerManager.WakeLock wakeLock;
     private MediaPlayer player;
+    private MediaPlayer introPlayer;
     private TextToSpeech speech;
     private boolean speechReady;
     private boolean speechStarting;
@@ -244,7 +247,7 @@ public class AlarmService extends Service {
     }
 
     private void startPlayer() {
-        if (!soundPhase) return;
+        if (!soundPhase || introPlayer != null) return;
         stopSound();
         try {
             playUri(AlarmStore.soundUri(this, current != null ? current.sound : ""));
@@ -269,7 +272,40 @@ public class AlarmService extends Service {
     }
 
     private void startSpeech() {
-        if (current == null) return;
+        if (current == null || !soundPhase) return;
+        releaseIntroPlayer();
+        try (AssetFileDescriptor afd = getAssets().openFd("public/sfx/ringtone1.mp3")) {
+            introPlayer = new MediaPlayer();
+            introPlayer.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
+            introPlayer.setAudioAttributes(new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build());
+            introPlayer.setOnCompletionListener(mp -> {
+                releaseIntroPlayer();
+                startSpeechAfterIntro();
+            });
+            introPlayer.setOnErrorListener((mp, what, extra) -> {
+                releaseIntroPlayer();
+                startSpeechAfterIntro();
+                return true;
+            });
+            introPlayer.prepare();
+            introPlayer.start();
+            final MediaPlayer intro = introPlayer;
+            handler.postDelayed(() -> {
+                if (introPlayer != intro) return;
+                releaseIntroPlayer();
+                startSpeechAfterIntro();
+            }, INTRO_TIMEOUT_MS);
+        } catch (Exception e) {
+            releaseIntroPlayer();
+            startSpeechAfterIntro();
+        }
+    }
+
+    private void startSpeechAfterIntro() {
+        if (current == null || !soundPhase || introPlayer != null) return;
         if (speech == null) {
             speechStarting = true;
             final int generation = ++speechGeneration;
@@ -294,7 +330,7 @@ public class AlarmService extends Service {
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build());
                     speech.setSpeechRate(1.0f);
-                    if (soundPhase) speakCurrentTitle();
+                    if (soundPhase && introPlayer == null) speakCurrentTitle();
                 } catch (Exception e) {
                     speechReady = false;
                     startPlayer();
@@ -304,6 +340,16 @@ public class AlarmService extends Service {
         }
         if (speechReady) speakCurrentTitle();
         else if (!speechStarting) startPlayer();
+    }
+
+    private void releaseIntroPlayer() {
+        MediaPlayer p = introPlayer;
+        introPlayer = null;
+        if (p == null) return;
+        try { p.setOnCompletionListener(null); } catch (Exception ignored) {}
+        try { p.setOnErrorListener(null); } catch (Exception ignored) {}
+        try { p.stop(); } catch (Exception ignored) {}
+        try { p.release(); } catch (Exception ignored) {}
     }
 
     private void speakCurrentTitle() {
@@ -325,6 +371,7 @@ public class AlarmService extends Service {
     }
 
     private void stopSound() {
+        releaseIntroPlayer();
         if (player != null) {
             try { player.stop(); } catch (Exception ignored) {}
             try { player.release(); } catch (Exception ignored) {}

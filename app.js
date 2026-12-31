@@ -461,6 +461,10 @@ RemminStore.ready.then(async () => {
     let grid3dLoading = null; // the pending first load of the 3D Grid scripts (see ensureGrid3d)
 //test2
     const $ = (id) => document.getElementById(id);
+    if (window.MutationObserver) {
+        const modalObserver = new window.MutationObserver(() => { if (grid3d && grid3d.wake) grid3d.wake(); });
+        document.querySelectorAll('.modal').forEach((modal) => modalObserver.observe(modal, { attributes: true, attributeFilter: ['class'] }));
+    }
     /* ---- colour theme (Settings → Preferences): the colours are in style.css, :root[data-theme="…"] ----
      * Kept on this device; index.html already sets it before the first paint. Grey is the standard (no data-theme) */
     const THEMES = ['purple', 'red', 'orange', 'yellow', 'green', 'cyan', 'blue', 'magenta', 'grey'];
@@ -4651,8 +4655,8 @@ RemminStore.ready.then(async () => {
             if (after) setTimeout(after, 0);
         });
         function place() {
-            if (bar.hidden) { raf = 0; return; }
-            raf = requestAnimationFrame(place);
+            raf = 0;
+            if (bar.hidden) return;
             const r = anchor && anchor();
             const off = !r || (busy && busy()) || toolbar.offsetParent === null || r.bottom < 0 || r.top > window.innerHeight;
             bar.style.visibility = off ? 'hidden' : '';
@@ -4699,6 +4703,10 @@ RemminStore.ready.then(async () => {
             bar.style.left = `${pick.x - o.left}px`;
             bar.style.top = `${pick.y - o.top}px`;
         }
+        const schedule = () => { if (!bar.hidden && !raf) raf = requestAnimationFrame(place); };
+        ['selectionchange', 'input', 'focusin', 'focusout', 'keyup', 'pointermove', 'pointerdown', 'pointerup'].forEach((type) => document.addEventListener(type, schedule, { passive: true }));
+        document.addEventListener('scroll', schedule, true);
+        window.addEventListener('resize', schedule);
         function renderActs(list) {
             const count = {};
             list.forEach((a) => { count[a.icon || ''] = (count[a.icon || ''] || 0) + 1; });
@@ -4719,9 +4727,10 @@ RemminStore.ready.then(async () => {
                     renderActs(actions);
                 }
                 if (bar.hidden) { bar.hidden = false; bar.style.visibility = 'hidden'; }
-                if (!raf) raf = requestAnimationFrame(place);
+                schedule();
             },
             hide() {
+                if (raf) { cancelAnimationFrame(raf); raf = 0; }
                 if (bar.hidden) return;
                 bar.hidden = true;
                 key = null; anchor = null;
@@ -4738,6 +4747,8 @@ RemminStore.ready.then(async () => {
     document.body.appendChild(caretMark);
     let caretRaf = 0;
     function caretTick() {
+        caretRaf = 0;
+        if (document.hidden) { caretMark.style.display = 'none'; return; }
         const host = document.activeElement;
         const editable = host && host.contentEditable === 'true' ? host : null;
         const editing = document.hasFocus() && editable ? editable : null;
@@ -4765,12 +4776,27 @@ RemminStore.ready.then(async () => {
         } else {
             caretMark.style.display = 'none';
         }
-        if (!editable) { caretRaf = 0; return; } // focus left the text: stop until the next focusin
+    }
+    function caretKick() {
+        if (caretRaf || document.hidden) return;
         caretRaf = requestAnimationFrame(caretTick);
     }
-    function caretKick() { if (!caretRaf) caretRaf = requestAnimationFrame(caretTick); }
+    function caretStop() {
+        if (caretRaf) cancelAnimationFrame(caretRaf);
+        caretRaf = 0;
+        caretMark.style.display = 'none';
+    }
     document.addEventListener('focusin', (e) => { if (e.target && e.target.contentEditable === 'true') caretKick(); });
+    document.addEventListener('focusout', caretKick);
+    document.addEventListener('selectionchange', caretKick);
+    document.addEventListener('input', caretKick);
+    document.addEventListener('keyup', caretKick);
+    document.addEventListener('mouseup', caretKick);
+    document.addEventListener('scroll', caretKick, true);
+    window.addEventListener('resize', caretKick);
     window.addEventListener('focus', caretKick); // (back from another window: the editable still has focus)
+    window.addEventListener('blur', caretStop);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) caretStop(); else caretKick(); });
     // the date and time for a file name: "2026-11-30 14.05.12"
     function fileStamp() {
         const d = new Date();
@@ -17885,7 +17911,9 @@ RemminStore.ready.then(async () => {
         el.addEventListener('play', () => { playBtn.textContent = '⏸'; });
         el.addEventListener('pause', () => { if (!e.rev) playBtn.textContent = '▶'; });
         if (e.kind === 'video') el.addEventListener('click', () => { if (e.tool !== 'crop') playBtn.click(); });
+        let tickRaf = 0;
         const tick = () => {
+            tickRaf = 0;
             if (!e.alive) return;
             let t = el.currentTime;
             if (e.rev) {
@@ -17905,9 +17933,13 @@ RemminStore.ready.then(async () => {
             if (shade) shade.style.opacity = String(1 - f);
             q('.med-now').textContent = medFmt(t);
             q('.med-playhead').style.left = `${t / e.dur * 100}%`;
-            requestAnimationFrame(tick);
+            if (!el.paused || e.rev) tickRaf = requestAnimationFrame(tick);
         };
-        requestAnimationFrame(tick);
+        const wakeTick = () => { if (e.alive && !tickRaf) tickRaf = requestAnimationFrame(tick); };
+        e.wakePreview = wakeTick;
+        ['play', 'pause', 'seeked', 'timeupdate'].forEach((type) => el.addEventListener(type, wakeTick));
+        q('.med-panel').addEventListener('input', wakeTick);
+        wakeTick();
         // the timeline: drag the handles / the selection, click to go to a moment
         const tl = q('.med-timeline');
         const timeAt = (x) => { const r = tl.getBoundingClientRect(); return Math.max(0, Math.min(e.dur, (x - r.left) / r.width * e.dur)); };
@@ -18321,6 +18353,7 @@ RemminStore.ready.then(async () => {
         e.el.muted = true;
         e.rev = r;
         playBtn.textContent = '⏸';
+        if (e.wakePreview) e.wakePreview();
     }
     function medRevPos(e) {
         const r = e.rev;
@@ -18340,6 +18373,7 @@ RemminStore.ready.then(async () => {
         if (r.ac) r.ac.close().catch(() => {});
         e.el.muted = e.vol === 0;
         if (e.q && e.alive) e.q('.med-play').textContent = '▶';
+        if (e.wakePreview) e.wakePreview();
     }
     // the video backwards: short pieces (about 1 s) are played forwards while their pictures are caught,
     // then those pictures go into the recording in the other order, with the sound backwards
@@ -24495,7 +24529,7 @@ RemminStore.ready.then(async () => {
         const REACH = 54;                      // dots show up to this far from a line
         const SPEED = 46;                      // px per second
         const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        let W = 0, H = 0, dpr = 1, lines = [], last = 0, running = 0;
+        let W = 0, H = 0, dpr = 1, lines = [], last = 0, running = 0, lastActivity = 0;
         // 0 = normal (white), 1 = gold: while a private note is open the lines turn gold (fading over)
         let gold = 0;
         const GOLD = [232, 190, 72];
@@ -24524,7 +24558,7 @@ RemminStore.ready.then(async () => {
             return { nodes: [[i, j]], dir: Math.floor(Math.random() * 6), t: 0, age: 0, life: 9 + Math.random() * 10 };
         }
         function resize() {
-            dpr = isMobile() ? 1 : Math.min(2, window.devicePixelRatio || 1);
+            dpr = isMobile() ? 1 : Math.min(1.5, window.devicePixelRatio || 1);
             W = window.innerWidth; H = window.innerHeight;
             canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
             g.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -24572,6 +24606,7 @@ RemminStore.ready.then(async () => {
         // run: which loop this is (one that still waited while Remmin was in the background stops, so there never are two)
         function frame(now, run) {
             if (run !== running) return;
+            if (document.hidden || now - lastActivity > 8000) { running = 0; return; }
             const dt = Math.min(isMobile() ? 0.12 : 0.05, (now - (last || now)) / 1000) * (reduced ? 0.3 : 1);
             last = now;
             gold += ((privateOpen() ? 1 : 0) - gold) * Math.min(1, dt * 3);
@@ -24632,24 +24667,30 @@ RemminStore.ready.then(async () => {
                 g.stroke();
             });
             // a phone: about 15 pictures a second (at full speed this kept its processor busy all the time)
-            if (isMobile()) setTimeout(() => next(run), 55); else next(run);
+            if (isMobile()) setTimeout(() => next(run), 55); else setTimeout(() => next(run), 50);
         }
         const next = (run) => requestAnimationFrame((now) => frame(now, run));
         let runs = 0;
         function start() {
             if (running || document.hidden) return;
-            running = ++runs; last = 0;
+            running = ++runs; last = 0; lastActivity = performance.now();
             next(running);
+        }
+        function activity() {
+            lastActivity = performance.now();
+            if (enabled && !running && !document.hidden) start();
         }
         let enabled = false;
         bgLinesSet = (on) => {
             enabled = !!on;
-            if (enabled) start();
+            if (enabled) { lastActivity = performance.now(); start(); }
             else { running = 0; g.clearRect(0, 0, W, H); }
         };
         resize();
         window.addEventListener('resize', resize);
-        document.addEventListener('visibilitychange', () => { if (document.hidden) running = 0; else if (enabled) start(); });
+        ['pointermove', 'pointerdown', 'keydown', 'wheel', 'focus'].forEach((type) => window.addEventListener(type, activity, { passive: true }));
+        window.addEventListener('blur', () => { running = 0; });
+        document.addEventListener('visibilitychange', () => { if (document.hidden) running = 0; else activity(); });
     })();
 
     /* ---------------- a soft trail behind the mouse ----------------
@@ -24713,6 +24754,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'Desktop: idle CPU usage is drastically reduced by stopping unnecessary background, toolbar, media and 3D rendering; alarms and wake-word timers keep running',
         'Android: the required APK update enables automatic background web updates and adds a resizable agenda widget (3×2 to 4×6) with refresh and note shortcuts',
         'Spoken-title alarms now play the new ringtone before the voice, including screen-off and closed-app alarms in the required Android APK update',
         'Sync now pauses for 1 minute instead of 5 minutes when the file keeps changing back and forth, so automatic syncing resumes sooner',
@@ -24836,7 +24878,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Update 2.4.8: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Update 2.4.9: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)

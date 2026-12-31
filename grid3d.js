@@ -368,7 +368,7 @@
         const setStatus = (text) => { if (status) status.textContent = text; };
         const inactive = {
             activate() { setStatus('The 3D renderer could not be loaded. The 2D Grid is still available.'); },
-            deactivate() {}, flush() {}, resize() {}, undo() {}, redo() {}, resetHistory() {}, syncColor() {},
+            deactivate() {}, flush() {}, resize() {}, wake() {}, undo() {}, redo() {}, resetHistory() {}, syncColor() {},
             downloadPNG() { if (api.toast) api.toast('The 3D renderer is not available'); }
         };
         if (!canvas || !container || !root.THREE) return inactive;
@@ -448,7 +448,21 @@
             saveDeferred = false;
             if (api.changed) api.changed(note);
         }
-        function markRender() { needsRender = true; }
+        function cancelFrame() {
+            if (raf) cancelAnimationFrame(raf);
+            raf = 0;
+            lastFrame = 0;
+        }
+        function requestFrame() {
+            if (!active || raf || document.hidden) return;
+            raf = requestAnimationFrame(frame);
+        }
+        function markRender() {
+            if (!raf) lastFrame = 0;
+            needsRender = true;
+            requestFrame();
+        }
+        function wake() { markRender(); }
 
         function surfaceTexture() {
             if (surfaceNormalMap) return surfaceNormalMap;
@@ -993,13 +1007,16 @@
         }
         function movePlayer(dt) {
             if (cameraMode === 'orbit' || paused) return false;
+            const before = {
+                x: player.x, y: player.y, z: player.z,
+                velocityZ: player.velocityZ, onGround: player.onGround, crouch: player.crouch
+            };
             const size = world.settings.characterSize;
             const flight = cameraMode === 'flight';
             if (!flight) player.crouch = !!(keys.ControlLeft || keys.ControlRight);
             const forward = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0);
             const side = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
-            let moved = false;
-            if (!flight && resolvePlayerPosition()) moved = true;
+            if (!flight) resolvePlayerPosition();
             const speed = (flight ? 10 : (player.crouch ? 2.4 : 4.8)) * Math.max(0.75, size / 1.8);
             if (forward || side) {
                 const length = Math.hypot(forward, side) || 1;
@@ -1007,20 +1024,20 @@
                 const dx = (Math.cos(player.yaw) * f + Math.sin(player.yaw) * s) * speed * dt;
                 const dy = (Math.sin(player.yaw) * f - Math.cos(player.yaw) * s) * speed * dt;
                 const attempt = (nx, ny) => {
-                    if (flight) { player.x = clamp(nx, 0, LIMIT.x); player.y = clamp(ny, 0, LIMIT.y); moved = true; return; }
-                    if (!collides(nx, ny, player.z)) { player.x = nx; player.y = ny; moved = true; return; }
+                    if (flight) { player.x = clamp(nx, 0, LIMIT.x); player.y = clamp(ny, 0, LIMIT.y); return; }
+                    if (!collides(nx, ny, player.z)) { player.x = nx; player.y = ny; return; }
                     const step = groundAt(nx, ny, player.z + 0.45);
-                    if (step > player.z && step - player.z <= 0.45 && !collides(nx, ny, step)) { player.x = nx; player.y = ny; player.z = step; moved = true; }
+                    if (step > player.z && step - player.z <= 0.45 && !collides(nx, ny, step)) { player.x = nx; player.y = ny; player.z = step; }
                 };
                 attempt(player.x + dx, player.y);
                 attempt(player.x, player.y + dy);
             }
             if (flight) {
                 const vertical = (keys.Space ? 1 : 0) - (keys.ControlLeft || keys.ControlRight ? 1 : 0);
-                if (vertical) { player.z = clamp(player.z + vertical * speed * dt, 0, worldHeight(world.settings.shape) + 4); moved = true; }
+                if (vertical) player.z = clamp(player.z + vertical * speed * dt, 0, worldHeight(world.settings.shape) + 4);
                 player.velocityZ = 0;
             } else {
-                if (keys.Space && player.onGround) { player.velocityZ = 7.2 * Math.max(0.8, size / 1.8); player.onGround = false; keys.Space = false; moved = true; }
+                if (keys.Space && player.onGround) { player.velocityZ = 7.2 * Math.max(0.8, size / 1.8); player.onGround = false; keys.Space = false; }
                 const previousZ = player.z, previousOnGround = player.onGround;
                 player.velocityZ -= 18 * dt;
                 const nextZ = previousZ + player.velocityZ * dt;
@@ -1032,8 +1049,9 @@
                     player.velocityZ = 0;
                     player.onGround = previousOnGround;
                 }
-                moved = true;
             }
+            const moved = before.x !== player.x || before.y !== player.y || before.z !== player.z
+                || before.velocityZ !== player.velocityZ || before.onGround !== player.onGround || before.crouch !== player.crouch;
             if (moved) { playerDirty = true; markRender(); }
             return moved;
         }
@@ -1260,6 +1278,7 @@
             cancelPress();
             clearKeys();
             flush();
+            markRender();
         }
         function setPaused(value) {
             if (paused === value) return;
@@ -1272,18 +1291,19 @@
             markRender();
         }
         function frame(time) {
-            if (!active) return;
+            if (!active || document.hidden) { raf = 0; lastFrame = 0; return; }
             syncInputLock();
-            raf = requestAnimationFrame(frame);
             const dt = Math.min(0.05, Math.max(0, (time - (lastFrame || time)) / 1000));
             lastFrame = time;
             if (!canRender()) {
                 if (!renderBlocked) { renderBlocked = true; stopInteraction(); }
+                raf = 0;
                 return;
             }
             renderBlocked = false;
             const moved = movePlayer(dt);
             repeatEdit(time);
+            if (!active) { raf = 0; return; }
             if (needsRender || moved || lightsDirty) {
                 updateCamera();
                 updateLights();
@@ -1291,6 +1311,12 @@
                 needsRender = false;
                 updateStatus(false);
             }
+            raf = 0;
+            if (!active || document.hidden) return;
+            const movement = !paused && cameraMode !== 'orbit' && !!(keys.KeyW || keys.KeyA || keys.KeyS || keys.KeyD || keys.Space || keys.ControlLeft || keys.ControlRight);
+            const airborne = !paused && cameraMode === 'walk' && !player.onGround;
+            const repeating = !paused && !!press && !press.altKey;
+            if (needsRender || lightsDirty || movement || airborne || repeating) requestFrame();
         }
         function activate(nextNote) {
             if (!nextNote || (api.isLocked && api.isLocked(nextNote))) {
@@ -1318,19 +1344,17 @@
             resize();
             updateCamera();
             lastFrame = 0;
-            cancelAnimationFrame(raf);
-            raf = requestAnimationFrame(frame);
+            cancelFrame();
             markRender();
         }
         function deactivate() {
-            if (!active) return;
+            if (!active) { cancelFrame(); return; }
             paused = false;
             stopInteraction();
             active = false;
             leaveFullscreen();
             syncPauseUi();
-            cancelAnimationFrame(raf);
-            raf = 0;
+            cancelFrame();
             if (document.pointerLockElement === canvas && document.exitPointerLock) document.exitPointerLock();
             note = null;
             world = null;
@@ -1383,6 +1407,7 @@
         function keyUp(event) {
             if (!active || paused) return;
             if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ControlLeft', 'ControlRight'].includes(event.code)) keys[event.code] = false;
+            markRender();
             if (!canUse() || typing(event.target) || document.querySelector('.modal.active')) return;
             containKey(event);
         }
@@ -1392,6 +1417,7 @@
         }
         function pointerDown(event) {
             if (!canUse() || typing(event.target) || document.querySelector('.modal.active')) return;
+            markRender();
             if (paused) {
                 if (!pausedCameraChord(event)) { pausedChordUsed = false; return; }
                 pausedChordUsed = true;
@@ -1457,9 +1483,11 @@
             pausedDrag = null;
             try { canvas.releasePointerCapture(event.pointerId); } catch (_) { /* optional */ }
             flush();
+            markRender();
         }
         function pointerMove(event) {
             if (!canUse()) return;
+            markRender();
             if (paused) {
                 if (!pausedCameraChord(event)) { endPausedDrag(event); return; }
                 pausedChordUsed = true;
@@ -1490,6 +1518,7 @@
             updateHover(event);
         }
         function pointerUp(event) {
+            if (active) markRender();
             if (paused) { endPausedDrag(event); return; }
             const current = drag || press;
             if (current && current.id === event.pointerId) {
@@ -1525,6 +1554,26 @@
                 if (!pausedDrag && !pausedCameraChord(event)) pausedChordUsed = false;
             }
         }
+        function handleFocus() {
+            syncInputLock();
+            if (active && !document.hidden) wake();
+        }
+        function handleBlur() {
+            stopInteraction();
+            cancelFrame();
+            syncInputLock();
+        }
+        function handleFocusOut() {
+            syncInputLock();
+            if (active && !document.hidden && (typeof document.hasFocus !== 'function' || document.hasFocus())) wake();
+        }
+        function handleVisibility() {
+            syncInputLock();
+            if (document.hidden) {
+                stopInteraction();
+                cancelFrame();
+            } else if (active) wake();
+        }
 
         canvas.addEventListener('pointerdown', pointerDown);
         canvas.addEventListener('pointermove', pointerMove);
@@ -1532,6 +1581,7 @@
         canvas.addEventListener('pointercancel', pointerUp);
         document.addEventListener('pointerdown', (event) => {
             if (paused && !pausedCameraChord(event)) pausedChordUsed = false;
+            if (active) wake();
         }, true);
         document.addEventListener('pointerup', (event) => { if (paused) endPausedDrag(event); }, true);
         document.addEventListener('pointercancel', (event) => { if (paused) endPausedDrag(event); }, true);
@@ -1547,17 +1597,20 @@
         document.addEventListener('pointerlockchange', () => {
             if (!paused) stopInteraction();
             updateStatus(true);
+            markRender();
         });
         document.addEventListener('fullscreenchange', fullscreenChanged);
         document.addEventListener('pointerlockerror', () => {
             if (!drag || !drag.lockRequest) stopInteraction();
             if (api.toast) api.toast('Pointer lock is unavailable. Hold MB1 or MB2 and drag to look, or use Shift+drag.');
             updateStatus(true);
+            markRender();
         });
-        root.addEventListener('blur', stopInteraction);
-        root.addEventListener('focusin', syncInputLock);
-        root.addEventListener('focusout', syncInputLock);
-        document.addEventListener('visibilitychange', syncInputLock);
+        root.addEventListener('blur', handleBlur);
+        root.addEventListener('focus', handleFocus);
+        root.addEventListener('focusin', handleFocus);
+        root.addEventListener('focusout', handleFocusOut);
+        document.addEventListener('visibilitychange', handleVisibility);
         root.addEventListener('resize', () => { if (active) resize(); });
         if (root.ResizeObserver) new root.ResizeObserver(() => { if (active) resize(); }).observe(container);
 
@@ -1677,7 +1730,7 @@
 
         makeMaterials();
         return {
-            activate, deactivate, flush, resize, undo, redo, syncColor, downloadPNG,
+            activate, deactivate, flush, resize, wake, undo, redo, syncColor, downloadPNG,
             resetHistory() { stopInteraction(); history = []; redoStack = []; },
             get active() { return active; }
         };

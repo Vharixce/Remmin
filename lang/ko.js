@@ -1918,6 +1918,7 @@ I18N.add('ko', {
     "Android: the required APK update lets you choose custom sounds, Android system sounds or spoken titles for alarms while the screen is off or Remmin is closed, and fixes phone text-to-speech cutting off in alarms and Dictate": "Android: 필수 APK 업데이트로 화면이 꺼져 있거나 Remmin이 닫혀 있을 때 울리는 알람에 사용자 지정 소리, Android 시스템 소리 또는 제목 읽기를 선택할 수 있게 되었으며, 알람과 받아쓰기에서 휴대폰 텍스트 음성 변환이 중간에 끊기던 문제도 수정했습니다",
     "Sync now pauses for 1 minute instead of 5 minutes when the file keeps changing back and forth, so automatic syncing resumes sooner": "파일이 계속 왔다 갔다 변경될 때 동기화 일시정지를 5분에서 1분으로 줄여 자동 동기화가 더 일찍 재개됩니다",
     "Spoken-title alarms now play the new ringtone before the voice, including screen-off and closed-app alarms in the required Android APK update": "제목을 읽어 주는 알람은 음성 전에 새 벨소리를 재생합니다. 필수 Android APK 업데이트를 통해 화면이 꺼진 상태와 앱이 닫힌 상태의 알람에도 동일하게 적용됩니다",
+    "Desktop: idle CPU usage is drastically reduced by stopping unnecessary background, toolbar, media and 3D rendering; alarms and wake-word timers keep running": "Desktop: 백그라운드, 도구 모음, 미디어 및 3D의 불필요한 렌더링을 중지하여 유휴 CPU 사용량을 크게 줄였습니다. 알람 및 웨이크 단어 타이머는 계속 실행됩니다",
     "Android: the required APK update enables automatic background web updates and adds a resizable agenda widget (3×2 to 4×6) with refresh and note shortcuts": "Android: 필수 APK 업데이트로 백그라운드 자동 웹 업데이트가 활성화되고, 새로 고침 및 노트 바로 가기가 있는 크기 조절 가능 일정 위젯(3×2~4×6)이 추가됩니다",
     "Update scheduled": "업데이트 예약됨",
     "No notes today": "오늘 노트 없음",

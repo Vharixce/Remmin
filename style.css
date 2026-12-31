@@ -668,9 +668,9 @@ html:not([lang="en"]) :is(.calendar-month, .calendar-day-title)::first-letter { 
 
 /* a note without a title: "Untitled" slowly flashes gold, so you see that it can be filled in
    (the placeholder takes over the colour of the empty box). It stops as soon as you type */
-.title-input:placeholder-shown:not(:disabled) { color: var(--gold); border-bottom-color: currentColor; animation: untitled-flash 2.4s ease-in-out infinite; }
+.title-input:placeholder-shown:not(:disabled) { color: var(--gold); border-bottom-color: currentColor; animation: untitled-flash 2.4s ease-in-out 3; }
 .title-input:placeholder-shown:not(:disabled)::placeholder { color: inherit; opacity: 1; }
-.note-item.active .note-item-title.untitled { color: var(--gold); animation: untitled-flash 2.4s ease-in-out infinite; }
+.note-item.active .note-item-title.untitled { color: var(--gold); animation: untitled-flash 2.4s ease-in-out 3; }
 @keyframes untitled-flash {
     0%, 100% { color: var(--text-dim); text-shadow: 0 0 14px rgba(245, 197, 66, 0); }
     50% { color: var(--gold); text-shadow: 0 0 14px rgba(245, 197, 66, .65); }
@@ -2433,11 +2433,11 @@ body.clock-dragging, body.clock-dragging * { cursor: grabbing !important; user-s
             mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
 }
 .broadcast[hidden] { display: none; }
-.broadcast-track { display: inline-flex; will-change: transform; animation: broadcast-scroll var(--broadcast-time, 20s) linear infinite; }
+.broadcast-track { display: inline-flex; }
 .broadcast-track span { padding-right: 48px; }
-.broadcast:hover .broadcast-track { animation-play-state: paused; }
+.broadcast:hover .broadcast-track, .broadcast:focus .broadcast-track { will-change: transform; animation: broadcast-scroll var(--broadcast-time, 20s) linear infinite; }
 @keyframes broadcast-scroll { from { transform: translateX(0); } to { transform: translateX(-50%); } }
-@media (prefers-reduced-motion: reduce) { .broadcast-track { animation-duration: calc(var(--broadcast-time, 20s) * 3); } }
+@media (prefers-reduced-motion: reduce) { .broadcast-track { animation: none !important; will-change: auto; } }
 @media (max-width: 760px) { .broadcast { min-width: 70px; font-size: 11px; } }
 
 .private-btn { padding-left: 9px; padding-right: 9px; }

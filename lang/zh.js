@@ -1920,6 +1920,7 @@ I18N.add('zh', {
     "Spoken-title alarms now play the new ringtone before the voice, including screen-off and closed-app alarms in the required Android APK update": "朗读标题的闹钟现在会先播放新铃声再播放语音；必需的 Android APK 更新还会为息屏和应用关闭时的闹钟加入相同的前奏",
     "Desktop: idle CPU usage is drastically reduced by stopping unnecessary background, toolbar, media and 3D rendering; alarms and wake-word timers keep running": "Desktop：通过停止后台、工具栏、媒体和 3D 的不必要渲染，大幅降低了空闲 CPU 使用率；闹钟和唤醒词计时器继续运行",
     "Android: the required APK update enables automatic background web updates and adds a resizable agenda widget (3×2 to 4×6) with refresh and note shortcuts": "Android：必需的 APK 更新会启用后台自动 Web 更新，并添加可调整大小的日程小部件（3×2 至 4×6），提供刷新和笔记快捷入口",
+    "Android: adding pictures from the phone now handles blank or incorrect MIME types and HEIC/HEIF photos, converts them to sync-safe images in small chunks, and keeps internal picture copies intact": "Android：从手机添加图片现在可处理空的或错误的 MIME 类型以及 HEIC/HEIF 照片，以小块转换为可同步的图片，并保留内部图片副本",
     "Update scheduled": "更新已排定",
     "No notes today": "今天没有笔记",
     "Refresh": "刷新"

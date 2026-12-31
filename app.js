@@ -3182,10 +3182,16 @@ RemminStore.ready.then(async () => {
         webp: /^image\/webp$/i, png: /^image\/(x-)?png$/i, jpg: /^image\/p?jpe?g$/i,
         gif: /^image\/gif$/i, avif: /^image\/avif$/i, svg: /^image\/svg\+xml$/i
     };
-    const PIC_EXT_RE = /\.(webp|png|jpe?g|jfif|gif|avif|svg|bmp)$/i;
-    const isPicFile = (f) => /^image\//i.test(f.type) || (!f.type && PIC_EXT_RE.test(f.name || ''));
+    const PIC_EXT_RE = /\.(webp|png|jpe?g|jfif|gif|avif|svg|bmp|heic|heif)$/i;
+    const isPicFile = (f) => {
+        if (!f || typeof f === 'string') return false;
+        const type = String(f.type || '').split(';')[0].toLowerCase();
+        if (/^image\//i.test(type)) return true;
+        if (type && type !== 'application/octet-stream' && type !== 'binary/octet-stream') return false;
+        return PIC_EXT_RE.test(f.name || '');
+    };
     function picFileType(f) {
-        if (f.type) return Object.keys(PIC_TYPES).find((k) => PIC_TYPES[k].test(f.type)) || '';
+        if (f.type && !/^(?:application|binary)\/octet-stream$/i.test(f.type)) return Object.keys(PIC_TYPES).find((k) => PIC_TYPES[k].test(f.type)) || '';
         const ext = (PIC_EXT_RE.exec(f.name || '') || ['', ''])[1].toLowerCase();
         return /^(jpe?g|jfif)$/.test(ext) ? 'jpg' : ext;
     }
@@ -3253,8 +3259,8 @@ RemminStore.ready.then(async () => {
         lastDrop = { sig, t: now };
         return isWebDrop(e) ? oneWebPicture(files) : files;
     }
-    async function pictureFileToStorable(file) {
-        if (typeof file === 'string') return file;
+    async function pictureFileToStorable(file, verbatim = false) {
+        if (typeof file === 'string') return verbatim && isSafeImageData(file) ? file : imageDataToStorable(file);
         if (!file || file.size <= BIG_FILE_MB * 1048576) return imageFileToDataUrl(file);
         const bytes = await askBigTarget(file, 'Picture', /gif$/i.test(file.type) ? ' A GIF this big stops moving.' : '');
         if (!bytes) return null;
@@ -4168,6 +4174,10 @@ RemminStore.ready.then(async () => {
      * The items go on the clipboard as JSON (own type), the pictures also as html for other programs. */
     const ITEMS_TYPE = 'application/x-remmin-items';
     const ITEMS_MARK = '[Remmin items]';
+    const PIC_MARK = 'remmin-picture-copy';
+    const CB_MARK = 'remmin-collage-copy';
+    const COPY_MARK = '[Remmin drawing selection]';
+    const GRID_COPY_MARK = '[Remmin grid selection]';
     function cleanClipItem(it) {
         if (!it || typeof it !== 'object' || typeof it.src !== 'string') return null;
         if (it.kind === 'image' && /^data:image\//i.test(it.src.slice(0, 20))) return { kind: 'image', src: it.src };
@@ -4214,10 +4224,18 @@ RemminStore.ready.then(async () => {
         if (doc.body.textContent.replace(/[\s\u00a0⠿▶⏸⏪⏩🔁🔊✕🎤]/g, '').replace(/\d+:\d+/g, '').trim()) return []; // there is text too: the normal paste
         return out.map(cleanClipItem).filter(Boolean);
     }
+    function isOwnClipboard(e) {
+        const dt = e.clipboardData;
+        if (!dt) return false;
+        const plain = dt.getData('text/plain');
+        const html = dt.getData('text/html');
+        return !!dt.getData(ITEMS_TYPE) || plain === ITEMS_MARK || plain === PIC_MARK || plain === CB_MARK ||
+            plain === COPY_MARK || plain === GRID_COPY_MARK || /data-(?:remmin|remindate)-(?:pic|copy)=/i.test(html || '');
+    }
     // paste the items in the text (at the cursor, in order)
-    async function pasteItemsInText(items) {
+    async function pasteItemsInText(items, verbatim = false) {
         for (const it of items) {
-            if (it.kind === 'image') await insertImageFiles([it.src]);
+            if (it.kind === 'image') await insertImageFiles([it.src], undefined, verbatim);
             else if (it.kind === 'video') {
                 const box = insertVideoInText(it.src);
                 if (box) {
@@ -4230,7 +4248,6 @@ RemminStore.ready.then(async () => {
     }
 
     // copy a picture so it can be pasted in Text, Collage or Draw
-    const PIC_MARK = 'remmin-picture-copy';
     const picCopyHtml = (src) => `<img data-remmin-pic="1" src="${src.replace(/"/g, '&quot;')}">`;
     // the picture as a PNG (what Paint, Discord, Word… understand)
     async function pictureToPng(src) {
@@ -4841,7 +4858,7 @@ RemminStore.ready.then(async () => {
                 fn(to.at ? to.at() : undefined);
             };
             const pics = (files, at, label) => {
-                files = files.filter((f) => f.type.startsWith('image/'));
+                files = files.filter(isPicFile);
                 if (files.length) to.pictures(label ? files.map((f) => stampedFile(f, label)) : files, at);
             };
             const vids = (files, at, label) => {
@@ -6084,33 +6101,193 @@ RemminStore.ready.then(async () => {
 
     // Shrink big photos so they fit in browser storage (and sync quickly)
     const IMAGE_MAX_SIDE = 1400;
-    function imageFileToDataUrl(file) {
+    const IMAGE_KEEP_BYTES = 350000;
+    const IMAGE_GIF_KEEP_BYTES = 8e6;
+    const IMAGE_NATIVE_CHUNK = 384 * 1024;
+    const IMAGE_SAFE_MIME_RE = /^image\/(?:png|jpe?g|webp|gif)$/i;
+    const IMAGE_DATA_RE = /^data:(image\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/]+={0,2})$/i;
+    const IMAGE_CANONICAL_DATA_RE = /^data:image\/(?:png|jpe?g|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/i;
+    const nativeImages = () => {
+        const capacitor = window.Capacitor;
+        return capacitor && typeof capacitor.isNativePlatform === 'function' && capacitor.isNativePlatform() && capacitor.Plugins
+            ? capacitor.Plugins.RemminImages || null : null;
+    };
+    let nativeImageQueue = Promise.resolve();
+
+    function imageExtensionMime(name) {
+        const ext = (/\.([a-z0-9]+)$/i.exec(name || '') || [])[1]?.toLowerCase() || '';
+        return ({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', jfif: 'image/jpeg', webp: 'image/webp',
+            gif: 'image/gif', bmp: 'image/bmp', avif: 'image/avif', heic: 'image/heic', heif: 'image/heif', svg: 'image/svg+xml' })[ext] || '';
+    }
+
+    function imageMagicMime(bytes) {
+        if (!bytes || bytes.length < 12) return '';
+        const ascii = (at, n) => String.fromCharCode(...bytes.slice(at, at + n));
+        if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+        if (bytes[0] === 0x89 && ascii(1, 3) === 'PNG') return 'image/png';
+        if (ascii(0, 6) === 'GIF87a' || ascii(0, 6) === 'GIF89a') return 'image/gif';
+        if (ascii(0, 4) === 'RIFF' && ascii(8, 4) === 'WEBP') return 'image/webp';
+        if (ascii(0, 2) === 'BM') return 'image/bmp';
+        if (ascii(4, 4) === 'ftyp') {
+            const brand = ascii(8, 4).toLowerCase();
+            if (brand === 'avif' || brand === 'avis') return 'image/avif';
+            if (['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'hevm', 'hevs', 'heif', 'mif1', 'msf1'].includes(brand)) return 'image/heic';
+        }
+        return '';
+    }
+
+    function imageDataParts(data) {
+        const normalized = typeof data === 'string' ? data.replace(/[\t\n\f\r ]+/g, '') : '';
+        const match = IMAGE_DATA_RE.exec(normalized);
+        if (!match || match[2].length % 4) return null;
+        return { mime: match[1].toLowerCase(), payload: match[2], data: normalized };
+    }
+
+    function isSafeImageData(data) {
+        const parts = imageDataParts(data);
+        return !!parts && parts.data === data && IMAGE_CANONICAL_DATA_RE.test(data);
+    }
+
+    async function sniffImageMime(file) {
+        const declared = String(file && file.type || '').split(';')[0].toLowerCase();
+        let magic = '';
+        try {
+            const head = await file.slice(0, 32).arrayBuffer();
+            magic = imageMagicMime(new Uint8Array(head));
+        } catch (_) {}
+        return magic || (declared && declared !== 'application/octet-stream' && declared !== 'binary/octet-stream' ? declared : '') ||
+            imageExtensionMime(file && file.name) || declared;
+    }
+
+    function imageMimeExtension(mime) {
+        return ({ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif',
+            'image/bmp': 'bmp', 'image/avif': 'avif', 'image/heic': 'heic', 'image/heif': 'heif',
+            'image/svg+xml': 'svg' })[mime] || 'img';
+    }
+
+    async function normalizePickedImages(files) {
+        return Promise.all([...(files || [])].map(async (file) => {
+            if (!file || typeof file === 'string') return file;
+            try {
+                const mime = await sniffImageMime(file);
+                if (!/^image\//i.test(mime)) return file;
+                return new File([file], file.name || `picture.${imageMimeExtension(mime)}`,
+                    { type: mime, lastModified: file.lastModified });
+            } catch (_) { return file; }
+        }));
+    }
+
+    function imageFileToDataUrlBrowser(file, mime) {
         return new Promise((resolve, reject) => {
             const reader = new FileReader();
             reader.onerror = () => reject(reader.error);
             reader.onload = () => {
                 const original = reader.result;
-                if (file.type === 'image/gif' && file.size < 8e6) { resolve(original); return; } // keep the animation
+                if (mime === 'image/gif' && file.size < IMAGE_GIF_KEEP_BYTES) { resolve(original); return; }
                 const img = new Image();
                 img.onerror = () => reject(new Error('not an image'));
                 img.onload = () => {
-                    const scale = Math.min(1, IMAGE_MAX_SIDE / Math.max(img.width, img.height));
-                    if (scale === 1 && file.size < 350000 && /^data:image\/(png|jpe?g|webp)/.test(original)) {
+                    const width = img.naturalWidth || img.width, height = img.naturalHeight || img.height;
+                    const scale = Math.min(1, IMAGE_MAX_SIDE / Math.max(width, height));
+                    if (scale === 1 && file.size < IMAGE_KEEP_BYTES && /^data:image\/(png|jpe?g|webp);base64,/i.test(original)) {
                         resolve(original);
                         return;
                     }
                     const c = document.createElement('canvas');
-                    c.width = Math.max(1, Math.round(img.width * scale));
-                    c.height = Math.max(1, Math.round(img.height * scale));
-                    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+                    c.width = Math.max(1, Math.round(width * scale));
+                    c.height = Math.max(1, Math.round(height * scale));
+                    const g = c.getContext('2d');
+                    if (mime === 'image/jpeg' || mime === 'image/bmp') { g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); }
+                    g.drawImage(img, 0, 0, c.width, c.height);
                     let out = c.toDataURL('image/webp', 0.85);
-                    if (!out.startsWith('data:image/webp')) out = c.toDataURL('image/jpeg', 0.85);
+                    if (!out.startsWith('data:image/webp')) out = c.toDataURL(mime === 'image/png' ? 'image/png' : 'image/jpeg', 0.85);
                     resolve(out);
                 };
                 img.src = original;
             };
             reader.readAsDataURL(file);
         });
+    }
+
+    async function imageFileToDataUrlNative(file, requestedMime) {
+        const plugin = nativeImages();
+        if (!plugin || typeof plugin.convert !== 'function' || typeof plugin.result !== 'function') {
+            throw new Error('native image converter unavailable');
+        }
+        const run = nativeImageQueue.then(async () => {
+            const id = uid();
+            try {
+                let meta = null;
+                for (let offset = 0, index = 0; offset < file.size; offset += IMAGE_NATIVE_CHUNK, index++) {
+                    const data = await blobToBase64(file.slice(offset, Math.min(file.size, offset + IMAGE_NATIVE_CHUNK)));
+                    meta = await plugin.convert({
+                        id, data, mime: requestedMime, name: file.name || 'picture', append: index > 0,
+                        complete: offset + IMAGE_NATIVE_CHUNK >= file.size
+                    });
+                }
+                const mime = String(meta && meta.mime || '').toLowerCase();
+                if (!meta || meta.complete !== true || !IMAGE_SAFE_MIME_RE.test(mime) || mime === 'image/gif' ||
+                    !Number.isSafeInteger(meta.size) || meta.size <= 0) throw new Error('invalid native image result');
+                const parts = [];
+                let offset = 0;
+                for (;;) {
+                    const chunk = await plugin.result({ id, offset });
+                    if (!chunk || typeof chunk.data !== 'string' || !chunk.data ||
+                        !/^[A-Za-z0-9+/]*={0,2}$/.test(chunk.data) || chunk.data.length % 4 ||
+                        typeof chunk.complete !== 'boolean') throw new Error('invalid native image chunk');
+                    const padding = (/=+$/.exec(chunk.data) || [''])[0].length;
+                    const bytes = chunk.data.length / 4 * 3 - padding;
+                    if (!Number.isSafeInteger(chunk.offset) || bytes <= 0 || chunk.offset !== offset + bytes ||
+                        (padding && !chunk.complete)) throw new Error('invalid native image chunk');
+                    parts.push(chunk.data);
+                    offset = chunk.offset;
+                    if (chunk.complete) break;
+                    if (parts.length >= 256 || offset >= meta.size) throw new Error('native image result is too large');
+                }
+                if (offset !== meta.size) throw new Error('incomplete native image result');
+                const data = parts.join('');
+                if (data.length % 4) throw new Error('invalid native image data');
+                return `data:${mime};base64,${data}`;
+            } finally {
+                try { if (typeof plugin.cancel === 'function') await plugin.cancel({ id }); } catch (_) {}
+            }
+        });
+        nativeImageQueue = run.catch(() => {});
+        return run;
+    }
+
+    async function imageFileToDataUrl(file) {
+        if (!file || typeof file.slice !== 'function' || !Number.isFinite(file.size) || !file.size) throw new Error('not an image');
+        const mime = (await sniffImageMime(file)).toLowerCase();
+        if (!mime.startsWith('image/')) throw new Error('not an image');
+        const typed = file.type === mime ? file : new File([file], file.name || 'picture', { type: mime });
+        if (mime === 'image/gif' && file.size < IMAGE_GIF_KEEP_BYTES) return imageFileToDataUrlBrowser(typed, mime);
+        if (nativeImages()) {
+            try { return await imageFileToDataUrlNative(typed, mime); } catch (_) {}
+        }
+        return imageFileToDataUrlBrowser(typed, mime);
+    }
+
+    async function imageDataToStorable(data) {
+        if (typeof data !== 'string') return data;
+        const normalized = data.replace(/[\t\n\f\r ]+/g, '');
+        if (!/^data:image\//i.test(normalized)) return data;
+        const parts = imageDataParts(data);
+        if (!parts) throw new Error('not an image');
+        const { mime, payload } = parts;
+        const canonical = IMAGE_CANONICAL_DATA_RE.test(normalized);
+        const bytes = payload.length * 0.75;
+        if (canonical && mime === 'image/gif' && bytes < IMAGE_GIF_KEEP_BYTES) return normalized;
+        if (canonical && /^image\/(?:png|jpe?g|webp)$/i.test(mime) && bytes < IMAGE_KEEP_BYTES) {
+            try {
+                const img = await loadImg(normalized);
+                const width = img.naturalWidth || img.width, height = img.naturalHeight || img.height;
+                if (width > 0 && height > 0 && Math.max(width, height) <= IMAGE_MAX_SIDE) return normalized;
+            } catch (_) {}
+        }
+        const blob = await dataUrlToBlobAsync(normalized);
+        const file = new File([blob], 'picture', { type: mime });
+        return imageFileToDataUrl(file);
     }
 
     function placeCaretAtPoint(x, y) {
@@ -6261,9 +6438,9 @@ RemminStore.ready.then(async () => {
     }
 
     let insertingImages = false;
-    async function insertImageFiles(files, point) {
+    async function insertImageFiles(files, point, verbatim = false) {
         if (!noteById(state.currentNoteId)) return;
-        const images = [...files].filter((f) => typeof f === 'string' || f.type.startsWith('image/'));
+        const images = [...files].filter((f) => typeof f === 'string' || isPicFile(f));
         if (!images.length || insertingImages) return;
         insertingImages = true; // never handle the same drop / paste twice
         recordText();
@@ -6272,7 +6449,7 @@ RemminStore.ready.then(async () => {
         try {
             for (const file of images) {
                 try {
-                    const picSrc = await pictureFileToStorable(file);
+                    const picSrc = await pictureFileToStorable(file, verbatim);
                     if (!picSrc) continue;
                     const line = pictureLine(picSrc);
                     if (typeof file !== 'string' && file.name) line.querySelector('img').setAttribute('data-name', cleanFileName(file.name));
@@ -6286,7 +6463,7 @@ RemminStore.ready.then(async () => {
                         lastImg = line.querySelector('img');
                     }
                 } catch (err) {
-                    toast(`Could not load image: ${file.name}`);
+                    toast(`Could not load image: ${file.name || 'picture'}`);
                 }
             }
         } finally {
@@ -6386,9 +6563,10 @@ RemminStore.ready.then(async () => {
         if (!dt) return;
         // in Draw / Grid the text is hidden (but may still have the focus): leave the paste to them
         if (state.prefs.mode !== 'text') return;
+        const ownClip = isOwnClipboard(e);
         // pictures, videos and audio copied with Ctrl+C in Text, Collage or Draw
         const clipItems = readClipItems(e);
-        if (clipItems.length) { e.preventDefault(); pasteItemsInText(clipItems); return; }
+        if (clipItems.length) { e.preventDefault(); pasteItemsInText(clipItems, ownClip); return; }
         // a video copied with "Copy video"
         const copiedVid = pastedVideoRef(e);
         if (copiedVid) { e.preventDefault(); insertVideoInText(copiedVid); return; }
@@ -6399,8 +6577,8 @@ RemminStore.ready.then(async () => {
         const pastedVideo = !dt.files.length && pastedText && !/\s/.test(pastedText.trim()) && videoEmbedUrl(pastedText);
         if (pastedVideo) { e.preventDefault(); insertVideoInText(pastedVideo); return; }
         const ownPics = ownPictureCopy(e);
-        if (ownPics.length) { e.preventDefault(); insertImageFiles(ownPics); return; }
-        const files = [...dt.files].filter((f) => f.type.startsWith('image/'));
+        if (ownPics.length) { e.preventDefault(); insertImageFiles(ownPics, undefined, true); return; }
+        const files = [...dt.files].filter(isPicFile);
         const audio = [...dt.files].filter((f) => f.type.startsWith('audio/'));
         if (files.length || audio.length) {
             e.preventDefault();
@@ -6412,16 +6590,14 @@ RemminStore.ready.then(async () => {
         // pictures copied from the Collage or with "Copy picture"
         if ((pastedText === PIC_MARK || pastedText === CB_MARK) && pastedPictureSrcs(html).length) {
             e.preventDefault();
-            insertImageFiles(pastedPictureSrcs(html));
+            insertImageFiles(pastedPictureSrcs(html), undefined, true);
             return;
         }
         // a piece copied from the drawing or the grid: insert it like any other picture
         const own = html && /<img[^>]*data-(?:remmin|remindate)-copy[^>]*src="(data:image\/[^"]+)"/i.exec(html);
         if (own) {
             e.preventDefault();
-            fetch(own[1]).then((r) => r.blob())
-                .then((blob) => insertImageFiles([new File([blob], 'drawing.png', { type: blob.type || 'image/png' })]))
-                .catch(() => toast('Could not paste that picture'));
+            insertImageFiles([own[1]], undefined, true);
             return;
         }
         if (html) {
@@ -6530,7 +6706,7 @@ RemminStore.ready.then(async () => {
             return;
         }
         const all = droppedFiles(e);
-        const files = all.filter((f) => f.type.startsWith('image/'));
+        const files = all.filter(isPicFile);
         const audio = all.filter((f) => f.type.startsWith('audio/'));
         const videos = all.filter(isVideoFile);
         if (!files.length && !audio.length && !videos.length) { if (e.defaultPrevented) hideDropOutline(); return; }
@@ -7739,7 +7915,11 @@ RemminStore.ready.then(async () => {
             inp.multiple = multiple;
             if (capture) inp.setAttribute('capture', capture);
             inp.hidden = true;
-            const done = (files) => { resolve(files); inp.remove(); };
+            const done = async (files) => {
+                try {
+                    resolve(/^image\//i.test(accept || '') ? await normalizePickedImages(files) : files);
+                } catch (_) { resolve(files); } finally { inp.remove(); }
+            };
             inp.addEventListener('change', () => done([...(inp.files || [])]));
             inp.addEventListener('cancel', () => done([]));
             document.body.appendChild(inp);
@@ -7810,7 +7990,7 @@ RemminStore.ready.then(async () => {
         const close = () => { el.classList.remove('active'); gifPicker.onPick = null; gifPicker.onFiles = null; };
         el.querySelector('.gif-upload').addEventListener('click', async () => {
             const onFiles = gifPicker.onFiles;
-            const files = (await pickFiles('image/gif')).filter((f) => f.type.startsWith('image/'));
+            const files = (await pickFiles('image/gif')).filter(isPicFile);
             if (!files.length) return;
             close();
             if (onFiles) onFiles(files);
@@ -8010,9 +8190,11 @@ RemminStore.ready.then(async () => {
         if (!noteById(state.currentNoteId)) return;
         $('imageFile').click();
     });
-    $('imageFile').addEventListener('change', (e) => {
-        if (e.target.files.length) insertImageFiles(e.target.files);
-        e.target.value = '';
+    $('imageFile').addEventListener('change', async (e) => {
+        const input = e.target;
+        const files = await normalizePickedImages(input.files);
+        input.value = '';
+        if (files.length) insertImageFiles(files);
     });
 
     /* ---------------- voice notes ----------------
@@ -13327,7 +13509,6 @@ RemminStore.ready.then(async () => {
     let marquee = null;    // { a, b } while dragging a selection box
     let pickDrag = null;   // while moving the selection
     let drawClipboard = null;
-    const COPY_MARK = '[Remmin drawing selection]';
 
     function cloneItem(s) {
         if (s.image) return { ...s };
@@ -14142,13 +14323,13 @@ RemminStore.ready.then(async () => {
         } else drawCtx.hide();
     }
 
-    async function addDrawImages(files, at) {
+    async function addDrawImages(files, at, verbatim = false) {
         const note = noteById(state.currentNoteId);
         if (!note || !files.length || isPrivateLocked(note)) return;
         let added = null;
         for (const [i, file] of files.entries()) {
             let src;
-            try { src = await pictureFileToStorable(file); } catch (err) { toast('Could not read that picture'); continue; }
+            try { src = await pictureFileToStorable(file, verbatim); } catch (err) { toast('Could not read that picture'); continue; }
             if (!src) continue;
             const img = drawImageEl(src);
             if (!img.complete || !img.naturalWidth) {
@@ -14203,6 +14384,7 @@ RemminStore.ready.then(async () => {
         if (document.querySelector('.modal.active')) return;
         const typing = e.target.closest && e.target.closest('input, textarea, [contenteditable="true"], [contenteditable=""]');
         if (typing && typing.offsetParent !== null) return;
+        const ownClip = isOwnClipboard(e);
         // pictures / videos copied with Ctrl+C in Text or Collage (a copy made in the drawing itself is pasted as is)
         const plainMark = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
         if (!(plainMark === COPY_MARK && drawClipboard)) {
@@ -14212,7 +14394,7 @@ RemminStore.ready.then(async () => {
                 const pics = clipItems.filter((it) => it.kind === 'image').map((it) => it.src);
                 const vids = clipItems.filter((it) => it.kind === 'video').map((it) => it.src);
                 if (clipItems.some((it) => it.kind === 'audio')) toast('Audio can go in Text and Collage (not in a drawing)');
-                (async () => { if (pics.length) await addDrawImages(pics); if (vids.length) await addDrawVideoRefs(vids); })();
+                (async () => { if (pics.length) await addDrawImages(pics, undefined, ownClip); if (vids.length) await addDrawVideoRefs(vids); })();
                 return;
             }
         }
@@ -14220,8 +14402,8 @@ RemminStore.ready.then(async () => {
         if (copiedVid) { e.preventDefault(); addDrawVideoRefs([copiedVid]); return; }
         if (pastedAudio(e)) { e.preventDefault(); toast('Audio can go in Text and Collage (not in a drawing)'); return; }
         const ownPics = ownPictureCopy(e);
-        if (ownPics.length && !isPrivateLocked(noteById(state.currentNoteId))) { e.preventDefault(); addDrawImages(ownPics); return; }
-        const files = [...((e.clipboardData && e.clipboardData.files) || [])].filter((f) => f.type.startsWith('image/'));
+        if (ownPics.length && !isPrivateLocked(noteById(state.currentNoteId))) { e.preventDefault(); addDrawImages(ownPics, undefined, true); return; }
+        const files = [...((e.clipboardData && e.clipboardData.files) || [])].filter(isPicFile);
         if (!files.length) {
             // pieces copied with the select tool (they also carry a picture: use the real lines instead)
             const mark = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
@@ -14233,14 +14415,11 @@ RemminStore.ready.then(async () => {
             // a picture copied from the text part of a note, from the grid, or from a web page
             const html = e.clipboardData ? e.clipboardData.getData('text/html') : '';
             const pics = (mark === PIC_MARK || mark === CB_MARK) ? pastedPictureSrcs(html) : [];
-            if (pics.length && !isPrivateLocked(noteById(state.currentNoteId))) { e.preventDefault(); addDrawImages(pics); return; }
+            if (pics.length && !isPrivateLocked(noteById(state.currentNoteId))) { e.preventDefault(); addDrawImages(pics, undefined, ownClip); return; }
             const m = html && /<img[^>]+src="(data:image\/[^"]+)"/i.exec(html);
             if (m && !isPrivateLocked(noteById(state.currentNoteId))) {
                 e.preventDefault();
-                fetch(m[1].replace(/&quot;/g, '"')).then((r) => r.blob()).then((blob) => {
-                    const type = blob.type || 'image/png';
-                    addDrawImages([new File([blob], `picture.${type.split('/')[1] || 'png'}`, { type })]);
-                }).catch(() => toast('Could not paste that picture'));
+                addDrawImages([m[1].replace(/&quot;/g, '"')], undefined, ownClip);
                 return;
             }
             // pieces copied with the select tool
@@ -14261,7 +14440,7 @@ RemminStore.ready.then(async () => {
     });
     drawContainer.addEventListener('drop', (e) => {
         const all = droppedFiles(e);
-        const files = all.filter((f) => f.type.startsWith('image/'));
+        const files = all.filter(isPicFile);
         const videos = all.filter(isVideoFile);
         if (!files.length && !videos.length) return;
         e.preventDefault();
@@ -14440,9 +14619,10 @@ RemminStore.ready.then(async () => {
     }
 
     $('toolImage').addEventListener('click', () => $('drawImageFile').click());
-    $('drawImageFile').addEventListener('change', (e) => {
-        const files = [...e.target.files].filter((f) => f.type.startsWith('image/'));
-        e.target.value = '';
+    $('drawImageFile').addEventListener('change', async (e) => {
+        const input = e.target;
+        const files = (await normalizePickedImages(input.files)).filter(isPicFile);
+        input.value = '';
         addDrawImages(files);
     });
     $('toolPen').addEventListener('click', () => setTool('pen'));
@@ -18768,11 +18948,11 @@ RemminStore.ready.then(async () => {
         renderProject();
         if (!editing) pjSave();
     }
-    async function pjImagesToMedia(files) {
+    async function pjImagesToMedia(files, verbatim = false) {
         const out = [];
-        for (const file of [...files].filter((f) => typeof f === 'string' || (f.type && f.type.startsWith('image/')))) {
+        for (const file of [...files].filter((f) => typeof f === 'string' || isPicFile(f))) {
             try {
-                const src = await pictureFileToStorable(file);
+                const src = await pictureFileToStorable(file, verbatim);
                 if (src) out.push({ kind: 'image', src, ...(typeof file !== 'string' && file.name ? { name: cleanFileName(file.name) } : {}) });
             } catch (_) { toast(`Could not load image: ${file.name || 'picture'}`); }
         }
@@ -20048,7 +20228,7 @@ RemminStore.ready.then(async () => {
                 }
                 if (files.length) {
                     await pjPasteMedia({
-                        imgs: files.filter((f) => f.type.startsWith('image/')),
+                        imgs: files.filter(isPicFile),
                         auds: files.filter((f) => f.type.startsWith('audio/')),
                         vids: files.filter((f) => f.type.startsWith('video/'))
                     });
@@ -20072,26 +20252,27 @@ RemminStore.ready.then(async () => {
     function pjClipboardMedia(e) {
         const dt = e.clipboardData;
         if (!dt) return null;
+        const ownClip = isOwnClipboard(e);
         const plain = (dt.getData('text/plain') || '').trim();
         // items copied on this board itself keep their own paste (cards, not media)
         if (pjClip && plain && plain === pjClip.plain.trim()) return null;
         const editingCard = pj.editing && pj.editing.kind === 'card' ? pj.editing.id : null;
         if (pjTyping(e) && !editingCard) return null; // typing in a field: leave the paste to that field
         const files = [...(dt.files || [])];
-        const imgs = files.filter((f) => f.type && f.type.startsWith('image/'));
+        const imgs = files.filter(isPicFile);
         const auds = files.filter((f) => f.type && f.type.startsWith('audio/'));
         const vids = files.filter((f) => isVideoFile(f));
         // while editing an item only real files count: everything else must stay a normal text paste
         if (editingCard) return imgs.length || auds.length || vids.length ? { imgs, auds, vids } : null;
         // Remmin's own copies from Text / Collage / Draw / Workspace
         const clipItems = readClipItems(e, true);
-        if (clipItems.length) return { clipItems };
+        if (clipItems.length) return { clipItems, verbatim: ownClip };
         const vid = pastedVideoRef(e);
         if (vid) return { video: vid };
         const aud = pastedAudio(e);
         if (aud) return { audio: aud };
         const ownPics = ownPictureCopy(e);
-        if (ownPics.length) return { pics: ownPics };
+        if (ownPics.length) return { pics: ownPics, verbatim: true };
         if (imgs.length || auds.length || vids.length) return { imgs, auds, vids };
         // a picture copied from a web page in another browser tab: the html holds its address
         const html = dt.getData('text/html');
@@ -20109,15 +20290,15 @@ RemminStore.ready.then(async () => {
     // put the media into the item being edited, into the one selected item, or into a new item
     async function pjPasteMedia(desc) {
         const items = [];
-        (desc.clipItems || []).forEach((it) => {
-            if (it.kind === 'image') items.push({ kind: 'image', src: it.src });
+        for (const it of desc.clipItems || []) {
+            if (it.kind === 'image') items.push(...await pjImagesToMedia([it.src], desc.verbatim));
             else if (it.kind === 'video') items.push({ kind: 'video', src: it.src });
             else items.push({ kind: 'audio', src: audioRef(it.src), name: it.name, duration: it.duration });
-        });
+        }
         if (desc.video) items.push({ kind: 'video', src: desc.video });
         if (desc.audio) items.push({ kind: 'audio', src: audioRef(desc.audio.src), name: desc.audio.name, duration: desc.audio.duration });
-        if (desc.pics) items.push(...await pjImagesToMedia(desc.pics));
-        if (desc.imgs) items.push(...await pjImagesToMedia(desc.imgs));
+        if (desc.pics) items.push(...await pjImagesToMedia(desc.pics, desc.verbatim));
+        if (desc.imgs) items.push(...await pjImagesToMedia(desc.imgs, desc.verbatim));
         if (desc.auds) items.push(...await pjAudioFilesToMedia(desc.auds));
         if (desc.vids) {
             const srcs = await readVideoFiles(desc.vids);
@@ -20227,7 +20408,6 @@ RemminStore.ready.then(async () => {
     const cbEls = new Map();
     let cbClipboard = null;
     let cbSpace = false;
-    const CB_MARK = 'remmin-collage-copy';
 
     const cbById = (id) => cb.items.find((i) => i.id === id) || null;
     const cbActive = () => state.prefs.mode === 'collage' && state.prefs.activeTab !== 'calendar' && !!cb.noteId &&
@@ -21311,12 +21491,12 @@ RemminStore.ready.then(async () => {
             remove: () => { if (voicePlayingChip === chip) stopVoicePlayback(); cb.sel = new Set([it.id]); cbDelete(); }
         });
     }
-    async function cbPasteItems(items) {
+    async function cbPasteItems(items, verbatim = false) {
         const c = cbViewCenter();
         let k = 0;
         const next = () => { const o = (k++) * 36; return { x: c.x + o, y: c.y + o }; };
         for (const it of items) {
-            if (it.kind === 'image') await cbAddImages([it.src], next());
+            if (it.kind === 'image') await cbAddImages([it.src], next(), verbatim);
             else if (it.kind === 'video') {
                 cbAddVideo(it.src, next());
                 if (it.loop) { const last = cb.items[cb.items.length - 1]; if (last && last.type === 'video') { last.loop = true; cbRender(); cbSave(); } }
@@ -21333,18 +21513,18 @@ RemminStore.ready.then(async () => {
         cbRender();
         cbSave();
     }
-    async function cbAddImages(files, at) {
+    async function cbAddImages(files, at, verbatim = false) {
         const note = noteById(cb.noteId);
         if (!note || isPrivateLocked(note)) return;
         // files, or the web address of a picture (a KLIPY GIF that could not be downloaded)
-        const images = [...files].filter((f) => typeof f === 'string' || (f.type && f.type.startsWith('image/')));
+        const images = [...files].filter((f) => typeof f === 'string' || isPicFile(f));
         if (!images.length) return;
         const p = at || cbViewCenter();
         let recorded = false, offset = 0;
         const added = [];
         for (const file of images) {
             try {
-                const src = await pictureFileToStorable(file);
+                const src = await pictureFileToStorable(file, verbatim);
                 if (!src) continue;
                 const img = new Image();
                 img.src = src;
@@ -21356,7 +21536,7 @@ RemminStore.ready.then(async () => {
                 added.push(cbAdd({ type: 'image', x: p.x - w / 2 + offset, y: p.y - h / 2 + offset, w, h, src, ...(name ? { name } : {}) }, false).id);
                 offset += 30;
             } catch (err) {
-                toast(`Could not load image: ${file.name}`);
+                toast(`Could not load image: ${file.name || 'picture'}`);
             }
         }
         if (added.length) { cb.sel = new Set(added); cbRender(); cbSave(); }
@@ -21754,9 +21934,11 @@ RemminStore.ready.then(async () => {
             case 'cbFit': cbFit(); break;
         }
     });
-    $('cbImageFile').addEventListener('change', (e) => {
-        cbAddImages(e.target.files);
-        e.target.value = '';
+    $('cbImageFile').addEventListener('change', async (e) => {
+        const input = e.target;
+        const files = await normalizePickedImages(input.files);
+        input.value = '';
+        cbAddImages(files);
     });
     cbCtx = makeCtxBar($('collageToolbar'), [$('cbGroupColors'), $('cbGroupShape'), $('cbGroupFrame'), $('cbGroupFormat'), $('cbGroupArrange'), $('cbGroupAlign'), $('cbGroupGroup')]);
     $('cbFrameAR').addEventListener('change', () => cbFrameARApply(false));
@@ -22630,7 +22812,7 @@ RemminStore.ready.then(async () => {
     });
     cbBoard.addEventListener('drop', (e) => {
         const all = droppedFiles(e);
-        const files = all.filter((f) => f.type.startsWith('image/'));
+        const files = all.filter(isPicFile);
         const videos = all.filter(isVideoFile);
         const audios = all.filter((f) => f.type.startsWith('audio/'));
         if (!files.length && !videos.length && !audios.length) return;
@@ -22693,10 +22875,11 @@ RemminStore.ready.then(async () => {
     document.addEventListener('paste', (e) => {
         if (!cbActive() || !e.clipboardData) return;
         if (Date.now() - cbMiddleAt < 1500) { e.preventDefault(); return; }
+        const ownClip = isOwnClipboard(e);
         // pictures, videos and audio from Text / Draw (a copy made on the board itself is pasted as board items)
         if (!cb.editing && !cbTypingElsewhere(e) && !(e.clipboardData.getData('text/plain') === CB_MARK && cbClipboard)) {
             const clipItems = readClipItems(e, true);
-            if (clipItems.length) { e.preventDefault(); cbPasteItems(clipItems); return; }
+            if (clipItems.length) { e.preventDefault(); cbPasteItems(clipItems, ownClip); return; }
         }
         const copiedVid = !cb.editing && !cbTypingElsewhere(e) && pastedVideoRef(e);
         if (copiedVid) { e.preventDefault(); cbAddVideo(copiedVid); return; }
@@ -22707,12 +22890,12 @@ RemminStore.ready.then(async () => {
             e.preventDefault();
             // copied on the board itself: paste it like the board does (same size)
             if (ownPics.length === 1 && cbClipboard && cbClipboard.length === 1 && cbClipboard[0].type === 'image' && cbClipboard[0].src === ownPics[0]) cbPaste(cbClipboard);
-            else cbAddImages(ownPics);
+            else cbAddImages(ownPics, undefined, true);
             return;
         }
         const audFiles = !cb.editing ? [...(e.clipboardData.files || [])].filter((f) => f.type.startsWith('audio/')) : [];
         if (audFiles.length) { e.preventDefault(); cbAddAudioFiles(audFiles); return; }
-        const files = [...(e.clipboardData.files || [])].filter((f) => f.type.startsWith('image/'));
+        const files = [...(e.clipboardData.files || [])].filter(isPicFile);
         if (cb.editing) {
             // pictures pasted while typing become pictures on the board; text goes in the note
             if (files.length) { e.preventDefault(); cbAddImages(files); }
@@ -22725,12 +22908,10 @@ RemminStore.ready.then(async () => {
         if (text === CB_MARK && cbClipboard) { cbPaste(cbClipboard); return; }
         const html = e.clipboardData.getData('text/html');
         const pics = pastedPictureSrcs(html);
-        if (pics.length > 1 || (pics.length && text === PIC_MARK)) { cbAddImages(pics); return; }
+        if (pics.length > 1 || (pics.length && text === PIC_MARK)) { cbAddImages(pics, undefined, ownClip); return; }
         const m = html && /<img[^>]+src="(data:image\/[^"]+)"/i.exec(html);
         if (m) {
-            fetch(m[1].replace(/&quot;/g, '"')).then((r) => r.blob())
-                .then((blob) => cbAddImages([new File([blob], 'pasted', { type: blob.type || 'image/png' })]))
-                .catch(() => toast('Could not paste that picture'));
+            cbAddImages([m[1].replace(/&quot;/g, '"')], undefined, ownClip);
             return;
         }
         const vid = text && !/\s/.test(text.trim()) && videoEmbedUrl(text);
@@ -23697,7 +23878,6 @@ RemminStore.ready.then(async () => {
     }
     let gridCopyMode = false; // the next move leaves the originals where they are (a copy)
     let gridClipboard = null; // { key, cells: [[id, colour]] }
-    const GRID_COPY_MARK = '[Remmin grid selection]';
     const cellCenter = (c) => {
         let x = 0, y = 0;
         c.pts.forEach(([px, py]) => { x += px; y += py; });
@@ -24754,6 +24934,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'Android: adding pictures from the phone now handles blank or incorrect MIME types and HEIC/HEIF photos, converts them to sync-safe images in small chunks, and keeps internal picture copies intact',
         'Desktop: idle CPU usage is drastically reduced by stopping unnecessary background, toolbar, media and 3D rendering; alarms and wake-word timers keep running',
         'Android: the required APK update enables automatic background web updates and adds a resizable agenda widget (3×2 to 4×6) with refresh and note shortcuts',
         'Spoken-title alarms now play the new ringtone before the voice, including screen-off and closed-app alarms in the required Android APK update',
@@ -24878,7 +25059,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Update 2.4.9: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Update 2.5.0: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)

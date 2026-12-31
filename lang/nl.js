@@ -1951,6 +1951,7 @@ I18N.add('nl', {
     "Spoken-title alarms now play the new ringtone before the voice, including screen-off and closed-app alarms in the required Android APK update": "Alarmen met een voorgelezen titel spelen nu eerst de nieuwe ringtone en daarna de stem, ook bij een uitgeschakeld scherm en een gesloten app in de vereiste Android APK-update",
     "Desktop: idle CPU usage is drastically reduced by stopping unnecessary background, toolbar, media and 3D rendering; alarms and wake-word timers keep running": "Desktop: het CPU-gebruik in rust is sterk vermindert door onnodige achtergrond-, werkbalk-, media- en 3D-weergave te stoppen; alarmen en wake-word-timers blijven werken",
     "Android: the required APK update enables automatic background web updates and adds a resizable agenda widget (3×2 to 4×6) with refresh and note shortcuts": "Android: de vereiste APK-update schakelt automatische webupdates op de achtergrond in en voegt een schaalbare agenda-widget toe (3×2 tot 4×6) met vernieuwen- en notitieknoppen",
+    "Android: adding pictures from the phone now handles blank or incorrect MIME types and HEIC/HEIF photos, converts them to sync-safe images in small chunks, and keeps internal picture copies intact": "Android: afbeeldingen toevoegen vanaf de telefoon verwerkt nu lege of onjuiste MIME-types en HEIC/HEIF-foto’s, zet ze in kleine stukjes om naar sync-veilige afbeeldingen en behoudt interne afbeeldingskopieën",
     "Update scheduled": "Update gepland",
     "No notes today": "Vandaag geen notities",
     "Refresh": "Vernieuwen"

@@ -1920,6 +1920,7 @@ I18N.add('ja', {
     "Spoken-title alarms now play the new ringtone before the voice, including screen-off and closed-app alarms in the required Android APK update": "タイトルを読み上げるアラームは、音声の前に新しい着信音を再生するようになりました。画面オフ時やアプリ終了時のアラームにも、必須の Android APK 更新で同じ導入音が追加されます",
     "Desktop: idle CPU usage is drastically reduced by stopping unnecessary background, toolbar, media and 3D rendering; alarms and wake-word timers keep running": "Desktop: バックグラウンド、ツールバー、メディア、3D の不要な描画を停止して、アイドル時の CPU 使用率を大幅に削減しました。アラームとウェイクワードのタイマーは引き続き動作します",
     "Android: the required APK update enables automatic background web updates and adds a resizable agenda widget (3×2 to 4×6) with refresh and note shortcuts": "Android: 必須の APK 更新で、バックグラウンドでの Web の自動更新が有効になり、更新およびノートのショートカットを備えたサイズ変更可能な予定ウィジェット（3×2〜4×6）が追加されます",
+    "Android: adding pictures from the phone now handles blank or incorrect MIME types and HEIC/HEIF photos, converts them to sync-safe images in small chunks, and keeps internal picture copies intact": "Android: スマートフォンからの画像追加で、空または誤った MIME タイプと HEIC/HEIF 写真に対応し、小さなチャンクで同期可能な画像に変換し、内部の画像コピーを保持するようになりました",
     "Update scheduled": "更新を予約しました",
     "No notes today": "今日のノートはありません",
     "Refresh": "更新"

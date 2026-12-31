@@ -12,6 +12,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(RemminAlarmsPlugin.class);
         registerPlugin(RemminMediaPlugin.class);
         registerPlugin(RemminLinksPlugin.class);
+        registerPlugin(RemminImagesPlugin.class);
         registerPlugin(RemminWidgetPlugin.class);
         RemminWidgetPlugin.handleIntent(getIntent());
         super.onCreate(savedInstanceState);

@@ -659,7 +659,11 @@ RemminStore.ready.then(async () => {
         await take(STORAGE.notes, 'Notes…', (list) => { addOldNotes(list); storeNotes(true); }, first);
         await take(STORAGE.trash, 'Trash…', (list) => {
             const live = new Set(state.notes.map((n) => n.id));
-            const mine = (Array.isArray(list) ? list : []).filter((t) => t && t.note && t.note.id).map((t) => { migrateNoteMedia(t.note); return picsOut(t); });
+            const mine = (Array.isArray(list) ? list : []).filter((t) => t && t.note && t.note.id).map((t) => {
+                migrateNoteMedia(t.note);
+                t.note.title = cleanMarkedTitle(t.note, t.note.title);
+                return picsOut(t);
+            });
             state.trash = mergeTrash(state.trash, mine, state.trashGone, live);
             storeTrash();
         });
@@ -24982,8 +24986,9 @@ RemminStore.ready.then(async () => {
     // a very short summary of the latest patch; "XXX" in the broadcast text is replaced with it
     // newest first: the first line is the latest patch (shown in the broadcast), the rest is shown in its popup
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
-    const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
+    const APP_BUILD = '2027-01-01.1';
     const PATCH_HISTORY = [
+        'Title markers now refresh native alarms immediately, old trash imports are cleaned, and older app versions no longer fight the cleaned titles during sync',
         'Memo and Private markers are now separate icons before note titles instead of prefixes stored in titles; existing titles are cleaned and the Private lock is yellow-orange',
         'The broadcast now scrolls continuously and pauses at the current position while hovered or focused',
         'The alarm mute indicator now keeps its dot centered above a two-line, centered label',
@@ -25113,7 +25118,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Update 2.5.4: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Update 2.5.5: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)
@@ -29265,12 +29270,12 @@ RemminStore.ready.then(async () => {
         state.notes.forEach((n) => {
             if (!n.scheduledAt) return;
             if (!n.alarmEnabled && !n.emailEnabled) {
-                parts.push(['reminder', n.id, n.title, n.scheduledAt, n.repeatMode || '',
+                parts.push(['reminder', n.id, markTitle(n, String(n.title || '').trim() || 'Untitled'), n.scheduledAt, n.repeatMode || '',
                     (n.repeatWeekdays || []).join(''), n.repeatEndDate || '', (n.skipDates || []).join(',')].join('|'));
                 return;
             }
             if (!n.alarmEnabled) return;
-            parts.push([n.id, n.title, n.scheduledAt, n.alarmEarlyMin || 0, n.alarmSnoozeMinutes || 10,
+            parts.push([n.id, markTitle(n, String(n.title || '').trim() || 'Untitled'), n.scheduledAt, n.alarmEarlyMin || 0, n.alarmSnoozeMinutes || 10,
                 n.repeatMode || '', (n.repeatWeekdays || []).join(''), n.repeatEndDate || '',
                 (n.skipDates || []).join(','), nativeSoundHash(effectiveAlarmSound(n))].join('|'));
         });

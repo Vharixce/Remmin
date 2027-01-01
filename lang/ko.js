@@ -1931,5 +1931,6 @@ I18N.add('ko', {
     "The alarm mute indicator now keeps its dot centered above a two-line, centered label": "알람 음소거 점이 항상 두 줄로 가운데 정렬된 레이블 위에 중앙 배치되도록 변경되었습니다",
     "The broadcast now scrolls continuously and pauses at the current position while hovered or focused": "브로드캐스트가 계속 스크롤되며 호버하거나 포커스하면 현재 위치에서 일시 정지됩니다",
     "Phone media notifications now support seeking, elapsed/total time and previous/next; alarm dismissal syncs between devices, a top-bar dot mutes alarms per device, and scheduled notes without alarm or email now notify on Android and Windows": "휴폰 미디어 알림에서 탐색, 경과/전체 시간 및 이전/다음을 지원합니다. 알람 해제는 기기 간에 동기화되고, 상단 막대의 점으로 기기별 알람을 음소거할 수 있으며, 알람이나 이메일이 없는 예정 노트도 이제 Android와 Windows에서 알림을 보냅니다",
-    "Memo and Private markers are now separate icons before note titles instead of prefixes stored in titles; existing titles are cleaned and the Private lock is yellow-orange": "메모 및 비공개 표시가 제목에 저장되는 접두사 대신 노트 제목 앞의 별도 아이콘으로 바뀝니다. 기존 제목도 정리되며 비공개 자물쇠는 노란색-주황색으로 표시됩니다"
+    "Memo and Private markers are now separate icons before note titles instead of prefixes stored in titles; existing titles are cleaned and the Private lock is yellow-orange": "메모 및 비공개 표시가 제목에 저장되는 접두사 대신 노트 제목 앞의 별도 아이콘으로 바뀝니다. 기존 제목도 정리되며 비공개 자물쇠는 노란색-주황색으로 표시됩니다",
+    "Title markers now refresh native alarms immediately, old trash imports are cleaned, and older app versions no longer fight the cleaned titles during sync": "제목 표시가 네이티브 알람에도 즉시 반영되고, 이전 휴지통 가져오기 항목도 정리됩니다. 이전 앱 버전이 동기화 중 정리된 제목과 충돌하는 문제도 해결되었습니다"
 });

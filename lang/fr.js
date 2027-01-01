@@ -1923,5 +1923,8 @@ I18N.add('fr', {
     "Android: adding pictures from the phone now handles blank or incorrect MIME types and HEIC/HEIF photos, converts them to sync-safe images in small chunks, and keeps internal picture copies intact": "Android : l’ajout d’images depuis le téléphone gère désormais les types MIME vides ou incorrects et les photos HEIC/HEIF, les convertit en images compatibles avec la synchronisation par petits blocs et préserve les copies internes",
     "Update scheduled": "Mise à jour planifiée",
     "No notes today": "Aucune note aujourd’hui",
-    "Refresh": "Actualiser"
+    "Refresh": "Actualiser",
+    "Alarms Unmuted": "Alarmes avec son",
+    "Alarms Muted": "Alarmes coupées",
+    "Phone media notifications now support seeking, elapsed/total time and previous/next; alarm dismissal syncs between devices, a top-bar dot mutes alarms per device, and scheduled notes without alarm or email now notify on Android and Windows": "Les notifications média du téléphone permettent maintenant de se déplacer dans le média, d’afficher le temps écoulé/total et de passer au précédent/suivant ; la fermeture des alarmes se synchronise entre les appareils, un point dans la barre supérieure coupe les alarmes par appareil, et les notes planifiées sans alarme ni e-mail notifient désormais sous Android et Windows"
 });

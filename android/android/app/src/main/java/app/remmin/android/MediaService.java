@@ -14,6 +14,7 @@ import android.media.session.PlaybackState;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
+import java.util.Locale;
 
 /**
  * Keeps whatever plays in the Remmin WebView sounding while the screen is off. A foreground
@@ -28,6 +29,8 @@ public class MediaService extends Service {
     public static final String ACTION_PLAY = "app.remmin.android.MEDIA_PLAY";
     public static final String ACTION_PAUSE = "app.remmin.android.MEDIA_PAUSE";
     public static final String ACTION_STOP = "app.remmin.android.MEDIA_STOP";
+    public static final String ACTION_PREVIOUS = "app.remmin.android.MEDIA_PREVIOUS";
+    public static final String ACTION_NEXT = "app.remmin.android.MEDIA_NEXT";
     static final int NOTIFICATION_ID = 1002;
     static final String CHANNEL_ID = "remmin_media";
 
@@ -40,6 +43,7 @@ public class MediaService extends Service {
     private String title = "Remmin";
     private long durationMs = 0;
     private long positionMs = 0;
+    private boolean canSkip = false;
     private boolean foreground = false;
 
     @Override
@@ -54,6 +58,9 @@ public class MediaService extends Service {
             @Override public void onPlay() { RemminMediaPlugin.notifyMediaEvent("play"); }
             @Override public void onPause() { RemminMediaPlugin.notifyMediaEvent("pause"); }
             @Override public void onStop() { RemminMediaPlugin.notifyMediaEvent("stop"); }
+            @Override public void onSeekTo(long pos) { RemminMediaPlugin.notifyMediaEvent("seek", pos); }
+            @Override public void onSkipToPrevious() { RemminMediaPlugin.notifyMediaEvent("previous"); }
+            @Override public void onSkipToNext() { RemminMediaPlugin.notifyMediaEvent("next"); }
         });
         session.setActive(true);
     }
@@ -64,6 +71,8 @@ public class MediaService extends Service {
         if (ACTION_PLAY.equals(action)) { RemminMediaPlugin.notifyMediaEvent("play"); return START_NOT_STICKY; }
         if (ACTION_PAUSE.equals(action)) { RemminMediaPlugin.notifyMediaEvent("pause"); return START_NOT_STICKY; }
         if (ACTION_STOP.equals(action)) { RemminMediaPlugin.notifyMediaEvent("stop"); return START_NOT_STICKY; }
+        if (ACTION_PREVIOUS.equals(action)) { RemminMediaPlugin.notifyMediaEvent("previous"); return START_NOT_STICKY; }
+        if (ACTION_NEXT.equals(action)) { RemminMediaPlugin.notifyMediaEvent("next"); return START_NOT_STICKY; }
         if (ACTION_STATE.equals(action)) {
             String s = intent.getStringExtra("state");
             state = s != null ? s : "stopped";
@@ -71,6 +80,7 @@ public class MediaService extends Service {
             title = t != null && !t.trim().isEmpty() ? t : "Remmin";
             durationMs = intent.getLongExtra("durationMs", 0);
             positionMs = intent.getLongExtra("positionMs", 0);
+            canSkip = intent.getBooleanExtra("canSkip", false);
             applyState();
         }
         return START_NOT_STICKY;
@@ -95,9 +105,12 @@ public class MediaService extends Service {
         try {
             int pbState = playing ? PlaybackState.STATE_PLAYING
                 : stopped ? PlaybackState.STATE_STOPPED : PlaybackState.STATE_PAUSED;
+            long actions = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
+                | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_STOP;
+            if (durationMs > 0) actions |= PlaybackState.ACTION_SEEK_TO;
+            if (canSkip) actions |= PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_SKIP_TO_NEXT;
             session.setPlaybackState(new PlaybackState.Builder()
-                .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
-                    | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_STOP)
+                .setActions(actions)
                 .setState(pbState, positionMs, playing ? 1.0f : 0.0f)
                 .build());
             session.setMetadata(new MediaMetadata.Builder()
@@ -135,27 +148,52 @@ public class MediaService extends Service {
             new Intent(this, MediaService.class).setAction(playing ? ACTION_PAUSE : ACTION_PLAY), flags);
         PendingIntent stop = PendingIntent.getService(this, 2,
             new Intent(this, MediaService.class).setAction(ACTION_STOP), flags);
+        PendingIntent previous = PendingIntent.getService(this, 3,
+            new Intent(this, MediaService.class).setAction(ACTION_PREVIOUS), flags);
+        PendingIntent next = PendingIntent.getService(this, 4,
+            new Intent(this, MediaService.class).setAction(ACTION_NEXT), flags);
         Notification.Action playPauseAction = new Notification.Action.Builder(
             playing ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play,
             playing ? "Pause" : "Play", playPause).build();
         Notification.Action stopAction = new Notification.Action.Builder(
             android.R.drawable.ic_menu_close_clear_cancel, "Stop", stop).build();
-        return new Notification.Builder(this, CHANNEL_ID)
+        Notification.Action previousAction = new Notification.Action.Builder(
+            android.R.drawable.ic_media_previous, "Previous", previous).build();
+        Notification.Action nextAction = new Notification.Action.Builder(
+            android.R.drawable.ic_media_next, "Next", next).build();
+        Notification.Builder builder = new Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
-            .setContentText("Remmin")
+            .setContentText(positionText())
             .setContentIntent(openApp)
             .setDeleteIntent(stop) // swiping the notification away stops the sound
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
-            .setOngoing(playing)
-            .addAction(playPauseAction)
-            .addAction(stopAction)
-            .setStyle(new Notification.MediaStyle()
-                .setMediaSession(session.getSessionToken())
-                .setShowActionsInCompactView(0, 1))
-            .build();
+            .setOngoing(playing);
+        if (canSkip) builder.addAction(previousAction);
+        builder.addAction(playPauseAction);
+        if (canSkip) builder.addAction(nextAction);
+        builder.addAction(stopAction);
+        Notification.MediaStyle style = new Notification.MediaStyle()
+            .setMediaSession(session.getSessionToken());
+        if (canSkip) style.setShowActionsInCompactView(0, 1, 2);
+        else style.setShowActionsInCompactView(0, 1);
+        return builder.setStyle(style).build();
+    }
+
+    private String positionText() {
+        return durationMs > 0 ? clockTime(positionMs) + " / " + clockTime(durationMs) : clockTime(positionMs);
+    }
+
+    private static String clockTime(long ms) {
+        long seconds = Math.max(0, ms) / 1000;
+        long hours = seconds / 3600;
+        long minutes = seconds % 3600 / 60;
+        long rest = seconds % 60;
+        return hours > 0
+            ? String.format(Locale.US, "%d:%02d:%02d", hours, minutes, rest)
+            : String.format(Locale.US, "%d:%02d", minutes, rest);
     }
 
     private void createChannel() {

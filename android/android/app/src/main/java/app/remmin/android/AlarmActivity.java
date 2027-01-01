@@ -15,11 +15,13 @@ import java.util.Date;
 
 /** Full-screen alarm over the lock screen: time, title, Stop and Snooze. */
 public class AlarmActivity extends Activity {
+    private static AlarmActivity current;
     private AlarmRow row;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        current = this;
         if (Build.VERSION.SDK_INT >= 27) {
             setShowWhenLocked(true);
             setTurnScreenOn(true);
@@ -92,6 +94,17 @@ public class AlarmActivity extends Activity {
         root.addView(buttons);
 
         setContentView(root);
+    }
+
+    static void dismissCurrent() {
+        AlarmActivity activity = current;
+        if (activity != null) activity.runOnUiThread(() -> activity.finish());
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (current == this) current = null;
+        super.onDestroy();
     }
 
     private void act(String action) {

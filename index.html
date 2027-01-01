@@ -145,8 +145,9 @@
                     </div>
                 </div>
                 <div class="topbar-actions">
-                    <button class="icon-btn login-btn" id="loginBtn" type="button" title="Log in" aria-label="Log in">
-                        <span class="login-btn-icon" aria-hidden="true">🔑</span><span class="login-btn-label" id="loginBtnLabel">Log in</span>
+                    <button class="icon-btn alarm-mute-btn" id="alarmMuteBtn" type="button" title="Alarms Unmuted" aria-label="Alarms Unmuted" aria-pressed="false">
+                        <span class="alarm-mute-dot" aria-hidden="true"></span>
+                        <span class="alarm-mute-label" id="alarmMuteLabel">Alarms Unmuted</span>
                     </button>
                     <button class="icon-btn" id="toggleSidebarMain" title="Settings">&#9776;</button>
                 </div>
@@ -1340,7 +1341,7 @@
                 <div class="settings-sub" data-i18n-html>The broadcast text scrolls along the top of the site, between Calendar and Settings. Write <b>XXX</b> where the summary of the latest patch should go. Leave it empty to hide it. It is synced to your other devices.</div>
                 <div class="plan-row">
                     <label for="broadcastInput">Broadcast text</label>
-                    <input type="text" id="broadcastInput" maxlength="300" autocomplete="off" placeholder="Broadcast: Update 2.5.0: XXX">
+                    <input type="text" id="broadcastInput" maxlength="300" autocomplete="off" placeholder="Broadcast: Update 2.5.1: XXX">
                 </div>
                 <div class="modal-actions"><button class="btn btn-primary" id="broadcastSave" type="button">Save</button></div>
             </div>

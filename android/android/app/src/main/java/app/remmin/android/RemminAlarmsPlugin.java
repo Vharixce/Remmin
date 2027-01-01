@@ -1,5 +1,6 @@
 package app.remmin.android;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlarmManager;
 import android.app.NotificationManager;
@@ -23,6 +24,7 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
@@ -38,7 +40,9 @@ import java.util.Set;
  * is not in front. getState() hands back what the phone handled meanwhile, so the app does
  * not ring the same alarm twice.
  */
-@CapacitorPlugin(name = "RemminAlarms")
+@CapacitorPlugin(name = "RemminAlarms", permissions = {
+    @Permission(strings = { Manifest.permission.POST_NOTIFICATIONS }, alias = "notifications")
+})
 public class RemminAlarmsPlugin extends Plugin {
     private static volatile boolean appInForeground = false;
     private static RemminAlarmsPlugin instance;
@@ -89,6 +93,13 @@ public class RemminAlarmsPlugin extends Plugin {
         Context ctx = getContext();
         Boolean vibrate = call.getBoolean("vibrate");
         AlarmStore.setVibrateEnabled(ctx, vibrate == null || vibrate); // default on
+        boolean muted = Boolean.TRUE.equals(call.getBoolean("muted"));
+        if (AlarmStore.mutedEnabled(ctx) != muted) {
+            AlarmStore.setMutedEnabled(ctx, muted);
+            try {
+                ctx.startService(new Intent(ctx, AlarmService.class).setAction(AlarmService.ACTION_MUTE));
+            } catch (Exception ignored) {}
+        }
         List<AlarmRow> rows = new ArrayList<>();
         Set<Integer> used = new HashSet<>();
         JSArray rings = call.getArray("rings");
@@ -130,10 +141,38 @@ public class RemminAlarmsPlugin extends Plugin {
         ret.put("due", due);
         JSArray ringing = new JSArray();
         AlarmRow current = AlarmService.currentRow();
-        if (current != null) ringing.put(current.noteId);
+        if (current != null) ringing.put(current.toJson());
         ret.put("ringing", ringing);
         ret.put("status", statusObject(ctx));
         call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void remind(PluginCall call) {
+        String noteId = call.getString("noteId", "");
+        String title = call.getString("title", "Scheduled note");
+        Long value = call.getLong("dueTime", 0L);
+        long dueTime = value != null ? value : 0L;
+        AlarmRow row = new AlarmRow(AlarmScheduler.requestCodeFor(noteId, dueTime, "reminder"),
+            noteId, title, dueTime, dueTime, 0, 0, "reminder", "");
+        AlarmService.postReminder(getContext(), row);
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void dismiss(PluginCall call) {
+        String noteId = call.getString("noteId", "");
+        long dueTime = call.getLong("dueTime", 0L);
+        Intent intent = new Intent(getContext(), AlarmService.class)
+            .setAction(AlarmService.ACTION_DISMISS)
+            .putExtra("noteId", noteId)
+            .putExtra("dueTime", dueTime);
+        try {
+            getContext().startService(intent);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Could not dismiss the alarm");
+        }
     }
 
     @PluginMethod

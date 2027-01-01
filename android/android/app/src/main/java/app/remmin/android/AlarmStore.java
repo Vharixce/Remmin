@@ -18,6 +18,7 @@ public class AlarmStore {
     private static final String KEY_RINGS = "rings";
     private static final String KEY_HANDLED = "handled";
     private static final String KEY_VIBRATE = "vibrate";
+    private static final String KEY_MUTED = "muted";
 
     private static SharedPreferences prefs(Context ctx) {
         return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -30,6 +31,14 @@ public class AlarmStore {
 
     public static synchronized void setVibrateEnabled(Context ctx, boolean on) {
         prefs(ctx).edit().putBoolean(KEY_VIBRATE, on).apply();
+    }
+
+    public static synchronized boolean mutedEnabled(Context ctx) {
+        return prefs(ctx).getBoolean(KEY_MUTED, false);
+    }
+
+    public static synchronized void setMutedEnabled(Context ctx, boolean on) {
+        prefs(ctx).edit().putBoolean(KEY_MUTED, on).apply();
     }
 
     public static File soundFile(Context ctx, String id) {
@@ -111,12 +120,17 @@ public class AlarmStore {
     }
 
     public static synchronized void addHandled(Context ctx, String noteId, long dueTime, String title) {
+        addHandled(ctx, noteId, dueTime, title, "");
+    }
+
+    public static synchronized void addHandled(Context ctx, String noteId, long dueTime, String title, String kind) {
         try {
             JSONArray arr = new JSONArray(prefs(ctx).getString(KEY_HANDLED, "[]"));
             JSONObject o = new JSONObject();
             o.put("noteId", noteId);
             o.put("dueTime", dueTime);
             o.put("title", title);
+            o.put("kind", kind);
             o.put("at", System.currentTimeMillis());
             arr.put(o);
             while (arr.length() > 50) arr.remove(0);

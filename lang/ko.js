@@ -1923,5 +1923,8 @@ I18N.add('ko', {
     "Android: adding pictures from the phone now handles blank or incorrect MIME types and HEIC/HEIF photos, converts them to sync-safe images in small chunks, and keeps internal picture copies intact": "Android: 휴대폰에서 사진을 추가할 때 비어 있거나 잘못된 MIME 유형과 HEIC/HEIF 사진을 처리하고, 작은 청크로 동기화 가능한 이미지로 변환하며 내부 사진 복사본을 유지합니다",
     "Update scheduled": "업데이트 예약됨",
     "No notes today": "오늘 노트 없음",
-    "Refresh": "새로 고침"
+    "Refresh": "새로 고침",
+    "Alarms Unmuted": "알람 소리 켜짐",
+    "Alarms Muted": "알람 음소거",
+    "Phone media notifications now support seeking, elapsed/total time and previous/next; alarm dismissal syncs between devices, a top-bar dot mutes alarms per device, and scheduled notes without alarm or email now notify on Android and Windows": "휴폰 미디어 알림에서 탐색, 경과/전체 시간 및 이전/다음을 지원합니다. 알람 해제는 기기 간에 동기화되고, 상단 막대의 점으로 기기별 알람을 음소거할 수 있으며, 알람이나 이메일이 없는 예정 노트도 이제 Android와 Windows에서 알림을 보냅니다"
 });

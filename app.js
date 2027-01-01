@@ -333,6 +333,8 @@ RemminStore.ready.then(async () => {
         folders: 'remmin.folders.v1',
         prefs: 'remmin.prefs.v1',
         alarms: 'remmin.alarms.v1',
+        alarmDismissals: 'remmin.alarmDismissals.v1',
+        reminders: 'remmin.reminders.v1',
         deleted: 'remmin.deleted.v1',
         trash: 'remmin.trash.v1',
         trashGone: 'remmin.trashGone.v1',
@@ -428,9 +430,12 @@ RemminStore.ready.then(async () => {
             openAtLogin: true, // desktop app: start Remmin automatically when Windows starts (default on: always loaded, so alarms keep firing after a reboot)
             bgLines: true, // the moving lines and dots on the background (Settings, Preferences; on unless turned off)
             alarmVibrate: true, // every alarm also vibrates (Settings, Alarms — can be turned off)
+            alarmMuted: false,
             calendarScaleToFit: true // "Scale to fit" in the day timelines: on unless turned off (the button top left); per device, NOT synced
         },
         alarms: {},
+        alarmDismissals: {},
+        reminders: {},
         // Deleted note/folder ids with the time they were deleted, so a sync
         // knows an item was removed instead of "missing on this device".
         deleted: { notes: {}, folders: {} },
@@ -542,6 +547,8 @@ RemminStore.ready.then(async () => {
         state.folders = readJSON(STORAGE.folders, []);
         state.prefs = Object.assign(state.prefs, readJSON(STORAGE.prefs, {}));
         state.alarms = readJSON(STORAGE.alarms, {});
+        state.alarmDismissals = validAlarmDismissals(readJSON(STORAGE.alarmDismissals, {}));
+        state.reminders = readJSON(STORAGE.reminders, {});
 
         if (!Array.isArray(state.folders)) state.folders = [];
         if (!Array.isArray(state.prefs.expandedFolders)) state.prefs.expandedFolders = [];
@@ -549,6 +556,7 @@ RemminStore.ready.then(async () => {
             state.prefs.drawMode = DRAW_MODES.includes(state.prefs.mode) ? state.prefs.mode : 'draw';
         }
         if (!state.alarms || typeof state.alarms !== 'object') state.alarms = {};
+        if (!state.reminders || typeof state.reminders !== 'object' || Array.isArray(state.reminders)) state.reminders = {};
         state.deleted = normalizeDeleted(readJSON(STORAGE.deleted, null));
         state.updatedAt = readJSON(STORAGE.updatedAt, null);
         state.trashGone = readJSON(STORAGE.trashGone, {});
@@ -1500,6 +1508,8 @@ RemminStore.ready.then(async () => {
         afters.forEach((fn) => { try { fn(); } catch (err) { console.warn('Could not refresh after a setting', err); } });
     }
     const saveAlarms = () => writeJSON(STORAGE.alarms, state.alarms);
+    const saveAlarmDismissals = () => writeJSON(STORAGE.alarmDismissals, state.alarmDismissals);
+    const saveReminders = () => writeJSON(STORAGE.reminders, state.reminders);
 
     /* ---------------- hulpfuncties ---------------- */
 
@@ -8739,6 +8749,7 @@ RemminStore.ready.then(async () => {
      */
     const MINI_KEY = 'remmin-mini-player'; // where the last window was and how wide (this device only)
     const minis = []; // { box, media, kind, src, name }
+    let mediaEl = null;        // the element that is playing (or played last)
     let miniActive = null; // the window whose options are shown
     const miniBounds = () => ({ min: Math.max(64, window.innerWidth / 20), max: Math.max(120, window.innerWidth) });
     function miniSaved() {
@@ -8847,6 +8858,7 @@ RemminStore.ready.then(async () => {
             m.media.pause();
             m.media.removeAttribute('src');
             try { m.media.load(); } catch (_) { /* ignore */ } // (really stops it: without this a video that was still loading could start anyway)
+            if (mediaEl === m.media) { mediaEl = null; reportMedia('stopped', m.media); }
         }
         miniSave(m);
         m.box.remove();
@@ -9516,7 +9528,7 @@ RemminStore.ready.then(async () => {
             const f = body.querySelector('iframe');
             if (f) { f.removeAttribute('loading'); f.setAttribute('allow', `${f.getAttribute('allow')}; autoplay`); }
         }
-        const m = { box, media, kind, src, ref, name: opts.name || '', html: !!opts.html, nav, navAt: Math.max(0, navAt),
+        const m = { box, media, kind, src, ref, name: opts.name || '', html: !!opts.html, nav, navAt: Math.max(0, navAt), navCount: navList.length,
             file: opts.file || (kind === 'text' ? { src, name: opts.name || 'Text' } : null),
             // a text file: which file in which Workspace (changes are saved in it)
             noteId: opts.noteId || (r && typeof r.noteId === 'string' ? r.noteId : '') || '',
@@ -24637,6 +24649,7 @@ RemminStore.ready.then(async () => {
         // what was made with I18N.tr instead of on the page
         renderBroadcast();
         renderMeeting();
+        updateAlarmMuteUI();
         updatePickedTheme();
     });
     $('themeOptions').innerHTML = THEMES.map((t) => `<button type="button" class="theme-option" role="radio" data-set-theme="${t}"><span class="theme-dot" style="background:${THEME_DOTS[t]}"></span><span>${t[0].toUpperCase()}${t.slice(1)}</span></button>`).join('');
@@ -24934,6 +24947,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'Phone media notifications now support seeking, elapsed/total time and previous/next; alarm dismissal syncs between devices, a top-bar dot mutes alarms per device, and scheduled notes without alarm or email now notify on Android and Windows',
         'Android: adding pictures from the phone now handles blank or incorrect MIME types and HEIC/HEIF photos, converts them to sync-safe images in small chunks, and keeps internal picture copies intact',
         'Desktop: idle CPU usage is drastically reduced by stopping unnecessary background, toolbar, media and 3D rendering; alarms and wake-word timers keep running',
         'Android: the required APK update enables automatic background web updates and adds a resizable agenda widget (3×2 to 4×6) with refresh and note shortcuts',
@@ -25059,7 +25073,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Update 2.5.0: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Update 2.5.1: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)
@@ -27389,6 +27403,31 @@ RemminStore.ready.then(async () => {
     });
 
     document.querySelectorAll('.settings-tab').forEach((b) => b.addEventListener('click', () => showSettingsTab(b.dataset.tab)));
+    function updateAlarmMuteUI() {
+        const button = $('alarmMuteBtn');
+        if (!button) return;
+        const muted = state.prefs.alarmMuted === true;
+        const text = I18N.tr(muted ? 'Alarms Muted' : 'Alarms Unmuted');
+        button.classList.toggle('muted', muted);
+        button.setAttribute('aria-pressed', String(muted));
+        button.title = text;
+        button.setAttribute('aria-label', text);
+        $('alarmMuteLabel').textContent = text;
+    }
+    const alarmMuteBtn = $('alarmMuteBtn');
+    if (alarmMuteBtn) alarmMuteBtn.addEventListener('click', () => {
+        state.prefs.alarmMuted = !state.prefs.alarmMuted;
+        savePrefs();
+        updateAlarmMuteUI();
+        if (state.prefs.alarmMuted) stopAlarmSound();
+        else {
+            const entry = Object.entries(state.alarms).find(([, r]) => r && r.ringing && r.nextAt > Date.now());
+            const note = entry && noteById(entry[0]);
+            if (note) playAlarmSound(note, { cycle: true, final: (entry[1].snoozes || 0) >= ALARM_MAX_SNOOZES });
+        }
+        syncNativeAlarms(true);
+    });
+    updateAlarmMuteUI();
     const alarmVibrateBox = $('alarmVibrate');
     if (alarmVibrateBox) alarmVibrateBox.addEventListener('change', () => {
         state.prefs.alarmVibrate = alarmVibrateBox.checked;
@@ -27636,13 +27675,14 @@ RemminStore.ready.then(async () => {
         return sameList(a.notes, b.notes) && sameList(a.folders, b.folders)
             && sameData(a.deleted, b.deleted) && sameData(a.privatePass || null, b.privatePass || null)
             && sameData(a.settings || null, b.settings || null)
+            && sameData(a.alarmDismissals || {}, b.alarmDismissals || {})
             && sameList((a.trash || []).map((t) => [t.note.id, t.deletedAt]), (b.trash || []).map((t) => [t.note.id, t.deletedAt]))
             && sameData(a.trashGone || {}, b.trashGone || {})
             && mediaSig(a.media) === mediaSig(b.media);
     }
     // what a sync sends, as one text (to see later whether anything changed here since that sync); a changed note has a new date
     const syncSig = (s) => JSON.stringify([s.notes.map((n) => [n.id, noteKey(n)]), s.folders, s.deleted, s.privatePass || null, s.settings || null,
-        (s.trash || []).map((t) => [t.note.id, t.deletedAt]), s.trashGone || {}, mediaSig(s.media)]);
+        s.alarmDismissals || {}, (s.trash || []).map((t) => [t.note.id, t.deletedAt]), s.trashGone || {}, mediaSig(s.media)]);
 
     /* This device's data as it is right now. No deep copy (that took a while with big drawings): merging never
      * changes these objects. (An edit made while a push is on its way can end up in that push: no harm, it is
@@ -27656,11 +27696,28 @@ RemminStore.ready.then(async () => {
             deleted: state.deleted,
             privatePass: privatePass || null,
             settings: syncedSettings(),
+            alarmDismissals: state.alarmDismissals,
             trash: [...state.trash],
             trashGone: state.trashGone,
             updatedAt: state.updatedAt,
             media: pickMedia({ ...state.mediaGone, ...state.media }, state.notes, state.trash)
         };
+    }
+
+    const alarmDismissalKey = (noteId, dueTime) => `${noteId}|${dueTime}`;
+    const alarmDismissal = (noteId, dueTime) => state.alarmDismissals[alarmDismissalKey(noteId, dueTime)];
+    function validAlarmDismissals(value) {
+        const out = {};
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return out;
+        const cutoff = Date.now() - 180 * 86400000;
+        Object.entries(value).forEach(([key, item]) => {
+            if (!item || typeof item !== 'object') return;
+            const noteId = typeof item.noteId === 'string' && item.noteId ? item.noteId : key;
+            const dueTime = Number(item.dueTime), at = Date.parse(item.at);
+            if (!noteId || !Number.isFinite(dueTime) || dueTime <= 0 || !Number.isFinite(at) || at < cutoff) return;
+            out[alarmDismissalKey(noteId, dueTime)] = { noteId, dueTime, at: new Date(at).toISOString() };
+        });
+        return out;
     }
 
     function normalizeSnapshot(data) {
@@ -27679,6 +27736,7 @@ RemminStore.ready.then(async () => {
             deleted: normalizeDeleted(Array.isArray(data) ? null : data.deleted),
             privatePass: Array.isArray(data) ? null : validPass(data.privatePass),
             settings: Array.isArray(data) ? null : validSettings(data.settings),
+            alarmDismissals: validAlarmDismissals(Array.isArray(data) ? null : data.alarmDismissals),
             trash: Array.isArray(data) || !Array.isArray(data.trash) ? [] : data.trash
                 .filter((t) => t && t.note && typeof t.note.id === 'string' && typeof t.deletedAt === 'string')
                 .map((t) => { migrateNote(t.note); return { note: picsOut(t.note), deletedAt: t.deletedAt }; }),
@@ -27691,6 +27749,14 @@ RemminStore.ready.then(async () => {
 
     const timeOf = (iso) => Date.parse(iso) || 0;
     const laterIso = (a, b) => (timeOf(a) >= timeOf(b) ? a : b) || a || b || null;
+
+    function mergeAlarmDismissals(local, remote) {
+        const out = validAlarmDismissals(local);
+        Object.entries(validAlarmDismissals(remote)).forEach(([id, item]) => {
+            if (!out[id] || timeOf(item.at) >= timeOf(out[id].at)) out[id] = item;
+        });
+        return out;
+    }
 
     function mergeSnapshots(local, remote) {
         const deleted = { notes: {}, folders: {} };
@@ -27735,6 +27801,7 @@ RemminStore.ready.then(async () => {
 
         // the settings (preferences, API keys, …): per setting the newest change wins; with no dates, the ones in remmin.json
         const settings = mergeSettings(local.settings || null, remote.settings || null);
+        const alarmDismissals = mergeAlarmDismissals(local.alarmDismissals, remote.alarmDismissals);
 
         // the trash: everything from both sides, minus what was restored or deleted forever
         const trashGoneAll = mergeGone(local.trashGone, remote.trashGone);
@@ -27745,7 +27812,7 @@ RemminStore.ready.then(async () => {
         Object.entries(local.media || {}).forEach(([k, v]) => { if (!allMedia[k] || v.length < allMedia[k].length) allMedia[k] = v; });
         const media = pickMedia(allMedia, notes, trash, [...(state.prefs.alarmSounds || []), ...((settings && settings.alarmSounds) || [])]);
 
-        return { notes, folders, deleted, privatePass: pass, settings, trash, trashGone: trashGoneAll, updatedAt: laterIso(local.updatedAt, remote.updatedAt), media };
+        return { notes, folders, deleted, privatePass: pass, settings, alarmDismissals, trash, trashGone: trashGoneAll, updatedAt: laterIso(local.updatedAt, remote.updatedAt), media };
     }
 
     // Put a merged snapshot into the app without counting it as a new local change
@@ -27772,6 +27839,8 @@ RemminStore.ready.then(async () => {
         state.deleted = snap.deleted;
         state.updatedAt = snap.updatedAt;
         if (snap.settings) applySettings(snap.settings); // (only the settings that differ)
+        state.alarmDismissals = validAlarmDismissals(snap.alarmDismissals);
+        saveAlarmDismissals();
         if (snap.privatePass && stableStringify(snap.privatePass) !== stableStringify(privatePass)) {
             privatePass = snap.privatePass;
             writeJSON(STORAGE.privatePass, privatePass);
@@ -27798,6 +27867,8 @@ RemminStore.ready.then(async () => {
             if (pointerHeld) pendingEditorRender = true; else renderEditor();
         }
         if (state.prefs.activeTab === 'calendar') renderCalendar();
+        applyAlarmDismissals();
+        syncNativeAlarms(true);
     }
     let pointerHeld = false, pendingEditorRender = false;
     document.addEventListener('pointerdown', () => { pointerHeld = true; }, true);
@@ -27954,6 +28025,7 @@ RemminStore.ready.then(async () => {
             deleted: snap.deleted,
             ...(snap.privatePass ? { privatePass: snap.privatePass } : {}),
             ...(snap.settings ? { settings: snap.settings } : {}),
+            alarmDismissals: snap.alarmDismissals || {},
             trash: snap.trash || [],
             trashGone: snap.trashGone || {}
         });
@@ -28057,6 +28129,7 @@ RemminStore.ready.then(async () => {
             deleted: snap.deleted,
             ...(snap.privatePass ? { privatePass: snap.privatePass } : {}),
             ...(snap.settings ? { settings: snap.settings } : {}),
+            alarmDismissals: snap.alarmDismissals || {},
             trash: snap.trash || [],
             trashGone: snap.trashGone || {},
             appBuild: APP_BUILD
@@ -28162,6 +28235,7 @@ RemminStore.ready.then(async () => {
                     folders: snap.folders, notes: snap.notes, deleted: snap.deleted,
                     ...(snap.privatePass ? { privatePass: snap.privatePass } : {}),
                     ...(snap.settings ? { settings: snap.settings } : {}),
+                    alarmDismissals: snap.alarmDismissals || {},
                     trash: snap.trash || [], trashGone: snap.trashGone || {}, appBuild: APP_BUILD
                 };
                 const blob = await fullJsonBlob(payload, snap.media);
@@ -28225,6 +28299,7 @@ RemminStore.ready.then(async () => {
                     folders: snap.folders, notes: snap.notes, deleted: snap.deleted,
                     ...(snap.privatePass ? { privatePass: snap.privatePass } : {}),
                     ...(snap.settings ? { settings: snap.settings } : {}),
+                    alarmDismissals: snap.alarmDismissals || {},
                     trash: snap.trash || [],
                     trashGone: snap.trashGone || {},
                     appBuild: APP_BUILD
@@ -28363,14 +28438,16 @@ RemminStore.ready.then(async () => {
     // With auto-sync on, also fetch regularly and when you come back to the tab
     let lastAutoPull = 0;
     function autoPull() {
-        if (!autoProviders().length || document.hidden) return;
-        if (Date.now() - lastAutoPull < 30000) return;
+        const ringing = nativeRinging.size > 0 || Object.values(state.alarms).some((r) => r && r.ringing);
+        const providers = ringing ? configuredProviders() : autoProviders();
+        if (!providers.length || (document.hidden && !ringing)) return;
+        if (Date.now() - lastAutoPull < (ringing ? 5000 : 30000)) return;
         lastAutoPull = Date.now();
-        syncAll(autoProviders(), { silent: true, flush: true });
+        syncAll(providers, { silent: true, flush: true });
     }
     window.addEventListener('focus', autoPull);
     document.addEventListener('visibilitychange', autoPull);
-    setInterval(autoPull, 120000);
+    setInterval(autoPull, 5000);
 
     /* Sync Settings: choose GitHub Sync or Server Sync */
     function showSyncChooser() {
@@ -28549,6 +28626,7 @@ RemminStore.ready.then(async () => {
             deleted: state.deleted,
             ...(privatePass ? { privatePass } : {}),
             ...(syncedSettings() ? { settings: syncedSettings() } : {}),
+            alarmDismissals: state.alarmDismissals,
             trash: state.trash,
             trashGone: state.trashGone
         };
@@ -28616,6 +28694,10 @@ RemminStore.ready.then(async () => {
         if (!noteById(state.currentNoteId)) state.currentNoteId = sortedNotes(state.notes)[0]?.id || null;
         state.currentFolderId = noteById(state.currentNoteId)?.folderId || null;
         state.prefs.expandedFolders = ['__none', ...state.folders.map((f) => f.id)];
+        state.alarmDismissals = choice === 'alt' ? validAlarmDismissals(snap.alarmDismissals)
+            : mergeAlarmDismissals(state.alarmDismissals, snap.alarmDismissals);
+        saveAlarmDismissals();
+        applyAlarmDismissals();
         saveFolders();
         saveNotes();
         savePrefs();
@@ -28774,10 +28856,123 @@ RemminStore.ready.then(async () => {
         syncNativeAlarms(true);
     }
 
+    function alarmNotificationTag(noteId, dueTime) {
+        return `remmin-alarm-${noteId}-${dueTime}`;
+    }
+
+    function closeAlarmToast(noteId, dueTime) {
+        const host = $('toastHost');
+        if (!host) return;
+        const key = `alarm-${noteId}-${dueTime}`;
+        host.querySelectorAll('.toast').forEach((el) => { if (el.dataset.key === key) el.remove(); });
+    }
+
+    function dismissNativeAlarm(noteId, dueTime) {
+        const plugin = nativeAlarms();
+        if (!plugin || typeof plugin.dismiss !== 'function') return;
+        try {
+            const p = plugin.dismiss({ noteId, dueTime });
+            if (p && p.catch) p.catch(() => {});
+        } catch (_) {}
+    }
+
+    function applyAlarmDismissals() {
+        let changed = false, stop = false;
+        Object.values(state.alarmDismissals).forEach((dismissal) => {
+            const id = dismissal.noteId;
+            closeAlarmToast(id, dismissal.dueTime);
+            closeNotification(alarmNotificationTag(id, dismissal.dueTime));
+            const r = state.alarms[id];
+            const active = r && r.dueTime === dismissal.dueTime && (r.ringing || r.nextAt !== null);
+            const ringing = nativeRinging.has(id) && nativeRinging.get(id) === dismissal.dueTime;
+            if (!active && !ringing) return;
+            if (active) {
+                r.nextAt = null;
+                delete r.ringing;
+                changed = true;
+                if (alarmCycleNote && String(alarmCycleNote.id) === id) stop = true;
+            }
+            if (ringing) nativeRinging.delete(id);
+            dismissNativeAlarm(id, dismissal.dueTime);
+        });
+        if (stop) stopAlarmSound();
+        if (changed) saveAlarms();
+    }
+
+    function dismissAlarm(note, dueTime) {
+        state.alarmDismissals = validAlarmDismissals(state.alarmDismissals);
+        state.alarmDismissals[alarmDismissalKey(note.id, dueTime)] = { noteId: String(note.id), dueTime, at: new Date().toISOString() };
+        saveAlarmDismissals();
+        const r = state.alarms[note.id];
+        const current = r && r.dueTime === dueTime;
+        if (current) {
+            r.nextAt = null;
+            delete r.ringing;
+            saveAlarms();
+            if (alarmCycleNote && String(alarmCycleNote.id) === String(note.id)) stopAlarmSound();
+        }
+        closeAlarmToast(note.id, dueTime);
+        closeNotification(alarmNotificationTag(note.id, dueTime));
+        if (nativeRinging.get(note.id) === dueTime) nativeRinging.delete(note.id);
+        dismissNativeAlarm(note.id, dueTime);
+        markChanged();
+        syncAll(configuredProviders(), { silent: true });
+        syncNativeAlarms(true);
+    }
+
+    function showReminder(note, dueTime) {
+        const title = note.title.trim() || 'Untitled';
+        const body = note.private ? 'Private note' : (note.content.trim().slice(0, 120) || 'Scheduled note');
+        const plugin = nativeAlarms();
+        if (plugin && typeof plugin.remind === 'function') {
+            try {
+                const p = plugin.remind({ noteId: note.id, title: note.private ? 'Private note' : title, dueTime });
+                if (p && p.catch) p.catch(() => {});
+            } catch (_) {}
+        } else {
+            notify(`📅 ${title}`, body, `remmin-reminder-${note.id}-${dueTime}`);
+        }
+        if (!state.prefs.alarmMuted && isDesktopApp() && /Windows/i.test(navigator.userAgent)) playAlarmIntro();
+    }
+
+    function checkReminders() {
+        const now = Date.now();
+        const stored = readJSON(STORAGE.reminders, {});
+        state.reminders = stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {};
+        let changed = false;
+        Object.keys(state.reminders).forEach((id) => {
+            const note = noteById(id);
+            if (!note || !note.scheduledAt || note.alarmEnabled || note.emailEnabled) {
+                delete state.reminders[id];
+                changed = true;
+            }
+        });
+        state.notes.forEach((note) => {
+            if (!note.scheduledAt || note.alarmEnabled || note.emailEnabled) return;
+            const occurrence = latestOccurrence(note, now);
+            if (!occurrence) return;
+            const dueTime = occurrence.getTime();
+            if (state.reminders[note.id] === dueTime) return;
+            if (now - dueTime > ALARM_GRACE_MS) {
+                state.reminders[note.id] = dueTime;
+                changed = true;
+                return;
+            }
+            if (document.hidden && nativeScheduleBridge) return;
+            state.reminders[note.id] = dueTime;
+            changed = true;
+            showReminder(note, dueTime);
+        });
+        if (changed) saveReminders();
+        syncNativeAlarms();
+    }
+
     function checkAlarms() {
         const now = Date.now();
         // Re-read so several open tabs don't ring the same alarm twice
         state.alarms = readJSON(STORAGE.alarms, {}) || {};
+        state.alarmDismissals = validAlarmDismissals(readJSON(STORAGE.alarmDismissals, {}));
+        applyAlarmDismissals();
         let changed = false;
 
         Object.keys(state.alarms).forEach((id) => {
@@ -28792,17 +28987,18 @@ RemminStore.ready.then(async () => {
             const dueTime = last.at; // (when it rings: the start of the note, or earlier)
 
             let runtime = state.alarms[note.id];
+            const dismissed = !!alarmDismissal(note.id, dueTime);
             if (!runtime || runtime.dueTime !== dueTime) {
                 runtime = {
                     dueTime,
                     rings: 0,
-                    nextAt: now - dueTime > ALARM_GRACE_MS ? null : dueTime
+                    nextAt: dismissed || now - dueTime > ALARM_GRACE_MS ? null : dueTime
                 };
                 state.alarms[note.id] = runtime;
                 changed = true;
             }
 
-            if (runtime.nextAt === null || runtime.nextAt > now) return;
+            if (dismissed || runtime.nextAt === null || runtime.nextAt > now) return;
             if (nativeRinging.has(note.id)) return; // the phone is ringing this one right now
 
             // rang a minute without Stop / Snooze: it snoozes by itself (the Final Alarm and the last ring just end)
@@ -28853,7 +29049,7 @@ RemminStore.ready.then(async () => {
      * the native side rings with sound, vibration and a full-screen Stop / Snooze screen. */
     const nativeAlarms = () => (isNativePlatform() && window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.RemminAlarms)
         ? Capacitor.Plugins.RemminAlarms : null;
-    const nativeRinging = new Set(); // noteIds the phone is ringing right now
+    const nativeRinging = new Map(); // noteIds the phone is ringing right now
     let nativeLastSignature = null;
     let nativeScheduleBridge = false;
     let nativeVibrationBridge = false;
@@ -28964,6 +29160,18 @@ RemminStore.ready.then(async () => {
         return out.sort((a, b) => a - b);
     }
 
+    function upcomingReminderTimes(note, now) {
+        const out = [];
+        let occurrence = nextOccurrence(note, now);
+        let guard = 0;
+        while (occurrence && out.length < NATIVE_RINGS_PER_NOTE && guard++ < NATIVE_RINGS_PER_NOTE * 4) {
+            const at = occurrence.getTime();
+            if (at > now && at - now <= NATIVE_RING_HORIZON_MS && !out.includes(at)) out.push(at);
+            occurrence = nextOccurrence(note, occurrence.getTime());
+        }
+        return out.sort((a, b) => a - b);
+    }
+
     function nativeRequestCode(noteId, at, kind) {
         const text = `${noteId}|${at}|${kind}`;
         let hash = 0;
@@ -28975,16 +29183,25 @@ RemminStore.ready.then(async () => {
     function buildNativeRings(notes, alarms, now) {
         const rings = [];
         (notes || []).forEach((note) => {
-            if (!note.alarmEnabled || !note.scheduledAt) return;
+            if (!note.scheduledAt) return;
             const title = (String(note.title || '').trim() || 'Untitled').slice(0, 80);
+            if (!note.alarmEnabled && !note.emailEnabled) {
+                upcomingReminderTimes(note, now).forEach((at) => rings.push({
+                    rc: nativeRequestCode(note.id, at, 'reminder'), noteId: note.id,
+                    title: note.private ? 'Private note' : title, dueTime: at, at,
+                    snoozeMin: 0, snoozes: 0, kind: 'reminder', sound: ''
+                }));
+                return;
+            }
+            if (!note.alarmEnabled) return;
             const snoozeMin = Math.max(1, Number(note.alarmSnoozeMinutes) || 10);
             const sound = nativeSoundDescriptor(effectiveAlarmSound(note));
-            upcomingAlarmRings(note, now).forEach((at) => rings.push({
+            upcomingAlarmRings(note, now).filter((at) => !alarmDismissal(note.id, at)).forEach((at) => rings.push({
                 rc: nativeRequestCode(note.id, at, 'occurrence'),
                 noteId: note.id, title, dueTime: at, at, snoozeMin, snoozes: 0, kind: 'occurrence', sound
             }));
             const rt = alarms && alarms[note.id];
-            if (rt && rt.nextAt && !rt.ringing && !nativeRinging.has(note.id) && now - rt.nextAt <= ALARM_GRACE_MS) rings.push({
+            if (rt && rt.nextAt && !alarmDismissal(note.id, rt.dueTime) && !rt.ringing && !nativeRinging.has(note.id) && now - rt.nextAt <= ALARM_GRACE_MS) rings.push({
                 rc: nativeRequestCode(note.id, Math.max(rt.nextAt, now + 1000), 'snooze'),
                 noteId: note.id, title, dueTime: rt.dueTime, at: Math.max(rt.nextAt, now + 1000),
                 snoozeMin: Math.max(1, Number(rt.snoozePick) || snoozeMin), snoozes: rt.snoozes || 0, kind: 'snooze', sound
@@ -28997,9 +29214,15 @@ RemminStore.ready.then(async () => {
     // cheap fingerprint of everything that can move a ring, so the 5-secondly checkAlarms
     // only recomputes and re-syncs when something actually changed
     function nativeAlarmSignature() {
-        const parts = [['default-sound', nativeSoundHash(RemminStore.get(ALARM_SOUND_KEY) || '')]];
+        const parts = [['default-sound', nativeSoundHash(RemminStore.get(ALARM_SOUND_KEY) || '')], ['muted', state.prefs.alarmMuted === true], ['hour', Math.floor(Date.now() / 3600000)]];
         state.notes.forEach((n) => {
-            if (!n.alarmEnabled || !n.scheduledAt) return;
+            if (!n.scheduledAt) return;
+            if (!n.alarmEnabled && !n.emailEnabled) {
+                parts.push(['reminder', n.id, n.title, n.scheduledAt, n.repeatMode || '',
+                    (n.repeatWeekdays || []).join(''), n.repeatEndDate || '', (n.skipDates || []).join(',')].join('|'));
+                return;
+            }
+            if (!n.alarmEnabled) return;
             parts.push([n.id, n.title, n.scheduledAt, n.alarmEarlyMin || 0, n.alarmSnoozeMinutes || 10,
                 n.repeatMode || '', (n.repeatWeekdays || []).join(''), n.repeatEndDate || '',
                 (n.skipDates || []).join(','), nativeSoundHash(effectiveAlarmSound(n))].join('|'));
@@ -29008,6 +29231,8 @@ RemminStore.ready.then(async () => {
             const r = state.alarms[id];
             if (r) parts.push(['rt', id, r.dueTime, r.nextAt, r.snoozes || 0, r.snoozePick || 0].join('|'));
         });
+        Object.entries(state.alarmDismissals).forEach(([id, d]) => parts.push(['dismissed', id, d.dueTime, d.at].join('|')));
+        Object.entries(state.reminders).forEach(([id, dueTime]) => parts.push(['reminder-rt', id, dueTime].join('|')));
         return parts.join('\n');
     }
 
@@ -29034,7 +29259,7 @@ RemminStore.ready.then(async () => {
                         continue;
                     }
                     const rings = buildNativeRings(state.notes, state.alarms, Date.now());
-                    await plugin.sync({ rings, vibrate: state.prefs.alarmVibrate !== false });
+                    await plugin.sync({ rings, vibrate: state.prefs.alarmVibrate !== false, muted: state.prefs.alarmMuted === true });
                     nativeLastSignature = signature;
                     if (ready) { nativeSyncRetryAt = 0; synced = true; }
                     else { nativeSyncRetryAt = Date.now() + 30000; synced = false; }
@@ -29058,6 +29283,13 @@ RemminStore.ready.then(async () => {
         let toasts = 0;
         (st.handled || []).forEach((h) => {
             if (!h || !noteById(h.noteId)) return;
+            if (h.kind === 'reminder') {
+                if (state.reminders[h.noteId] !== h.dueTime) {
+                    state.reminders[h.noteId] = h.dueTime;
+                    saveReminders();
+                }
+                return;
+            }
             const r = state.alarms[h.noteId];
             if (r && r.dueTime === h.dueTime) {
                 if (r.nextAt !== null || r.ringing) { r.nextAt = null; delete r.ringing; changed = true; }
@@ -29090,7 +29322,10 @@ RemminStore.ready.then(async () => {
             changed = true;
         });
         nativeRinging.clear();
-        (st.ringing || []).forEach((id) => nativeRinging.add(id));
+        (st.ringing || []).forEach((row) => {
+            const id = typeof row === 'string' ? row : row && row.noteId;
+            if (id) nativeRinging.set(id, typeof row === 'string' ? 0 : Number(row.dueTime) || 0);
+        });
         if (changed) saveAlarms();
     }
 
@@ -29110,15 +29345,25 @@ RemminStore.ready.then(async () => {
         try {
             plugin.addListener('alarmEvent', (ev) => {
                 if (!ev || !ev.noteId) return;
-                if (ev.type === 'ring') { nativeRinging.add(ev.noteId); return; }
+                if (ev.type === 'reminder') {
+                    state.reminders[ev.noteId] = ev.dueTime;
+                    saveReminders();
+                    syncNativeAlarms();
+                    return;
+                }
+                if (ev.type === 'ring') { nativeRinging.set(ev.noteId, Number(ev.dueTime) || 0); return; }
                 if (ev.type !== 'end') return;
-                nativeRinging.delete(ev.noteId);
+                const ringingDue = nativeRinging.get(ev.noteId);
+                if (!ringingDue || ringingDue === Number(ev.dueTime)) nativeRinging.delete(ev.noteId);
                 const r = state.alarms[ev.noteId];
                 if ((ev.action === 'snoozed' || ev.action === 'auto-snooze') && ev.nextAt) {
                     state.alarms[ev.noteId] = Object.assign({}, r && r.dueTime === ev.dueTime ? r : { rings: 0 },
                         { dueTime: ev.dueTime, nextAt: ev.nextAt, snoozes: ev.snoozes || 0 });
                     saveAlarms();
-                } else if (r && r.dueTime === ev.dueTime && (ev.action === 'stopped' || ev.action === 'timeout')) {
+                } else if (ev.action === 'stopped' && noteById(ev.noteId)) {
+                    dismissAlarm(noteById(ev.noteId), ev.dueTime);
+                    return;
+                } else if (r && r.dueTime === ev.dueTime && ev.action === 'timeout') {
                     r.nextAt = null; delete r.ringing;
                     saveAlarms();
                 }
@@ -29257,7 +29502,6 @@ RemminStore.ready.then(async () => {
      * mediaEvent and work the element. Not in the browser or the desktop app. */
     const nativeMedia = () => (isNativePlatform() && window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.RemminMedia)
         ? Capacitor.Plugins.RemminMedia : null;
-    let mediaEl = null;        // the element that is playing (or played last)
     const mediaWatched = new WeakSet();
     let mediaTimer = 0;
 
@@ -29273,6 +29517,15 @@ RemminStore.ready.then(async () => {
         if (!plugin || typeof plugin.setState !== 'function') return;
         const e = el || mediaEl;
         const payload = { state, title: mediaTitle(e) };
+        const owner = minis.find((m) => m.media === e);
+        if (owner && owner.nav) {
+            const now = Date.now();
+            if (!owner.navCheckedAt || now - owner.navCheckedAt >= 5000) {
+                owner.navCount = miniNavList(owner.nav).length;
+                owner.navCheckedAt = now;
+            }
+        }
+        if (owner && owner.navCount > 1) payload.canSkip = true;
         try {
             if (e && isFinite(e.duration) && e.duration > 0) payload.durationMs = Math.round(e.duration * 1000);
             if (e && isFinite(e.currentTime)) payload.positionMs = Math.round(e.currentTime * 1000);
@@ -29290,7 +29543,12 @@ RemminStore.ready.then(async () => {
             mediaTimer = setInterval(() => { // keep the notification's progress bar fresh
                 if (!mediaEl || mediaEl.paused) { clearInterval(mediaTimer); mediaTimer = 0; return; }
                 reportMedia('playing', mediaEl);
-            }, 5000);
+            }, 1000);
+        });
+        ['loadedmetadata', 'durationchange', 'seeked'].forEach((type) => {
+            el.addEventListener(type, () => {
+                if (mediaEl === el) reportMedia(el.paused ? 'paused' : 'playing', el);
+            });
         });
         el.addEventListener('pause', () => {
             if (mediaEl !== el) return;
@@ -29322,7 +29580,12 @@ RemminStore.ready.then(async () => {
                     const el = mediaEl;
                     if (action === 'play' && el) { el.play().catch(() => {}); }
                     else if (action === 'pause' && el) { try { el.pause(); } catch (_) {} }
-                    else if (action === 'stop') {
+                    else if (action === 'seek' && el && Number.isFinite(ev.positionMs)) {
+                        try { el.currentTime = Math.max(0, ev.positionMs / 1000); } catch (_) {}
+                    } else if ((action === 'previous' || action === 'next') && el) {
+                        const owner = minis.find((m) => m.media === el);
+                        if (owner) miniStep(owner, action === 'next' ? 1 : -1);
+                    } else if (action === 'stop') {
                         if (el) { try { el.pause(); } catch (_) {} }
                         mediaEl = null;
                         clearInterval(mediaTimer); mediaTimer = 0;
@@ -29385,8 +29648,9 @@ RemminStore.ready.then(async () => {
         const early = earlyText(note);
         const when = early ? `${formatOccurrence(start)} (${early} early)` : formatTime(toLocalIso(start));
         const body = note.private ? 'Private note' : (note.content.trim().slice(0, 120) || 'Scheduled note');
-        notify(`⏰ ${final ? 'Final Alarm: ' : ''}${title}${early ? ` – ${when}` : ''}`, body, 'remmin-alarm-' + note.id);
-        playAlarmSound(note, { final, cycle: true });
+        notify(`⏰ ${final ? 'Final Alarm: ' : ''}${title}${early ? ` – ${when}` : ''}`, body,
+            alarmNotificationTag(note.id, dueTime));
+        if (!state.prefs.alarmMuted) playAlarmSound(note, { final, cycle: true });
         const snooze = Math.max(1, Number(note.alarmSnoozeMinutes) || 10);
         // "snooze for [X ▾]": defaults to the note's snooze setting, can be changed right here
         const choices = [180, 60, 45, 30, 20, 15, 10, 5];
@@ -29412,10 +29676,9 @@ RemminStore.ready.then(async () => {
         snoozeSelect.addEventListener('change', () => { const r = runtimeFor(); if (r) { r.snoozePick = Number(snoozeSelect.value) || snooze; saveAlarms(); } });
         toast(`⏰ ${final ? 'Final Alarm · ' : ''}${title} – ${when}${ring > 1 ? ` (${ring}×)` : ''}${lastRing ? ' · last reminder' : ''}`, {
             persistent: true,
-            key: 'alarm-' + note.id,
+            key: `alarm-${note.id}-${dueTime}`,
             extra: final ? null : snoozeBox,
-            // × only hides it and silences this ring; without Stop / Snooze it still snoozes by itself after a minute and a half
-            onClose: stopAlarmSound,
+            onClose: () => dismissAlarm(note, dueTime),
             buttons: [
                 ...(final ? [] : [{
                     label: 'Snooze',
@@ -29432,11 +29695,7 @@ RemminStore.ready.then(async () => {
                 }]),
                 {
                     label: 'Stop',
-                    onClick: () => {
-                        stopAlarmSound();
-                        const r = runtimeFor();
-                        if (r) { r.nextAt = null; delete r.ringing; saveAlarms(); }
-                    }
+                    onClick: () => dismissAlarm(note, dueTime)
                 }
             ]
         });
@@ -29519,7 +29778,7 @@ RemminStore.ready.then(async () => {
     let alarmVibrateTimer = 0;
     let alarmNativeVibration = false;
     let alarmVibrationRequest = 0;
-    const alarmVibrateOn = () => state.prefs.alarmVibrate !== false;
+    const alarmVibrateOn = () => state.prefs.alarmVibrate !== false && !state.prefs.alarmMuted;
     function startAlarmVibration() {
         stopAlarmVibration();
         if (!alarmVibrateOn()) return;
@@ -30149,18 +30408,41 @@ RemminStore.ready.then(async () => {
     $('alarmSoundClose').addEventListener('click', closeModals);
     $('alarmSoundBackdrop').addEventListener('click', closeModals);
 
+    const activeNotifications = new Map();
+
+    function closeNotification(tag) {
+        if (!tag) return;
+        const notification = activeNotifications.get(tag);
+        if (!notification) return;
+        activeNotifications.delete(tag);
+        notification.onclose = null;
+        try { notification.close(); } catch (_) {}
+    }
+
     function notify(title, body, tag) {
-        if (!('Notification' in window)) return;
+        if (!('Notification' in window)) return null;
         if (Notification.permission === 'granted') {
             try {
-                // same tag = replaces the previous one instead of stacking up
-                new Notification(I18N.tr(title), { body: I18N.tr(body), icon: 'remmin_logo_and_icon.svg', ...(tag ? { tag } : {}) });
+                const notification = new Notification(I18N.tr(title), { body: I18N.tr(body), icon: 'remmin_logo_and_icon.svg', ...(tag ? { tag } : {}) });
+                if (tag) {
+                    const previous = activeNotifications.get(tag);
+                    if (previous) {
+                        previous.onclose = null;
+                        try { previous.close(); } catch (_) {}
+                    }
+                    activeNotifications.set(tag, notification);
+                }
+                notification.onclose = () => {
+                    if (tag && activeNotifications.get(tag) === notification) activeNotifications.delete(tag);
+                };
+                return notification;
             } catch (err) {
                 console.warn('Could not show notification', err);
             }
         } else if (Notification.permission !== 'denied') {
             Notification.requestPermission();
         }
+        return null;
     }
 
     /* ---------------- meldingen (toast) ---------------- */
@@ -30699,6 +30981,14 @@ RemminStore.ready.then(async () => {
             if (Notification.permission === 'default') Notification.requestPermission();
         }, { once: true });
     }
+    document.addEventListener('click', () => {
+        const plugin = nativeAlarms();
+        if (!plugin || typeof plugin.requestPermissions !== 'function') return;
+        try {
+            const p = plugin.requestPermissions();
+            if (p && p.catch) p.catch(() => {});
+        } catch (_) {}
+    }, { once: true });
 
     // Browsers only allow sound after a user interaction: unlock it on the first click
     document.addEventListener('pointerdown', () => { getAudioContext(); }, { once: true });
@@ -30712,7 +31002,9 @@ RemminStore.ready.then(async () => {
     await syncNativeWidget(true);
     await consumeNativeWidgetAction();
     checkAlarms();
+    checkReminders();
     setInterval(checkAlarms, 5000);
+    setInterval(checkReminders, 5000);
 
     window.addEventListener('beforeunload', flushEditor);
     // phones often close a page without beforeunload: save when it goes to the background

@@ -78,7 +78,6 @@
         ['accountSubmit', 'accountUnlockBtn', 'accountLogoutBtn', 'accountDisableBtn', 'accountSyncNow'].forEach((id) => {
             const el = $(id); if (el) el.disabled = value;
         });
-        const button = $('loginBtn'); if (button) button.disabled = value;
     }
     function validServerUrl(value) {
         try {
@@ -325,13 +324,6 @@
     function render() {
         if (!wired) return;
         const value = status();
-        const loginButton = $('loginBtn');
-        if (loginButton) {
-            loginButton.classList.toggle('account-active', value.unlocked);
-            loginButton.title = value.unlocked ? 'Account unlocked' : value.enabled ? 'Account locked or logged out' : 'Log in';
-            loginButton.setAttribute('aria-label', loginButton.title);
-        }
-        const label = $('loginBtnLabel'); if (label) label.textContent = value.unlocked ? 'Account' : 'Log in';
         const loggedOut = $('accountLoggedOut'), loggedIn = $('accountLoggedIn'), recovery = $('accountRecovery');
         if (loggedOut) loggedOut.hidden = !!(state.user || state.pendingRecovery);
         if (loggedIn) loggedIn.hidden = !state.user || !!state.pendingRecovery;
@@ -367,7 +359,6 @@
         wired = true;
         state.enabled = bool(read(ENABLED_KEY, '0'));
         state.serverUrl = read(URL_KEY, DEFAULT_URL) || DEFAULT_URL;
-        $('loginBtn').addEventListener('click', open);
         $('accountClose').addEventListener('click', close);
         $('accountBackdrop').addEventListener('click', close);
         $('accountModeToggle').addEventListener('click', () => { state.mode = state.mode === 'login' ? 'register' : 'login'; clearError(); render(); });

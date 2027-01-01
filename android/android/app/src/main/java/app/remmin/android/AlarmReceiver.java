@@ -14,6 +14,12 @@ public class AlarmReceiver extends BroadcastReceiver {
         if (rc < 0) return;
         AlarmRow row = AlarmStore.getRow(ctx, rc);
         if (row == null) return;
+        if ("reminder".equals(row.kind)) {
+            if (RemminAlarmsPlugin.isAppInForeground()) return;
+            AlarmStore.removeRow(ctx, rc);
+            AlarmService.postReminder(ctx, row);
+            return;
+        }
 
         // While Remmin is in front, the app itself rings the alarm (checkAlarms in app.js).
         if (RemminAlarmsPlugin.isAppInForeground() && !"test".equals(row.kind)) return;

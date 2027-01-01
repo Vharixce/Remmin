@@ -26,11 +26,16 @@ public class RemminMediaPlugin extends Plugin {
     }
 
     public static void notifyMediaEvent(String action) {
+        notifyMediaEvent(action, -1L);
+    }
+
+    public static void notifyMediaEvent(String action, long positionMs) {
         RemminMediaPlugin plugin = instance;
         if (plugin == null) return;
         try {
             JSObject o = new JSObject();
             o.put("action", action);
+            if (positionMs >= 0) o.put("positionMs", positionMs);
             plugin.notifyListeners("mediaEvent", o);
         } catch (Exception ignored) {}
     }
@@ -48,6 +53,7 @@ public class RemminMediaPlugin extends Plugin {
         Long positionMs = call.getLong("positionMs", 0L);
         intent.putExtra("durationMs", durationMs != null ? durationMs : 0L);
         intent.putExtra("positionMs", positionMs != null ? positionMs : 0L);
+        intent.putExtra("canSkip", Boolean.TRUE.equals(call.getBoolean("canSkip")));
         try {
             if ("stopped".equals(state)) {
                 ctx.startService(intent);

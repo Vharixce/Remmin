@@ -26,6 +26,11 @@ public class AlarmScheduler {
             AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
             PendingIntent pi = ringIntent(ctx, row);
             boolean exact = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms();
+            if ("reminder".equals(row.kind)) {
+                if (exact) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, row.at, pi);
+                else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, row.at, pi);
+                return;
+            }
             if (exact) {
                 // setAlarmClock: exact, wakes the device even in doze, and shows the alarm
                 // icon in the status bar like other alarm apps

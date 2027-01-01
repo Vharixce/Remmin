@@ -4136,12 +4136,12 @@ html.grid3d-fullscreen #grid3dContainer {
     backdrop-filter: blur(14px) saturate(1.2);
 }
 
-/* Account login and E2EE */
 .topbar-actions { display: flex; align-items: center; gap: 2px; flex: none; }
-.login-btn { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
-.login-btn-icon { font-size: 16px; line-height: 1; }
-.login-btn-label { font-size: 12px; font-weight: 600; }
-.login-btn.account-active { color: var(--primary-light); }
+.alarm-mute-btn { display: inline-flex; flex-direction: column; justify-content: center; gap: 3px; min-width: 72px; min-height: 38px; padding: 4px 6px; white-space: normal; }
+.alarm-mute-dot { width: 10px; height: 10px; flex: none; border-radius: 50%; background: #22a06b; box-shadow: 0 0 6px 2px rgba(34, 160, 107, .55); }
+.alarm-mute-btn.muted .alarm-mute-dot { background: var(--danger); box-shadow: 0 0 6px 2px rgba(248, 113, 113, .55); }
+.alarm-mute-label { display: block; max-width: 72px; font-size: 9px; font-weight: 600; line-height: 1.15; text-align: center; white-space: normal; }
+/* Account login and E2EE */
 .account-modal { width: 520px; }
 .account-modal form { display: flex; flex-direction: column; gap: 12px; }
 .account-modal .modal-actions { flex-wrap: wrap; }
@@ -4156,8 +4156,8 @@ html.grid3d-fullscreen #grid3dContainer {
 #accountLoggedOut[hidden], #accountLoggedIn[hidden], #accountRecovery[hidden], #accountDisableRow[hidden],
 #accountUnlockForm[hidden], #accountActions[hidden], #accountSecretRepeatRow[hidden] { display: none; }
 @media (max-width: 760px) {
-    .login-btn-label { display: none; }
-    .login-btn { padding: 6px; }
+    .alarm-mute-btn { min-width: 64px; padding: 4px; }
+    .alarm-mute-label { max-width: 64px; font-size: 8px; }
     .topbar-actions #toggleSidebarMain { margin-left: 0; }
     .account-modal { width: 100%; }
 }

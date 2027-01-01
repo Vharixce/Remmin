@@ -1954,5 +1954,8 @@ I18N.add('nl', {
     "Android: adding pictures from the phone now handles blank or incorrect MIME types and HEIC/HEIF photos, converts them to sync-safe images in small chunks, and keeps internal picture copies intact": "Android: afbeeldingen toevoegen vanaf de telefoon verwerkt nu lege of onjuiste MIME-types en HEIC/HEIF-foto’s, zet ze in kleine stukjes om naar sync-veilige afbeeldingen en behoudt interne afbeeldingskopieën",
     "Update scheduled": "Update gepland",
     "No notes today": "Vandaag geen notities",
-    "Refresh": "Vernieuwen"
+    "Refresh": "Vernieuwen",
+    "Alarms Unmuted": "Alarmen niet gedempt",
+    "Alarms Muted": "Alarmen gedempt",
+    "Phone media notifications now support seeking, elapsed/total time and previous/next; alarm dismissal syncs between devices, a top-bar dot mutes alarms per device, and scheduled notes without alarm or email now notify on Android and Windows": "Media-meldingen op de telefoon ondersteunen nu spoelen, verstreken/totale tijd en vorige/volgende; alarm-dismissal synchroniseert tussen apparaten, een stip in de bovenbalk dempt alarmen per apparaat, en geplande notities zonder alarm of e-mail krijgen nu meldingen op Android en Windows"
 });

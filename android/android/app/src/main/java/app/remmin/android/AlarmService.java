@@ -21,6 +21,7 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.speech.tts.TextToSpeech;
 import androidx.core.app.NotificationCompat;
+import com.getcapacitor.JSObject;
 import java.util.Locale;
 
 /**
@@ -33,8 +34,13 @@ public class AlarmService extends Service {
     public static final String ACTION_RING = "app.remmin.android.RING";
     public static final String ACTION_STOP = "app.remmin.android.STOP";
     public static final String ACTION_SNOOZE = "app.remmin.android.SNOOZE";
+    public static final String ACTION_MUTE = "app.remmin.android.MUTE";
+    public static final String ACTION_DISMISS = "app.remmin.android.DISMISS";
     static final int NOTIFICATION_ID = 1001;
     static final String CHANNEL_ID = "remmin_alarms";
+    static final String MUTED_CHANNEL_ID = "remmin_alarms_muted";
+    static final String REMINDER_CHANNEL_ID = "remmin_reminders";
+    static final String REMINDER_MUTED_CHANNEL_ID = "remmin_reminders_muted";
     private static final long RING_MS = 90 * 1000; // ring window: exactly two 30 s sound phases; then it snoozes by itself
     private static final long SOUND_PHASE_MS = 30 * 1000; // per cycle: 30 s of sound …
     private static final long SILENCE_MS = 30 * 1000;     // … then 30 s of silence, repeating
@@ -70,6 +76,13 @@ public class AlarmService extends Service {
     /** Alternates sound and silence while the alarm rings unanswered (like the in-app cycle). */
     private void flipPhase() {
         if (current == null) return;
+        if (AlarmStore.mutedEnabled(this)) {
+            stopSound();
+            alarmVibrator.stop();
+            restoreVolume();
+            handler.removeCallbacks(phaseFlip);
+            return;
+        }
         if (soundPhase) {
             stopSound();
             soundPhase = false;
@@ -89,6 +102,21 @@ public class AlarmService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent != null ? intent.getAction() : null;
+        if (ACTION_MUTE.equals(action)) {
+            onMuteChanged();
+            return START_NOT_STICKY;
+        }
+        if (ACTION_DISMISS.equals(action)) {
+            AlarmRow row = current;
+            if (row == null) {
+                stopSelf();
+                return START_NOT_STICKY;
+            }
+            String noteId = intent.getStringExtra("noteId");
+            long dueTime = intent.getLongExtra("dueTime", 0);
+            if (row.noteId.equals(noteId) && row.dueTime == dueTime) finishRing("dismissed", 0, row);
+            return START_NOT_STICKY;
+        }
         if (ACTION_STOP.equals(action)) {
             finishRing("stopped", 0, AlarmRow.fromIntent(intent));
             return START_NOT_STICKY;
@@ -135,12 +163,14 @@ public class AlarmService extends Service {
             try { handoff.release(); } catch (Exception ignored) {}
             handoff = null;
         }
-        maxAlarmVolume();
         soundPhase = true;
-        startSound();
-        if (AlarmStore.vibrateEnabled(this)) alarmVibrator.start(this);
         handler.removeCallbacks(phaseFlip);
-        handler.postDelayed(phaseFlip, SOUND_PHASE_MS);
+        if (!AlarmStore.mutedEnabled(this)) {
+            maxAlarmVolume();
+            startSound();
+            if (AlarmStore.vibrateEnabled(this)) alarmVibrator.start(this);
+            handler.postDelayed(phaseFlip, SOUND_PHASE_MS);
+        }
         // Show the full-screen alarm directly (works while the exact alarm has the app
         // allowlisted); the notification's full-screen intent is the fallback path.
         try {
@@ -163,6 +193,30 @@ public class AlarmService extends Service {
         } else {
             finishRing("timeout", 0, row);
         }
+    }
+
+    private void onMuteChanged() {
+        if (current == null) {
+            stopSelf();
+            return;
+        }
+        handler.removeCallbacks(phaseFlip);
+        if (AlarmStore.mutedEnabled(this)) {
+            stopSound();
+            alarmVibrator.stop();
+            fallbackVibrator.stop();
+            restoreVolume();
+        } else {
+            maxAlarmVolume();
+            soundPhase = true;
+            startSound();
+            if (AlarmStore.vibrateEnabled(this)) alarmVibrator.start(this);
+            handler.postDelayed(phaseFlip, SOUND_PHASE_MS);
+        }
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            nm.notify(NOTIFICATION_ID, buildNotification(this, current));
+        } catch (Exception ignored) {}
     }
 
     private void snoozeFromAction(AlarmRow fromIntent) {
@@ -209,6 +263,7 @@ public class AlarmService extends Service {
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             nm.cancel(NOTIFICATION_ID);
         } catch (Exception ignored) {}
+        if ("dismissed".equals(action)) AlarmActivity.dismissCurrent();
         if (row != null) {
             boolean answered = "stopped".equals(action) || "timeout".equals(action);
             if (answered && !"test".equals(row.kind)) {
@@ -416,7 +471,6 @@ public class AlarmService extends Service {
     static void createChannel(Context ctx) {
         try {
             NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm.getNotificationChannel(CHANNEL_ID) != null) return;
             NotificationChannel ch = new NotificationChannel(CHANNEL_ID, "Alarms", NotificationManager.IMPORTANCE_HIGH);
             ch.setDescription("Remmin alarms");
             Uri sound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
@@ -427,6 +481,14 @@ public class AlarmService extends Service {
             ch.setBypassDnd(true); // takes effect once the user grants Do Not Disturb access
             ch.setShowBadge(false);
             nm.createNotificationChannel(ch);
+            NotificationChannel muted = new NotificationChannel(MUTED_CHANNEL_ID, "Alarms (muted)", NotificationManager.IMPORTANCE_HIGH);
+            muted.setDescription("Remmin alarms without sound or vibration");
+            muted.setSound(null, null);
+            muted.enableVibration(false);
+            muted.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+            muted.setBypassDnd(true);
+            muted.setShowBadge(false);
+            nm.createNotificationChannel(muted);
         } catch (Exception ignored) {}
     }
 
@@ -450,7 +512,8 @@ public class AlarmService extends Service {
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
         String time = android.text.format.DateFormat.getTimeFormat(ctx).format(new java.util.Date(row.dueTime));
-        NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, CHANNEL_ID)
+        String channel = AlarmStore.mutedEnabled(ctx) ? MUTED_CHANNEL_ID : CHANNEL_ID;
+        NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, channel)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(row.title)
             .setContentText(time)
@@ -473,6 +536,41 @@ public class AlarmService extends Service {
         return b.build();
     }
 
+    static void postReminder(Context ctx, AlarmRow row) {
+        try {
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            boolean muted = AlarmStore.mutedEnabled(ctx);
+            String channelId = muted ? REMINDER_MUTED_CHANNEL_ID : REMINDER_CHANNEL_ID;
+            NotificationChannel channel = new NotificationChannel(channelId, muted ? "Scheduled notes (muted)" : "Scheduled notes", NotificationManager.IMPORTANCE_DEFAULT);
+            channel.setDescription("Reminders for scheduled notes");
+            channel.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
+            if (muted) channel.setSound(null, null);
+            nm.createNotificationChannel(channel);
+            Intent open = new Intent(ctx, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            PendingIntent openPi = PendingIntent.getActivity(ctx, row.rc, open,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            String time = android.text.format.DateFormat.getTimeFormat(ctx).format(new java.util.Date(row.dueTime));
+            Notification notification = new NotificationCompat.Builder(ctx, channelId)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle(row.title)
+                .setContentText(time)
+                .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setWhen(row.dueTime)
+                .setAutoCancel(true)
+                .setContentIntent(openPi)
+                .build();
+            nm.notify("remmin-reminder-" + row.noteId + "-" + row.dueTime, row.rc, notification);
+            AlarmStore.addHandled(ctx, row.noteId, row.dueTime, row.title, "reminder");
+            JSObject event = new JSObject();
+            event.put("type", "reminder");
+            event.put("noteId", row.noteId);
+            event.put("dueTime", row.dueTime);
+            RemminAlarmsPlugin.notifyEvent(event);
+        } catch (Exception ignored) {}
+    }
+
     /** Last resort when the foreground service cannot be started: still make noise and vibrate. */
     static void postFallbackNotification(Context ctx, AlarmRow row) {
         fallbackActive = true;
@@ -481,7 +579,7 @@ public class AlarmService extends Service {
             NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
             nm.notify(NOTIFICATION_ID, buildNotification(ctx, row));
         } catch (Exception ignored) {}
-        if (AlarmStore.vibrateEnabled(ctx)) fallbackVibrator.start(ctx, RING_MS);
+        if (AlarmStore.vibrateEnabled(ctx) && !AlarmStore.mutedEnabled(ctx)) fallbackVibrator.start(ctx, RING_MS);
     }
 
     @Override

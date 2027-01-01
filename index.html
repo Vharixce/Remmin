@@ -175,7 +175,10 @@
                     <!-- while the pictures of the opened note are being read from the disk -->
                     <div class="private-lock note-loading" id="noteLoading" hidden><span>Loading…</span></div>
                     <div class="editor-header">
-                        <input type="text" id="noteTitle" class="title-input" placeholder="Untitled" aria-label="Title" autocomplete="off">
+                        <div class="note-title-field">
+                            <span class="note-title-marks" id="noteTitleMarks"></span>
+                            <input type="text" id="noteTitle" class="title-input" placeholder="Untitled" aria-label="Title" autocomplete="off">
+                        </div>
                         <div class="editor-actions">
                             <select id="noteFolder" class="folder-select" title="Folder for this note"></select>
                             <button class="btn calendar-only-btn" id="calendarOnlyBtn" type="button" aria-pressed="false" title="Show ONLY in Calendar (hidden in Explorer)" aria-label="Show ONLY in Calendar (hidden in Explorer)">📆</button>
@@ -1344,7 +1347,7 @@
                 <div class="settings-sub" data-i18n-html>The broadcast text scrolls along the top of the site, between Calendar and Settings. Write <b>XXX</b> where the summary of the latest patch should go. Leave it empty to hide it. It is synced to your other devices.</div>
                 <div class="plan-row">
                     <label for="broadcastInput">Broadcast text</label>
-                    <input type="text" id="broadcastInput" maxlength="300" autocomplete="off" placeholder="Broadcast: Update 2.5.3: XXX">
+                    <input type="text" id="broadcastInput" maxlength="300" autocomplete="off" placeholder="Broadcast: Update 2.5.4: XXX">
                 </div>
                 <div class="modal-actions"><button class="btn btn-primary" id="broadcastSave" type="button">Save</button></div>
             </div>

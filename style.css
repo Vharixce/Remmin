@@ -644,6 +644,12 @@ html:not([lang="en"]) :is(.calendar-month, .calendar-day-title)::first-letter { 
     align-items: center;
 }
 
+.note-title-field { display: flex; align-items: center; flex: 1; min-width: 0; }
+.note-title-marks { display: inline-flex; align-items: center; flex: none; }
+.note-title-marks:empty { display: none; }
+.note-title-mark { display: inline-flex; align-items: center; flex: none; margin-right: 4px; line-height: 1; }
+.private-mark, #privateBtn, .private-lock-icon { font-palette: --emoji-orange; }
+
 .title-input {
     flex: 1;
     min-width: 0;

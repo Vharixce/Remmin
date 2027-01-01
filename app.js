@@ -575,10 +575,19 @@ RemminStore.ready.then(async () => {
             trashSaved.set(id, t.deletedAt);
         });
         state.trash.sort((a, b) => (Date.parse(b.deletedAt) || 0) - (Date.parse(a.deletedAt) || 0));
-        state.notes.forEach(migrateNote);
+        let notesCleaned = false, trashCleaned = false;
+        state.notes.forEach((note) => { if (migrateNote(note)) notesCleaned = true; });
         state.folders.forEach(migrateFolder);
-        state.trash.forEach((t) => migrateNoteMedia(t.note));
+        state.trash.forEach((t) => {
+            migrateNoteMedia(t.note);
+            const before = String(t.note.title ?? '');
+            t.note.title = cleanMarkedTitle(t.note, before);
+            if (t.note.title !== before) trashCleaned = true;
+        });
         noteSaved.forEach((s) => { s.key = noteKey(s.note); });
+        if (notesCleaned) storeNotes(true);
+        if (trashCleaned) storeTrash(true);
+        if (notesCleaned || trashCleaned) { markChanged(); scheduleGithubSave(); }
 
         if (!(await takeOldStorage())) broken++;
         if (!broken) removeUnused();
@@ -1158,6 +1167,19 @@ RemminStore.ready.then(async () => {
         });
     }
 
+    function cleanMarkedTitle(note, title) {
+        const value = String(title ?? '');
+        const match = value.match(/^(\s*(?:[🔒📝]\uFE0F?\s*)+)([\s\S]*)$/u);
+        if (!match) return value;
+        const kept = [];
+        let removed = false;
+        (match[1].match(/[🔒📝]/gu) || []).forEach((mark) => {
+            if ((mark === '🔒' && note.private) || (mark === '📝' && note.memo)) removed = true;
+            else kept.push(mark);
+        });
+        return removed ? `${kept.length ? `${kept.join(' ')} ` : ''}${match[2]}`.trim() : value;
+    }
+
     function migrateNote(note) {
         migrateNoteMedia(note);
         if (Array.isArray(note.wins)) note.wins.forEach((w) => {
@@ -1219,9 +1241,9 @@ RemminStore.ready.then(async () => {
         migrateGridSizes(note);
         if (note.grid3d != null && window.RemminGrid3D) note.grid3d = window.RemminGrid3D.normalizeWorld(note.grid3d);
         note.private = !!note.private;
-        // private notes show a 🔒 at the start of their title (like memos show 📝)
-        if (note.private && !/^(?:📝\s*)?🔒/u.test((note.title || '').trim())) note.title = `🔒 ${(note.title || '').trim()}`.trim();
-        if (note.private) note.title = note.title.replace(/^📝\s*🔒\s*/u, '🔒 📝 ');
+        const title = note.title;
+        note.title = cleanMarkedTitle(note, title);
+        return note.title !== title;
     }
 
     let syncReady = false; // set once the sync code below has loaded
@@ -1758,7 +1780,7 @@ RemminStore.ready.then(async () => {
         const bg = note.bgColor ? ` style="${bgStyle(note.bgColor)}"` : '';
         return `<div class="note-item ${note.id === state.currentNoteId ? 'active' : ''}${note.bgColor ? ' has-bg' : ''}${note.calendarOnly ? ' calendar-only' : ''}" data-note-id="${note.id}"${bg}>
             <button class="more-btn tree-menu-btn note-more" data-note-id="${note.id}" type="button" title="Menu" aria-label="Menu" aria-haspopup="menu">☰</button>
-            <div class="note-item-title${note.title.trim() ? '' : ' untitled'}">${note.calendarOnly ? '<span class="hidden-mark" title="Only in Calendar (hidden in Explorer)">📆</span> ' : ''}${escapeHtml(note.title.trim() || 'Untitled')}</div>
+            <div class="note-item-title${note.title.trim() ? '' : ' untitled'}">${note.calendarOnly ? '<span class="hidden-mark" title="Only in Calendar (hidden in Explorer)">📆</span> ' : ''}${markTitleHtml(note, note.title)}</div>
         </div>`;
     }
 
@@ -2013,8 +2035,8 @@ RemminStore.ready.then(async () => {
     // Desktop: small drop-down under the ☰ button. Phone: the big action sheet.
     // an action can have bg: a background colour for its row (the colours of the windows in "Add a window")
     // keepFocus: the menu does not take the focus (the text you are typing in stays selected, e.g. Font / size)
-    function showMenu(anchor, title, actions, { keepFocus = false } = {}) {
-        if (isMobile() || window.matchMedia('(hover: none)').matches) { showActionSheet(title, actions); return; }
+    function showMenu(anchor, title, actions, { keepFocus = false, titleHtml = null } = {}) {
+        if (isMobile() || window.matchMedia('(hover: none)').matches) { showActionSheet(title, actions, titleHtml); return; }
         if (menuAnchor === anchor && !menuEl.hidden) { closeMenu(); return; }
         closeMenu();
         menuActions = actions;
@@ -2256,7 +2278,7 @@ RemminStore.ready.then(async () => {
         const note = noteEl && noteById(noteEl.dataset.noteId);
         if (note) {
             e.preventDefault();
-            menuAt(e.clientX, e.clientY, note.title.trim() || 'Untitled', noteTreeActions(note, noteEl));
+            menuAt(e.clientX, e.clientY, markTitle(note, note.title) || 'Untitled', noteTreeActions(note, noteEl), { titleHtml: markTitleHtml(note, note.title) });
             return;
         }
         const header = e.target.closest('.folder-header');
@@ -2280,7 +2302,7 @@ RemminStore.ready.then(async () => {
             e.stopPropagation();
             const note = noteById(noteMore.dataset.noteId);
             if (!note) return;
-            showMenu(noteMore, note.title.trim() || 'Untitled', noteTreeActions(note, noteMore));
+            showMenu(noteMore, markTitle(note, note.title) || 'Untitled', noteTreeActions(note, noteMore), { titleHtml: markTitleHtml(note, note.title) });
             return;
         }
         const folderMore = e.target.closest('.folder-more');
@@ -2508,7 +2530,7 @@ RemminStore.ready.then(async () => {
         const note = noteById(id);
         if (!note) return null;
         // Dictate deletes without this dialog: the spoken command is the confirmation, and only a single clear title match is deleted
-        const ok = opts.skipConfirm ? true : await askConfirm('Delete note', `Delete "${note.title.trim() || 'Untitled'}"? This cannot be undone.`, 'Delete');
+        const ok = opts.skipConfirm ? true : await askConfirm('Delete note', `Delete "${markTitle(note, note.title) || 'Untitled'}"? This cannot be undone.`, 'Delete');
         if (!ok || !noteById(id)) return null;
         state.notes = state.notes.filter((n) => n.id !== note.id);
         state.deleted.notes[note.id] = new Date().toISOString();
@@ -2647,7 +2669,7 @@ RemminStore.ready.then(async () => {
         renderTree();
         if (state.prefs.activeTab === 'calendar') renderCalendar();
         renderTrash();
-        toast(`Restored "${note.title.trim() || 'Untitled'}"`);
+        toast(`Restored "${markTitle(note, note.title) || 'Untitled'}"`);
     }
 
     function renderTrash() {
@@ -2663,7 +2685,7 @@ RemminStore.ready.then(async () => {
                 ((t.note.strokes || []).length ? 'Drawing' : 'Empty note');
             return `<div class="trash-item">
                 <div class="trash-text">
-                    <div class="trash-title">${escapeHtml((t.note.title || '').trim() || 'Untitled')}</div>
+                    <div class="trash-title">${markTitleHtml(t.note, t.note.title)}</div>
                     <div class="trash-meta">Deleted ${formatDateTime(toLocalIso(new Date(t.deletedAt)))} · ${escapeHtml(preview)}</div>
                 </div>
                 <button class="folder-action-btn trash-restore" data-note-id="${t.note.id}">Restore</button>
@@ -2704,7 +2726,7 @@ RemminStore.ready.then(async () => {
         if (!note) return;
         const name = await askText('Rename note', note.title, 'Rename');
         if (name === null || !noteById(id)) return;
-        note.title = name.trim();
+        note.title = cleanMarkedTitle(note, name.trim());
         touch(note);
         if (note.id === state.currentNoteId) $('noteTitle').value = note.title;
         renderTree();
@@ -2906,7 +2928,7 @@ RemminStore.ready.then(async () => {
         if (!locked) return false;
         lock.dataset.note = note.id;
         clearEditor(); // keep nothing of the note in the editor while it is locked
-        $('privateLockTitle').textContent = note.title.trim() || 'Untitled';
+        $('privateLockTitle').innerHTML = markTitleHtml(note, note.title);
         const hadForm = !$('privateLockForm').hidden;
         $('privateLockForm').hidden = !privatePass;
         $('privateLockNoPass').hidden = !!privatePass;
@@ -2924,6 +2946,7 @@ RemminStore.ready.then(async () => {
         editorEl.innerHTML = '';
         resetTextHistory(); // (also lets go of the pictures in it)
         $('noteTitle').value = '';
+        updateNoteTitleMarks(null);
         state.draw.strokes = [];
         drawSel = null;
         gridHistory = []; gridRedo = []; drawRedo = []; drawUndo = []; drawPick = [];
@@ -2933,6 +2956,7 @@ RemminStore.ready.then(async () => {
     function showNoteLoading(note) {
         clearEditor();
         $('noteTitle').value = note.title;
+        updateNoteTitleMarks(note);
         const box = $('noteLoading');
         box.hidden = false;
         [...$('viewNote').children].forEach((el) => { if (el !== box) el.setAttribute('inert', ''); });
@@ -2992,14 +3016,24 @@ RemminStore.ready.then(async () => {
     });
 
     /* ---- 📝 Collapse in Calendar: a small memo note (e.g. "pick up the kids") ----
-     * In the month view a day only shows one small 📝 for all its memos; click the day to see them.
-     * Memo notes always start their title with 📝. */
+     * In the month view a day only shows one small 📝 for all its memos; click the day to see them. */
     const MEMO = '📝';
     const LOCK = '🔒';
+    const markIconHtml = (mark) => {
+        const privateMark = mark === LOCK;
+        const label = escapeHtml(I18N.tr(privateMark ? 'Private note' : 'Make MEMO (collapse note in calendar)'));
+        return `<span class="note-title-mark ${privateMark ? 'private-mark' : 'memo-mark'}" role="img" aria-label="${label}">${mark}</span>`;
+    };
+    const titleMarksHtml = (note) => `${note && note.private ? markIconHtml(LOCK) : ''}${note && note.memo ? markIconHtml(MEMO) : ''}`;
     // the title with its marks in front: 🔒 for private, 📝 for memo
     const markTitle = (note, title) => {
-        const base = String(title || '').replace(/^(?:[🔒📝]\s*)+/u, '').trim();
+        const base = cleanMarkedTitle(note, title).trim();
         return `${note.private ? `${LOCK} ` : ''}${note.memo ? `${MEMO} ` : ''}${base}`.trim();
+    };
+    const markTitleHtml = (note, title) => `${titleMarksHtml(note)}${escapeHtml(cleanMarkedTitle(note, title).trim() || 'Untitled')}`;
+    const updateNoteTitleMarks = (note) => {
+        const host = $('noteTitleMarks');
+        if (host) host.innerHTML = note ? titleMarksHtml(note) : '';
     };
     function updateMemoBtn(note) {
         const btn = $('memoBtn');
@@ -3010,6 +3044,7 @@ RemminStore.ready.then(async () => {
         btn.title = on ? 'MEMO (collapsed in calendar). Click to make it a normal note again.'
             : 'Make MEMO (collapse note in calendar)';
         btn.setAttribute('aria-label', btn.title);
+        updateNoteTitleMarks(note);
     }
     $('memoBtn').addEventListener('click', () => {
         const note = noteById(state.currentNoteId);
@@ -3017,7 +3052,7 @@ RemminStore.ready.then(async () => {
         flushEditor();
         note.memo = !note.memo;
         if (!note.memo) delete note.memo;
-        note.title = markTitle(note, note.title);
+        note.title = cleanMarkedTitle(note, note.title);
         $('noteTitle').value = note.title;
         touch(note);
         updateMemoBtn(note);
@@ -3036,6 +3071,7 @@ RemminStore.ready.then(async () => {
         btn.title = on ? 'Private: this note asks for your Private Note Pass. Click to make it normal again.'
             : 'Make Private: ask for a pass every time this note is opened';
         btn.setAttribute('aria-label', on ? 'Private note' : 'Make Private');
+        updateNoteTitleMarks(note);
     }
     $('privateBtn').addEventListener('click', () => {
         const note = noteById(state.currentNoteId);
@@ -3047,7 +3083,7 @@ RemminStore.ready.then(async () => {
         flushEditor();
         note.private = !note.private;
         if (note.private) unlockedNoteId = note.id; // stays open until you open it again
-        note.title = markTitle(note, note.title);
+        note.title = cleanMarkedTitle(note, note.title);
         $('noteTitle').value = note.title;
         touch(note);
         if (state.prefs.activeTab === 'calendar') renderCalendar();
@@ -3092,8 +3128,9 @@ RemminStore.ready.then(async () => {
         const note = noteById(state.currentNoteId);
         if (!note || isPrivateLocked(note)) return;
         if (grid3d) grid3d.flush();
-        let title = $('noteTitle').value;
-        if ((note.memo || note.private) && markTitle(note, title) !== title.trim()) { title = markTitle(note, title); $('noteTitle').value = title; } // memos keep their 📝, private notes their 🔒
+        let title = cleanMarkedTitle(note, $('noteTitle').value);
+        if (note.memo || note.private) title = title.trim();
+        if (title !== $('noteTitle').value) $('noteTitle').value = title;
         let html = note.html;
         let content = note.content;
         if (textDirty) {
@@ -4633,11 +4670,11 @@ RemminStore.ready.then(async () => {
     const pointAnchor = document.createElement('span');
     pointAnchor.className = 'point-anchor';
     document.body.appendChild(pointAnchor);
-    function menuAt(x, y, title, actions) {
+    function menuAt(x, y, title, actions, options) {
         pointAnchor.style.left = `${x}px`;
         pointAnchor.style.top = `${y}px`;
         closeMenu();
-        showMenu(pointAnchor, title, actions);
+        showMenu(pointAnchor, title, actions, options);
     }
 
     /* ---- a small bar with the options of what you clicked (picture, video, audio, sticky note…), right above it ----
@@ -11047,12 +11084,12 @@ RemminStore.ready.then(async () => {
                 // the start time left of the title (e.g. 14:00 Meeting)
                 ...scheduled.map((n) => {
                     const start = hm(occurrenceOn(n, day));
-                    return `<div class="calendar-chip${isRecurring(n) ? ' recurring' : ''}" draggable="true" data-note-id="${n.id}" style="${noteChipStyle(n)}" title="${start} ${escapeHtml(n.title.trim() || 'Untitled')} – click to open, drag to another day"><span class="calendar-chip-time">${start}</span>${escapeHtml(n.title.trim() || 'Untitled')}</div>`;
+                    return `<div class="calendar-chip${isRecurring(n) ? ' recurring' : ''}" draggable="true" data-note-id="${n.id}" style="${noteChipStyle(n)}" title="${start} ${escapeHtml(markTitle(n, n.title) || 'Untitled')} – click to open, drag to another day"><span class="calendar-chip-time">${start}</span>${markTitleHtml(n, n.title)}</div>`;
                 })
             ];
             if (holidays.length) cell.classList.add('has-holiday');
             const memoMark = memos.length
-                ? `<span class="calendar-memo" title="${escapeHtml(memos.map((m) => m.title.trim() || 'Untitled').join('\n'))}">${MEMO}</span>` : '';
+                ? `<span class="calendar-memo" title="${escapeHtml(memos.map((m) => markTitle(m, m.title) || 'Untitled').join('\n'))}">${MEMO}</span>` : '';
             // all chips go in; fitMonthChips below hides the ones that do not fit behind "+X more"
             cell.innerHTML = `<div class="calendar-day-number">${day.getDate()}${memoMark}</div>` +
                 (items.length
@@ -11199,7 +11236,7 @@ RemminStore.ready.then(async () => {
                         <button class="folder-action-btn note-rename" data-note-id="${n.id}" title="Rename note">Rename</button>
                         <button class="folder-action-btn folder-delete note-delete" data-note-id="${n.id}" title="Delete note">Delete</button>
                     </span>
-                    <div translate="no">${escapeHtml(markTitle(n, n.title) || 'Untitled')}</div>
+                    <div translate="no">${markTitleHtml(n, n.title)}</div>
                     <div class="calendar-note-time">${quickTime(n, day)}${n.alarmEnabled ? ' · alarm' : ''}${n.emailEnabled ? ' · email' : ''}${isRecurring(n) ? ' · ' + repeatSummary(n) : ''}</div>
                 </div>`).join('')
             : (holidays.length ? '' : '<div class="calendar-hint">No notes scheduled for this day.</div>'));
@@ -11290,9 +11327,9 @@ RemminStore.ready.then(async () => {
             });
         });
 
-        // the title with its marks (a memo's title already starts with its 📝)
-        const title = (n) => escapeHtml(markTitle(n, n.title) || 'Untitled');
-        const tip = (n, occ) => escapeHtml(`${n.title.trim() || 'Untitled'} · ${hm(occ)}${n.memo ? '' : endText(n, occ)}${isRecurring(n) ? ` · ${repeatSummary(n)}` : ''} – click to open, drag to another time or day`);
+        // the title with its marks
+        const title = (n) => markTitleHtml(n, n.title);
+        const tip = (n, occ) => escapeHtml(`${markTitle(n, n.title) || 'Untitled'} · ${hm(occ)}${n.memo ? '' : endText(n, occ)}${isRecurring(n) ? ` · ${repeatSummary(n)}` : ''} – click to open, drag to another time or day`);
         const topCells = wins.map((w) => {
             const holidays = holidaysOn(w.d).map((h) => `<div class="holiday-chip" title="${escapeHtml(holidayTitle(h))}">${escapeHtml(h.name)}</div>`);
             const chips = w.top.map(({ n, occ, key }) =>
@@ -11552,7 +11589,7 @@ RemminStore.ready.then(async () => {
         const note = item && noteById(item.dataset.noteId);
         if (!note) return;
         e.preventDefault();
-        menuAt(e.clientX, e.clientY, note.title.trim() || 'Untitled', ctNoteActions(note, keyToDate(item.dataset.date)));
+        menuAt(e.clientX, e.clientY, markTitle(note, note.title) || 'Untitled', ctNoteActions(note, keyToDate(item.dataset.date)), { titleHtml: markTitleHtml(note, note.title) });
     });
     // drag & drop: a note to another time (in a day column) or another day (its header / the row above the times)
     let ctGrab = 0;
@@ -12829,7 +12866,7 @@ RemminStore.ready.then(async () => {
     async function removeFromDate(noteId, day) {
         const note = noteById(noteId);
         if (!note || !day) return;
-        const title = note.title.trim() || 'Untitled';
+        const title = markTitle(note, note.title) || 'Untitled';
         const dateLabel = `${day.getDate()} ${MONTHS[day.getMonth()]}`;
         let choice;
         if (isRecurring(note)) {
@@ -12893,7 +12930,7 @@ RemminStore.ready.then(async () => {
                 return `<button type="button" class="picker-item${onDay ? ' on-day' : ''}" data-note-id="${n.id}">
                     <span class="picker-dot" style="${n.color ? `background:${n.color}` : ''}"></span>
                     <span class="picker-text">
-                        <span class="picker-title">${escapeHtml(n.title.trim() || 'Untitled')}</span>
+                        <span class="picker-title">${markTitleHtml(n, n.title)}</span>
                         <span class="picker-meta">${escapeHtml(onDay ? 'Already on this day' : when)}</span>
                     </span>
                 </button>`;
@@ -12933,13 +12970,13 @@ RemminStore.ready.then(async () => {
             const note = noteById(calMore.dataset.noteId);
             const day = state.calendarDay;
             if (!note) return;
-            showActionSheet(note.title.trim() || 'Untitled', [
+            showActionSheet(markTitle(note, note.title) || 'Untitled', [
                 { label: 'Open note', run: () => openNoteFromCalendar(note.id) },
                 { label: 'Change date / time…', run: () => openPlanFromTreeModal(note.id, day || new Date()) },
                 { label: 'Remove from date', run: () => removeFromDate(note.id, day) },
                 { label: 'Rename', run: () => renameNote(note.id) },
                 { label: 'Delete', danger: true, run: () => deleteNote(note.id) }
-            ]);
+            ], markTitleHtml(note, note.title));
             return;
         }
         const unschedule = e.target.closest('.note-unschedule');
@@ -13007,7 +13044,7 @@ RemminStore.ready.then(async () => {
         const note = noteById(noteId);
         if (!note) return;
         pendingPlan = { noteId, day: new Date(day.getFullYear(), day.getMonth(), day.getDate()) };
-        $('planFromTreeNoteTitle').textContent = note.title.trim() || 'Untitled';
+        $('planFromTreeNoteTitle').innerHTML = markTitleHtml(note, note.title);
         const existing = parseDate(note.scheduledAt);
         let timeStr = '09:00:00';
         if (at) {
@@ -24947,6 +24984,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'Memo and Private markers are now separate icons before note titles instead of prefixes stored in titles; existing titles are cleaned and the Private lock is yellow-orange',
         'The broadcast now scrolls continuously and pauses at the current position while hovered or focused',
         'The alarm mute indicator now keeps its dot centered above a two-line, centered label',
         'Phone media notifications now support seeking, elapsed/total time and previous/next; alarm dismissal syncs between devices, a top-bar dot mutes alarms per device, and scheduled notes without alarm or email now notify on Android and Windows',
@@ -25075,7 +25113,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Update 2.5.3: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Update 2.5.4: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)
@@ -27045,7 +27083,7 @@ RemminStore.ready.then(async () => {
         }
         const folderId = dictateFolder(a.folder);
         const note = blankNote({ scheduledAt: when ? toLocalIso(when) : null, folderId });
-        note.title = title;
+        note.title = cleanMarkedTitle(note, title);
         const body = typeof a.text === 'string' ? a.text.trim().slice(0, 20000) : '';
         if (body) { note.content = body; note.html = textToHtml(body); const id = uid(); note.wins = [{ id, type: 'text', name: 'Text', at: note.createdAt }]; note.winActive = { text: id }; note.windows = ['text']; } // (the text is in a Text window in the Workspace)
         if (when) {
@@ -27075,7 +27113,7 @@ RemminStore.ready.then(async () => {
         if (r.folderId) bits.push(`📁 ${folderPath(r.folderId)}`);
         if (r.missingFolder) bits.push(`no folder “${r.missingFolder}” found`);
         return `<div class="dictate-item"><span class="dictate-icon">${r.when ? '📅' : '📄'}</span>` +
-            `<div class="dictate-main"><div class="dictate-title">${escapeHtml(n.title)}</div><div class="dictate-sub">${escapeHtml(bits.join(' · '))}</div></div>` +
+            `<div class="dictate-main"><div class="dictate-title">${markTitleHtml(n, n.title)}</div><div class="dictate-sub">${escapeHtml(bits.join(' · '))}</div></div>` +
             `<button class="btn dictate-open" type="button" data-note-id="${n.id}"${r.when ? ' data-planned="1"' : ''}>Open</button></div>`;
     }
     // what is planned on the asked days, for the AI to answer from: titles and times only (private notes hidden)
@@ -27091,7 +27129,7 @@ RemminStore.ready.then(async () => {
                 holidays: holidaysOn(d).map((h) => h.name),
                 notes: notesOnDay(d).map((n) => ({
                     time: quickTime(n, d),
-                    title: n.private ? '(a private note)' : (n.title.trim() || 'Untitled').replace(/^📝\s*/, '').slice(0, 120),
+                    title: n.private ? '(a private note)' : (cleanMarkedTitle(n, n.title).trim() || 'Untitled').slice(0, 120),
                     ...(n.memo ? { memo: true } : {}),
                     ...(n.alarmEnabled ? { alarm: true } : {})
                 }))
@@ -27147,7 +27185,7 @@ RemminStore.ready.then(async () => {
             out.push(`<div class="dictate-day"><div class="dictate-day-head">${escapeHtml(dictateDay(d))}</div>` +
                 holidays.map((h) => `<div class="dictate-agenda holiday">🎉 ${escapeHtml(h.name)}</div>`).join('') +
                 notes.map((n) => `<button type="button" class="dictate-agenda" data-note-id="${n.id}" data-planned="1">` +
-                    `<span class="dictate-agenda-time">${escapeHtml(quickTime(n, d))}</span> ${escapeHtml(markTitle(n, n.title) || 'Untitled')}</button>`).join('') +
+                    `<span class="dictate-agenda-time">${escapeHtml(quickTime(n, d))}</span> ${markTitleHtml(n, n.title)}</button>`).join('') +
                 (notes.length || holidays.length ? '' : '<div class="dictate-sub">Nothing planned</div>') + '</div>');
         }
         if (!out.length) out.push(`<div class="dictate-sub">Nothing planned from ${escapeHtml(dictateDay(from))} to ${escapeHtml(dictateDay(to))}</div>`);
@@ -27176,21 +27214,21 @@ RemminStore.ready.then(async () => {
         if (exact.length === 1) return { note: exact[0], matches };
         return matches.length === 1 ? { note: matches[0], matches } : { note: null, matches };
     }
-    const dictateTitle = (n) => (n.title.trim() || 'Untitled').replace(/^📝\s*/, '').slice(0, 120);
+    const dictateTitle = (n) => (cleanMarkedTitle(n, n.title).trim() || 'Untitled').slice(0, 120);
     const dictateNoMatch = (query) => I18N.tr(`No note found for "${String(query || '').trim()}"`);
     // the notes a "find" found: clickable, like the agenda list
     function dictateFoundHtml(found, query) {
         if (!found.length) return `<div class="dictate-error">⚠️ ${escapeHtml(dictateNoMatch(query))}</div>`;
         return `<div class="dictate-agenda-box"><div class="dictate-agenda-count">🔍 ${escapeHtml(I18N.tr(`${found.length} note${found.length === 1 ? '' : 's'} found`))}</div>` +
             found.map((n) => `<button type="button" class="dictate-agenda" data-note-id="${n.id}">` +
-                `<span class="dictate-agenda-time">📄</span> ${escapeHtml(markTitle(n, n.title) || 'Untitled')}</button>`).join('') + '</div>';
+                `<span class="dictate-agenda-time">📄</span> ${markTitleHtml(n, n.title)}</button>`).join('') + '</div>';
     }
     // no clear note: nothing found, or "which one?" — clicking a candidate carries out the pending action on it
     function dictateWhichHtml(matches, query) {
         if (!matches.length) return `<div class="dictate-error">⚠️ ${escapeHtml(dictateNoMatch(query))}</div>`;
         return `<div class="dictate-agenda-box"><div class="dictate-agenda-count">${escapeHtml(I18N.tr('Which note do you mean?'))}</div>` +
             matches.slice(0, 8).map((n) => `<button type="button" class="dictate-agenda" data-dictate-pick="${n.id}">` +
-                `<span class="dictate-agenda-time">📄</span> ${escapeHtml(markTitle(n, n.title) || 'Untitled')}</button>`).join('') + '</div>';
+                `<span class="dictate-agenda-time">📄</span> ${markTitleHtml(n, n.title)}</button>`).join('') + '</div>';
     }
     // what is in the found notes, for the AI to answer from (private notes hidden, like the agenda)
     function dictateFoundData(notes) {
@@ -27208,7 +27246,7 @@ RemminStore.ready.then(async () => {
         if (a.type === 'open') {
             const say = I18N.tr(`Opened "${title}"`);
             return { openId: note.id, say, html: `<div class="dictate-item"><span class="dictate-icon">📄</span>` +
-                `<div class="dictate-main"><div class="dictate-title">${escapeHtml(markTitle(note, note.title) || 'Untitled')}</div><div class="dictate-sub">${escapeHtml(say)}</div></div></div>` };
+                `<div class="dictate-main"><div class="dictate-title">${markTitleHtml(note, note.title)}</div><div class="dictate-sub">${escapeHtml(say)}</div></div></div>` };
         }
         if (note.private) {
             const say = I18N.tr(`"${title}" is private: change or delete it in the app itself`);
@@ -27228,7 +27266,7 @@ RemminStore.ready.then(async () => {
             const say = I18N.tr('Nothing to do was understood: try again');
             return { say, html: `<div class="dictate-error">⚠️ ${escapeHtml(say)}</div>` };
         }
-        if (newTitle) note.title = newTitle;
+        if (newTitle) note.title = cleanMarkedTitle(note, newTitle);
         if (addText) {
             note.content = note.content ? `${note.content.replace(/\s+$/, '')}\n${addText}` : addText;
             note.html = textToHtml(note.content);
@@ -27236,7 +27274,7 @@ RemminStore.ready.then(async () => {
         note.modifiedAt = new Date().toISOString();
         if (state.currentNoteId === note.id) renderEditor();
         return { changed: true, html: `<div class="dictate-item"><span class="dictate-icon">✏️</span>` +
-            `<div class="dictate-main"><div class="dictate-title">${escapeHtml(markTitle(note, note.title) || 'Untitled')}</div><div class="dictate-sub">${escapeHtml(I18N.tr('Updated'))}</div></div>` +
+            `<div class="dictate-main"><div class="dictate-title">${markTitleHtml(note, note.title)}</div><div class="dictate-sub">${escapeHtml(I18N.tr('Updated'))}</div></div>` +
             `<button class="btn dictate-open" type="button" data-note-id="${note.id}">Open</button></div>` };
     }
     async function dictateCarryOut(out) {
@@ -27679,13 +27717,13 @@ RemminStore.ready.then(async () => {
             && sameData(a.deleted, b.deleted) && sameData(a.privatePass || null, b.privatePass || null)
             && sameData(a.settings || null, b.settings || null)
             && sameData(a.alarmDismissals || {}, b.alarmDismissals || {})
-            && sameList((a.trash || []).map((t) => [t.note.id, t.deletedAt]), (b.trash || []).map((t) => [t.note.id, t.deletedAt]))
+            && sameList((a.trash || []).map((t) => [t.note.id, t.deletedAt, noteKey(t.note)]), (b.trash || []).map((t) => [t.note.id, t.deletedAt, noteKey(t.note)]))
             && sameData(a.trashGone || {}, b.trashGone || {})
             && mediaSig(a.media) === mediaSig(b.media);
     }
     // what a sync sends, as one text (to see later whether anything changed here since that sync); a changed note has a new date
     const syncSig = (s) => JSON.stringify([s.notes.map((n) => [n.id, noteKey(n)]), s.folders, s.deleted, s.privatePass || null, s.settings || null,
-        s.alarmDismissals || {}, (s.trash || []).map((t) => [t.note.id, t.deletedAt]), s.trashGone || {}, mediaSig(s.media)]);
+        s.alarmDismissals || {}, (s.trash || []).map((t) => [t.note.id, t.deletedAt, noteKey(t.note)]), s.trashGone || {}, mediaSig(s.media)]);
 
     /* This device's data as it is right now. No deep copy (that took a while with big drawings): merging never
      * changes these objects. (An edit made while a push is on its way can end up in that push: no harm, it is
@@ -27733,8 +27771,13 @@ RemminStore.ready.then(async () => {
             const have = state.media[id] || state.mediaGone[id];
             if (!have || have.length > text.length) takeMedia(id, storable(text), media[id]);
         });
+        let titleMarksCleaned = false;
+        const migrate = (n) => {
+            if (migrateNote(n)) titleMarksCleaned = true;
+            return picsOut(n);
+        };
         const snap = {
-            notes: notes.map((n) => { migrateNote(n); return picsOut(n); }),
+            notes: notes.map(migrate),
             folders: (Array.isArray(data) ? [] : (data.folders || [])).map((f) => { migrateFolder(f); return f; }),
             deleted: normalizeDeleted(Array.isArray(data) ? null : data.deleted),
             privatePass: Array.isArray(data) ? null : validPass(data.privatePass),
@@ -27742,10 +27785,11 @@ RemminStore.ready.then(async () => {
             alarmDismissals: validAlarmDismissals(Array.isArray(data) ? null : data.alarmDismissals),
             trash: Array.isArray(data) || !Array.isArray(data.trash) ? [] : data.trash
                 .filter((t) => t && t.note && typeof t.note.id === 'string' && typeof t.deletedAt === 'string')
-                .map((t) => { migrateNote(t.note); return { note: picsOut(t.note), deletedAt: t.deletedAt }; }),
+                .map((t) => ({ note: migrate(t.note), deletedAt: t.deletedAt })),
             trashGone: Array.isArray(data) || !data.trashGone || typeof data.trashGone !== 'object' ? {} : data.trashGone,
             updatedAt: Array.isArray(data) ? null : (data.updatedAt || null),
-            media
+            media,
+            titleMarksCleaned
         };
         return snap;
     }
@@ -28362,7 +28406,7 @@ RemminStore.ready.then(async () => {
                         applySnapshot(merged);
                         pulled = true;
                     }
-                    needPush = !newerElsewhere && (!remote || !!remote.forcePush || !sameSnapshot(merged, remoteSnap));
+                    needPush = !newerElsewhere && (!remote || !!remote.forcePush || !!(remoteSnap && remoteSnap.titleMarksCleaned) || !sameSnapshot(merged, remoteSnap));
                     // what this sync leaves on the other side (taken now, before anything can be edited again)
                     if (p.quickCheck && !newerElsewhere) sig = syncSig(merged);
                 }
@@ -28924,7 +28968,7 @@ RemminStore.ready.then(async () => {
     }
 
     function showReminder(note, dueTime) {
-        const title = note.title.trim() || 'Untitled';
+        const title = markTitle(note, note.title) || 'Untitled';
         const body = note.private ? 'Private note' : (note.content.trim().slice(0, 120) || 'Scheduled note');
         const plugin = nativeAlarms();
         if (plugin && typeof plugin.remind === 'function') {
@@ -29010,7 +29054,7 @@ RemminStore.ready.then(async () => {
                 changed = true;
                 stopAlarmSound();
                 const final = (runtime.snoozes || 0) >= ALARM_MAX_SNOOZES;
-                const title = note.title.trim() || 'Untitled';
+                const title = markTitle(note, note.title) || 'Untitled';
                 if (now - runtime.nextAt > ALARM_GRACE_MS) {
                     runtime.nextAt = null; // (the app was closed meanwhile: no late snooze)
                 } else if (final || runtime.lastRing) {
@@ -29187,7 +29231,7 @@ RemminStore.ready.then(async () => {
         const rings = [];
         (notes || []).forEach((note) => {
             if (!note.scheduledAt) return;
-            const title = (String(note.title || '').trim() || 'Untitled').slice(0, 80);
+            const title = markTitle(note, String(note.title || '').trim() || 'Untitled').slice(0, 80);
             if (!note.alarmEnabled && !note.emailEnabled) {
                 upcomingReminderTimes(note, now).forEach((at) => rings.push({
                     rc: nativeRequestCode(note.id, at, 'reminder'), noteId: note.id,
@@ -29398,7 +29442,7 @@ RemminStore.ready.then(async () => {
         (notes || []).forEach((note) => {
             if (!note || !note.scheduledAt || note.private) return;
             const duration = noteDurationMin(note);
-            const title = (String(note.title || '').trim() || I18N.tr('Untitled')).slice(0, 160);
+            const title = (markTitle(note, note.title) || I18N.tr('Untitled')).slice(0, 160);
             const text = htmlToText(note.html || textToHtml(note.content || '')).replace(/\s+/g, ' ').trim().slice(0, 300);
             const color = /^#[0-9a-f]{6}$/i.test(note.color || '') ? note.color : '#3e3e3e';
             const textColor = textColorFor(color);
@@ -29511,7 +29555,7 @@ RemminStore.ready.then(async () => {
     function mediaTitle(el) {
         let t = '';
         try { t = (el && el.title) || ''; } catch (_) {}
-        if (!t) { const n = noteById(state.currentNoteId); t = n ? String(n.title || '') : ''; }
+        if (!t) { const n = noteById(state.currentNoteId); t = n ? markTitle(n, String(n.title || '')) : ''; }
         return (String(t || '').trim() || 'Remmin').slice(0, 80);
     }
 
@@ -29647,7 +29691,7 @@ RemminStore.ready.then(async () => {
     // final: snoozed ALARM_MAX_SNOOZES times already, so this is the Final Alarm (it can only be stopped)
     // dueTime: when the alarm was set to ring, start: when the note starts (the same, unless it plays early)
     function showAlarm(note, dueTime, start, ring = 1, lastRing = false, final = false) {
-        const title = note.title.trim() || 'Untitled';
+        const title = markTitle(note, note.title) || 'Untitled';
         const early = earlyText(note);
         const when = early ? `${formatOccurrence(start)} (${early} early)` : formatTime(toLocalIso(start));
         const body = note.private ? 'Private note' : (note.content.trim().slice(0, 120) || 'Scheduled note');
@@ -30531,9 +30575,9 @@ RemminStore.ready.then(async () => {
 
     /* ---------------- action menu (the ⋯ buttons on phones) ---------------- */
     let sheetActions = [];
-    function showActionSheet(title, actions) {
+    function showActionSheet(title, actions, titleHtml = null) {
         sheetActions = actions;
-        $('actionSheetTitle').textContent = title;
+        $('actionSheetTitle').innerHTML = titleHtml === null ? escapeHtml(title) : titleHtml;
         $('actionSheetButtons').innerHTML = actions.map((a, i) =>
             `<button type="button" class="btn action-btn${a.danger ? ' danger' : ''}${a.bg ? ' has-bg' : ''}" data-i="${i}"${a.bg ? ` style="--menu-bg:${a.bg}"` : ''}>${escapeHtml(a.label)}</button>`).join('');
         openModal('actionSheet');
@@ -30882,7 +30926,7 @@ RemminStore.ready.then(async () => {
             return `<button type="button" class="so-item" data-id="${escapeHtml(r.note.id)}">
                 <span class="so-rank">${i + 1}</span>
                 <span class="so-main">
-                    <span class="so-title">${escapeHtml(markTitle(r.note, r.note.title) || 'Untitled')}</span>
+                    <span class="so-title">${markTitleHtml(r.note, r.note.title)}</span>
                     <span class="so-bar"><span style="width:${Math.max(1, r.total / max * 100).toFixed(1)}%"></span></span>
                     <span class="so-bits">${escapeHtml(bits || 'almost nothing')}${shared ? ` · ${shared} video${shared > 1 ? 's' : ''} also used in other notes` : ''}</span>
                 </span>
@@ -30902,15 +30946,15 @@ RemminStore.ready.then(async () => {
         };
         const usedBy = new Map();
         const add = (id, who) => { if (remote[id]) { if (!usedBy.has(id)) usedBy.set(id, new Set()); usedBy.get(id).add(who); } };
-        state.notes.forEach((n) => idsOf(n).forEach((id) => add(id, markTitle(n, n.title) || 'Untitled')));
-        (state.trash || []).forEach((t) => { if (t && t.note) idsOf(t.note).forEach((id) => add(id, `🗑 ${t.note.title || 'Untitled'} (in the Trash)`)); });
+        state.notes.forEach((n) => idsOf(n).forEach((id) => add(id, markTitleHtml(n, n.title))));
+        (state.trash || []).forEach((t) => { if (t && t.note) idsOf(t.note).forEach((id) => add(id, `🗑 ${markTitleHtml(t.note, t.note.title)} (in the Trash)`)); });
         const files = Object.entries(remote).map(([id, info]) => ({ id, info: info || {}, users: [...(usedBy.get(id) || [])] }))
             .sort((a, b) => (a.users.length ? 1 : 0) - (b.users.length ? 1 : 0) || (b.info.len || 0) - (a.info.len || 0));
         const total = files.reduce((t, f) => t + Math.round((f.info.len || 0) * 0.75), 0);
         return `<div class="so-gh-head">Files on GitHub (remmin-media) · ${files.length} · ${fmtSize(total)}</div>` + files.map((f) => {
             const mime = f.info.mime || '';
             const kind = mime.startsWith('image/') ? '🖼 Picture' : mime.startsWith('audio/') ? '🎵 Audio' : mime.startsWith('video/') ? '🎬 Video' : '📦 File';
-            const who = f.users.length ? `Used in: ${escapeHtml(f.users.join(', '))}`
+            const who = f.users.length ? `Used in: ${f.users.join(', ')}`
                 : '<span class="so-unused">No note uses it any more: it is removed from GitHub at the next sync</span>';
             return `<div class="so-gh-file"><span class="so-gh-kind">${kind}</span><span class="so-gh-who">${who}</span><span class="so-size">${fmtSize(Math.round((f.info.len || 0) * 0.75))}</span></div>`;
         }).join('');

@@ -24947,6 +24947,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2026-12-08.1'; // 2026-12-08: media in parts on GitHub (an older Remmin would remove the parts)
     const PATCH_HISTORY = [
+        'The broadcast now scrolls continuously and pauses at the current position while hovered or focused',
         'The alarm mute indicator now keeps its dot centered above a two-line, centered label',
         'Phone media notifications now support seeking, elapsed/total time and previous/next; alarm dismissal syncs between devices, a top-bar dot mutes alarms per device, and scheduled notes without alarm or email now notify on Android and Windows',
         'Android: adding pictures from the phone now handles blank or incorrect MIME types and HEIC/HEIF photos, converts them to sync-safe images in small chunks, and keeps internal picture copies intact',
@@ -25074,7 +25075,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Update 2.5.2: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Update 2.5.3: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)

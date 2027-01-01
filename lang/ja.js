@@ -1929,5 +1929,6 @@ I18N.add('ja', {
     "Unmuted": "音オン",
     "Muted": "ミュート",
     "The alarm mute indicator now keeps its dot centered above a two-line, centered label": "アラームミュートの点が、常に2行で中央揃えのラベルの上に中央配置されるようになりました",
+    "The broadcast now scrolls continuously and pauses at the current position while hovered or focused": "ブロードキャストは常時スクロールし、ホバーまたはフォーカス中は現在位置で一時停止するようになりました",
     "Phone media notifications now support seeking, elapsed/total time and previous/next; alarm dismissal syncs between devices, a top-bar dot mutes alarms per device, and scheduled notes without alarm or email now notify on Android and Windows": "スマートフォンのメディア通知で、シーク、経過時間／合計時間、前へ／次へに対応しました。アラームの解除はデバイス間で同期され、上部バーの点でデバイスごとにアラームをミュートできます。アラームもメールもない予定ノートも、Android と Windows で通知されるようになりました"
 });

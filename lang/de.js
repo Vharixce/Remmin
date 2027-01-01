@@ -1929,5 +1929,6 @@ I18N.add('de', {
     "Unmuted": "Mit Ton",
     "Muted": "Stumm",
     "The alarm mute indicator now keeps its dot centered above a two-line, centered label": "Der Punkt für die Alarmstummschaltung ist jetzt zentriert über einem immer zweizeiligen, zentrierten Label ausgerichtet",
+    "The broadcast now scrolls continuously and pauses at the current position while hovered or focused": "Der Broadcast-Text läuft jetzt kontinuierlich und pausiert an der aktuellen Position bei Hover oder Fokus",
     "Phone media notifications now support seeking, elapsed/total time and previous/next; alarm dismissal syncs between devices, a top-bar dot mutes alarms per device, and scheduled notes without alarm or email now notify on Android and Windows": "Media-Benachrichtigungen auf dem Smartphone unterstützen jetzt Spulen, verstrichene/Gesamtzeit und Zurück/Weiter; das Schließen von Alarmen wird zwischen Geräten synchronisiert, ein Punkt in der oberen Leiste stummschaltet Alarme pro Gerät, und geplante Notizen ohne Alarm oder E-Mail melden sich jetzt unter Android und Windows"
 });

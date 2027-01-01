@@ -2433,9 +2433,9 @@ body.clock-dragging, body.clock-dragging * { cursor: grabbing !important; user-s
             mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
 }
 .broadcast[hidden] { display: none; }
-.broadcast-track { display: inline-flex; }
+.broadcast-track { display: inline-flex; will-change: transform; animation: broadcast-scroll var(--broadcast-time, 20s) linear infinite; }
 .broadcast-track span { padding-right: 48px; }
-.broadcast:hover .broadcast-track, .broadcast:focus .broadcast-track { will-change: transform; animation: broadcast-scroll var(--broadcast-time, 20s) linear infinite; }
+.broadcast:hover .broadcast-track, .broadcast:focus .broadcast-track { animation-play-state: paused; }
 @keyframes broadcast-scroll { from { transform: translateX(0); } to { transform: translateX(-50%); } }
 @media (prefers-reduced-motion: reduce) { .broadcast-track { animation: none !important; will-change: auto; } }
 @media (max-width: 760px) { .broadcast { min-width: 70px; font-size: 11px; } }

@@ -1926,5 +1926,8 @@ I18N.add('fr', {
     "Refresh": "Actualiser",
     "Alarms Unmuted": "Alarmes avec son",
     "Alarms Muted": "Alarmes coupées",
+    "Unmuted": "Avec son",
+    "Muted": "Coupées",
+    "The alarm mute indicator now keeps its dot centered above a two-line, centered label": "Le point de coupure des alarmes est maintenant centré au-dessus d’une étiquette toujours sur deux lignes et centrée",
     "Phone media notifications now support seeking, elapsed/total time and previous/next; alarm dismissal syncs between devices, a top-bar dot mutes alarms per device, and scheduled notes without alarm or email now notify on Android and Windows": "Les notifications média du téléphone permettent maintenant de se déplacer dans le média, d’afficher le temps écoulé/total et de passer au précédent/suivant ; la fermeture des alarmes se synchronise entre les appareils, un point dans la barre supérieure coupe les alarmes par appareil, et les notes planifiées sans alarme ni e-mail notifient désormais sous Android et Windows"
 });

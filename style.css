@@ -4137,10 +4137,11 @@ html.grid3d-fullscreen #grid3dContainer {
 }
 
 .topbar-actions { display: flex; align-items: center; gap: 2px; flex: none; }
-.alarm-mute-btn { display: inline-flex; flex-direction: column; justify-content: center; gap: 3px; min-width: 72px; min-height: 38px; padding: 4px 6px; white-space: normal; }
-.alarm-mute-dot { width: 10px; height: 10px; flex: none; border-radius: 50%; background: #22a06b; box-shadow: 0 0 6px 2px rgba(34, 160, 107, .55); }
+.alarm-mute-btn { display: inline-flex; flex: none; flex-direction: column; align-items: center; justify-content: center; gap: 3px; width: 72px; min-width: 72px; min-height: 38px; padding: 4px 6px; white-space: nowrap; }
+.alarm-mute-dot { align-self: center; width: 10px; height: 10px; flex: none; border-radius: 50%; background: #22a06b; box-shadow: 0 0 6px 2px rgba(34, 160, 107, .55); }
 .alarm-mute-btn.muted .alarm-mute-dot { background: var(--danger); box-shadow: 0 0 6px 2px rgba(248, 113, 113, .55); }
-.alarm-mute-label { display: block; max-width: 72px; font-size: 9px; font-weight: 600; line-height: 1.15; text-align: center; white-space: normal; }
+.alarm-mute-label { display: flex; flex-direction: column; align-items: center; justify-content: center; width: 100%; font-size: 9px; font-weight: 600; line-height: 1.15; text-align: center; white-space: nowrap; }
+.alarm-mute-label > span { display: block; width: 100%; text-align: center; white-space: nowrap; }
 /* Account login and E2EE */
 .account-modal { width: 520px; }
 .account-modal form { display: flex; flex-direction: column; gap: 12px; }
@@ -4156,8 +4157,8 @@ html.grid3d-fullscreen #grid3dContainer {
 #accountLoggedOut[hidden], #accountLoggedIn[hidden], #accountRecovery[hidden], #accountDisableRow[hidden],
 #accountUnlockForm[hidden], #accountActions[hidden], #accountSecretRepeatRow[hidden] { display: none; }
 @media (max-width: 760px) {
-    .alarm-mute-btn { min-width: 64px; padding: 4px; }
-    .alarm-mute-label { max-width: 64px; font-size: 8px; }
+    .alarm-mute-btn { width: 64px; min-width: 64px; padding: 4px; }
+    .alarm-mute-label { font-size: 8px; }
     .topbar-actions #toggleSidebarMain { margin-left: 0; }
     .account-modal { width: 100%; }
 }

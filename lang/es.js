@@ -1926,5 +1926,8 @@ I18N.add('es', {
     "Refresh": "Actualizar",
     "Alarms Unmuted": "Alarmas con sonido",
     "Alarms Muted": "Alarmas silenciadas",
+    "Unmuted": "Con sonido",
+    "Muted": "Silenciadas",
+    "The alarm mute indicator now keeps its dot centered above a two-line, centered label": "El punto de silenciar alarmas ahora está centrado sobre una etiqueta siempre de dos líneas y centrada",
     "Phone media notifications now support seeking, elapsed/total time and previous/next; alarm dismissal syncs between devices, a top-bar dot mutes alarms per device, and scheduled notes without alarm or email now notify on Android and Windows": "Las notificaciones multimedia del teléfono ahora permiten buscar, ver el tiempo transcurrido/total y pasar al anterior/siguiente; el descarte de alarmas se sincroniza entre dispositivos, un punto de la barra superior silencia las alarmas por dispositivo, y las notas programadas sin alarma ni correo ahora notifican en Android y Windows"
 });

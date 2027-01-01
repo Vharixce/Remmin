@@ -1926,5 +1926,8 @@ I18N.add('zh', {
     "Refresh": "刷新",
     "Alarms Unmuted": "闹钟声音已开启",
     "Alarms Muted": "闹钟已静音",
+    "Unmuted": "声音开启",
+    "Muted": "已静音",
+    "The alarm mute indicator now keeps its dot centered above a two-line, centered label": "闹钟静音圆点现在始终居中显示在两行居中对齐的标签上方",
     "Phone media notifications now support seeking, elapsed/total time and previous/next; alarm dismissal syncs between devices, a top-bar dot mutes alarms per device, and scheduled notes without alarm or email now notify on Android and Windows": "手机媒体通知现在支持拖动进度、显示已播放／总时长以及上一个／下一个；闹钟关闭状态会在设备间同步，顶栏圆点可按设备静音闹钟，没有闹钟或电子邮件的日程笔记现在也会在 Android 和 Windows 上发送通知"
 });

@@ -1926,5 +1926,8 @@ I18N.add('ko', {
     "Refresh": "새로 고침",
     "Alarms Unmuted": "알람 소리 켜짐",
     "Alarms Muted": "알람 음소거",
+    "Unmuted": "소리 켜짐",
+    "Muted": "음소거",
+    "The alarm mute indicator now keeps its dot centered above a two-line, centered label": "알람 음소거 점이 항상 두 줄로 가운데 정렬된 레이블 위에 중앙 배치되도록 변경되었습니다",
     "Phone media notifications now support seeking, elapsed/total time and previous/next; alarm dismissal syncs between devices, a top-bar dot mutes alarms per device, and scheduled notes without alarm or email now notify on Android and Windows": "휴폰 미디어 알림에서 탐색, 경과/전체 시간 및 이전/다음을 지원합니다. 알람 해제는 기기 간에 동기화되고, 상단 막대의 점으로 기기별 알람을 음소거할 수 있으며, 알람이나 이메일이 없는 예정 노트도 이제 Android와 Windows에서 알림을 보냅니다"
 });

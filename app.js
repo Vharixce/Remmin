@@ -24988,6 +24988,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2027-01-01.1';
     const PATCH_HISTORY = [
+        'Android: the required APK update opens a tapped alarm in the app with Snooze and a green Stop, and adds a live media timeline with current/total time and dragging on Android 10+ (device dependent)',
         'Android: the required APK update fixes the agenda widget staying on Loading, restores note-row taps, and lets you resize the widget to four cells wide',
         'Title markers now refresh native alarms immediately, old trash imports are cleaned, and older app versions no longer fight the cleaned titles during sync',
         'Memo and Private markers are now separate icons before note titles instead of prefixes stored in titles; existing titles are cleaned and the Private lock is yellow-orange',
@@ -25119,7 +25120,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Update 2.5.6: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Update 2.5.7: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)
@@ -29022,6 +29023,12 @@ RemminStore.ready.then(async () => {
 
     function checkAlarms() {
         const now = Date.now();
+        nativeRingingTimes.forEach((started, id) => {
+            if (!nativeRinging.has(id) || now - started > ALARM_RING_MS + 5000) {
+                nativeRinging.delete(id);
+                nativeRingingTimes.delete(id);
+            }
+        });
         // Re-read so several open tabs don't ring the same alarm twice
         state.alarms = readJSON(STORAGE.alarms, {}) || {};
         state.alarmDismissals = validAlarmDismissals(readJSON(STORAGE.alarmDismissals, {}));
@@ -29103,6 +29110,11 @@ RemminStore.ready.then(async () => {
     const nativeAlarms = () => (isNativePlatform() && window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.RemminAlarms)
         ? Capacitor.Plugins.RemminAlarms : null;
     const nativeRinging = new Map(); // noteIds the phone is ringing right now
+    const nativeRingingTimes = new Map();
+    const markNativeRinging = (id, dueTime) => {
+        nativeRinging.set(id, dueTime);
+        nativeRingingTimes.set(id, Date.now());
+    };
     let nativeLastSignature = null;
     let nativeScheduleBridge = false;
     let nativeVibrationBridge = false;
@@ -29375,9 +29387,13 @@ RemminStore.ready.then(async () => {
             changed = true;
         });
         nativeRinging.clear();
+        nativeRingingTimes.clear();
         (st.ringing || []).forEach((row) => {
             const id = typeof row === 'string' ? row : row && row.noteId;
-            if (id) nativeRinging.set(id, typeof row === 'string' ? 0 : Number(row.dueTime) || 0);
+            const dueTime = typeof row === 'string' ? 0 : Number(row.dueTime) || 0;
+            const runtime = id && state.alarms[id];
+            if (runtime && runtime.dueTime === dueTime && runtime.ringing) return;
+            if (id) markNativeRinging(id, dueTime);
         });
         if (changed) saveAlarms();
     }
@@ -29392,19 +29408,65 @@ RemminStore.ready.then(async () => {
         await syncNativeAlarms(true);
     }
 
+    let nativeAlarmOpenPromise = null;
+    function consumeNativeAlarmOpen() {
+        const plugin = nativeAlarms();
+        if (!plugin || typeof plugin.consumeOpen !== 'function') return Promise.resolve();
+        if (nativeAlarmOpenPromise) return nativeAlarmOpenPromise;
+        nativeAlarmOpenPromise = (async () => {
+            const ev = await plugin.consumeOpen();
+            let row = ev && ev.alarm;
+            if (!row) return;
+            let note = noteById(row.noteId);
+            const dueTime = Number(row.dueTime) || 0;
+            const openedAt = Number(row.at) || dueTime;
+            const now = Date.now();
+            if (!note || !note.alarmEnabled || !note.scheduledAt || !dueTime || now - openedAt > ALARM_GRACE_MS) return;
+            let latest = latestAlarm(note, now);
+            if (!latest || latest.at !== dueTime || alarmDismissal(note.id, dueTime)) return;
+            if (typeof plugin.commitOpen !== 'function') return;
+            const committed = await plugin.commitOpen({ noteId: row.noteId, dueTime });
+            row = committed && committed.alarm;
+            if (!row) return;
+            const adoptedAt = Date.now();
+            note = noteById(row.noteId);
+            latest = note && note.alarmEnabled && note.scheduledAt ? latestAlarm(note, adoptedAt) : null;
+            if (!note || !latest || latest.at !== dueTime || alarmDismissal(note.id, dueTime) || adoptedAt - openedAt > ALARM_GRACE_MS) return;
+            const previous = state.alarms[note.id];
+            if (previous && previous.dueTime === dueTime && previous.ringing && previous.nextAt > adoptedAt) {
+                nativeRinging.delete(note.id);
+                return;
+            }
+            const rings = previous && previous.dueTime === dueTime ? (previous.rings || 0) + 1 : 1;
+            state.alarms[note.id] = Object.assign({}, previous && previous.dueTime === dueTime ? previous : { rings: 0 }, {
+                dueTime, rings, ringing: true, nextAt: adoptedAt + ALARM_RING_MS,
+                lastRing: adoptedAt - dueTime >= ALARM_GIVE_UP_MS,
+                snoozes: Math.max(0, Number(row.snoozes) || 0),
+                snoozePick: Math.max(1, Number(row.snoozeMin) || Number(note.alarmSnoozeMinutes) || 10)
+            });
+            nativeRinging.delete(note.id);
+            saveAlarms();
+            showAlarm(note, dueTime, latest.occ, rings, adoptedAt - dueTime >= ALARM_GIVE_UP_MS,
+                (Number(row.snoozes) || 0) >= ALARM_MAX_SNOOZES);
+            syncNativeAlarms(true);
+        })().catch(() => {}).finally(() => { nativeAlarmOpenPromise = null; });
+        return nativeAlarmOpenPromise;
+    }
+
     function listenNativeAlarmEvents() {
         const plugin = nativeAlarms();
         if (!plugin || typeof plugin.addListener !== 'function') return;
         try {
             plugin.addListener('alarmEvent', (ev) => {
                 if (!ev || !ev.noteId) return;
+                if (ev.type === 'open') { consumeNativeAlarmOpen(); return; }
                 if (ev.type === 'reminder') {
                     state.reminders[ev.noteId] = ev.dueTime;
                     saveReminders();
                     syncNativeAlarms();
                     return;
                 }
-                if (ev.type === 'ring') { nativeRinging.set(ev.noteId, Number(ev.dueTime) || 0); return; }
+                if (ev.type === 'ring') { markNativeRinging(ev.noteId, Number(ev.dueTime) || 0); return; }
                 if (ev.type !== 'end') return;
                 const ringingDue = nativeRinging.get(ev.noteId);
                 if (!ringingDue || ringingDue === Number(ev.dueTime)) nativeRinging.delete(ev.noteId);
@@ -29596,7 +29658,7 @@ RemminStore.ready.then(async () => {
             mediaTimer = setInterval(() => { // keep the notification's progress bar fresh
                 if (!mediaEl || mediaEl.paused) { clearInterval(mediaTimer); mediaTimer = 0; return; }
                 reportMedia('playing', mediaEl);
-            }, 1000);
+            }, 5000);
         });
         ['loadedmetadata', 'durationchange', 'seeked'].forEach((type) => {
             el.addEventListener(type, () => {
@@ -29748,6 +29810,7 @@ RemminStore.ready.then(async () => {
                 }]),
                 {
                     label: 'Stop',
+                    className: 'alarm-stop',
                     onClick: () => dismissAlarm(note, dueTime)
                 }
             ]
@@ -30534,6 +30597,7 @@ RemminStore.ready.then(async () => {
                 const btn = document.createElement('button');
                 btn.type = 'button';
                 btn.className = 'toast-action' + (b.secondary ? ' secondary' : '');
+                if (b.className) btn.classList.add(b.className);
                 btn.textContent = b.label;
                 btn.addEventListener('click', () => {
                     el.remove();
@@ -31052,6 +31116,7 @@ RemminStore.ready.then(async () => {
     const alarmsTabBtn = document.querySelector('.settings-tab[data-tab="alarms"]');
     if (alarmsTabBtn) alarmsTabBtn.hidden = !nativeAlarms();
     await initNativeAlarms();
+    await consumeNativeAlarmOpen();
     await syncNativeWidget(true);
     await consumeNativeWidgetAction();
     checkAlarms();
@@ -31064,7 +31129,7 @@ RemminStore.ready.then(async () => {
     const saveAll = () => { flushEditor(); storeNotes(true); RemminStore.flush(); syncNativeAlarms(true); syncNativeWidget(true); };
     document.addEventListener('visibilitychange', () => {
         if (document.hidden) saveAll();
-        else { initNativeAlarms(); syncNativeWidget(); consumeNativeWidgetAction(); }
+        else { initNativeAlarms().then(consumeNativeAlarmOpen); syncNativeWidget(); consumeNativeWidgetAction(); }
     });
     window.addEventListener('pagehide', saveAll);
     window.addEventListener('resize', () => {

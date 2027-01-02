@@ -8,12 +8,17 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
-import android.media.MediaMetadata;
-import android.media.session.MediaSession;
-import android.media.session.PlaybackState;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
+import androidx.core.app.NotificationCompat;
+import android.support.v4.media.MediaMetadataCompat;
+import android.support.v4.media.session.MediaSessionCompat;
+import android.support.v4.media.session.PlaybackStateCompat;
+import androidx.media.app.NotificationCompat.MediaStyle;
 import java.util.Locale;
 
 /**
@@ -37,14 +42,25 @@ public class MediaService extends Service {
     private static volatile boolean running = false;
     static boolean isRunning() { return running; }
 
-    private MediaSession session;
+    private MediaSessionCompat session;
+    private final Handler handler = new Handler(Looper.getMainLooper());
     private PowerManager.WakeLock wakeLock;
     private String state = "stopped";
     private String title = "Remmin";
     private long durationMs = 0;
     private long positionMs = 0;
+    private long positionChangedAt = 0;
     private boolean canSkip = false;
     private boolean foreground = false;
+
+    private final Runnable positionTick = new Runnable() {
+        @Override public void run() {
+            if (!"playing".equals(state)) return;
+            updateSession(true, false);
+            if (foreground) showForeground(true);
+            handler.postDelayed(this, 1000);
+        }
+    };
 
     @Override
     public IBinder onBind(Intent intent) { return null; }
@@ -53,12 +69,18 @@ public class MediaService extends Service {
     public void onCreate() {
         super.onCreate();
         running = true;
-        session = new MediaSession(this, "RemminMedia");
-        session.setCallback(new MediaSession.Callback() {
+        session = new MediaSessionCompat(this, "RemminMedia");
+        session.setCallback(new MediaSessionCompat.Callback() {
             @Override public void onPlay() { RemminMediaPlugin.notifyMediaEvent("play"); }
             @Override public void onPause() { RemminMediaPlugin.notifyMediaEvent("pause"); }
             @Override public void onStop() { RemminMediaPlugin.notifyMediaEvent("stop"); }
-            @Override public void onSeekTo(long pos) { RemminMediaPlugin.notifyMediaEvent("seek", pos); }
+            @Override public void onSeekTo(long pos) {
+                positionMs = Math.max(0, durationMs > 0 ? Math.min(pos, durationMs) : pos);
+                positionChangedAt = SystemClock.elapsedRealtime();
+                updateSession("playing".equals(state), "stopped".equals(state));
+                if (foreground) showForeground("playing".equals(state));
+                RemminMediaPlugin.notifyMediaEvent("seek", positionMs);
+            }
             @Override public void onSkipToPrevious() { RemminMediaPlugin.notifyMediaEvent("previous"); }
             @Override public void onSkipToNext() { RemminMediaPlugin.notifyMediaEvent("next"); }
         });
@@ -78,8 +100,9 @@ public class MediaService extends Service {
             state = s != null ? s : "stopped";
             String t = intent.getStringExtra("title");
             title = t != null && !t.trim().isEmpty() ? t : "Remmin";
-            durationMs = intent.getLongExtra("durationMs", 0);
-            positionMs = intent.getLongExtra("positionMs", 0);
+            durationMs = Math.max(0, intent.getLongExtra("durationMs", 0));
+            positionMs = Math.max(0, intent.getLongExtra("positionMs", 0));
+            positionChangedAt = SystemClock.elapsedRealtime();
             canSkip = intent.getBooleanExtra("canSkip", false);
             applyState();
         }
@@ -89,6 +112,7 @@ public class MediaService extends Service {
     private void applyState() {
         boolean playing = "playing".equals(state);
         boolean stopped = "stopped".equals(state);
+        handler.removeCallbacks(positionTick);
         updateSession(playing, stopped);
         if (stopped) {
             // answer the startForegroundService contract first if one is open, then go away
@@ -99,26 +123,36 @@ public class MediaService extends Service {
         session.setActive(true);
         if (playing) acquireWakeLock(); else releaseWakeLock();
         showForeground(playing);
+        if (playing) handler.postDelayed(positionTick, 1000);
     }
 
     private void updateSession(boolean playing, boolean stopped) {
         try {
-            int pbState = playing ? PlaybackState.STATE_PLAYING
-                : stopped ? PlaybackState.STATE_STOPPED : PlaybackState.STATE_PAUSED;
-            long actions = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
-                | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_STOP;
-            if (durationMs > 0) actions |= PlaybackState.ACTION_SEEK_TO;
-            if (canSkip) actions |= PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_SKIP_TO_NEXT;
-            session.setPlaybackState(new PlaybackState.Builder()
-                .setActions(actions)
-                .setState(pbState, positionMs, playing ? 1.0f : 0.0f)
+            int pbState = playing ? PlaybackStateCompat.STATE_PLAYING
+                : stopped ? PlaybackStateCompat.STATE_STOPPED : PlaybackStateCompat.STATE_PAUSED;
+            long actions = PlaybackStateCompat.ACTION_PLAY | PlaybackStateCompat.ACTION_PAUSE
+                | PlaybackStateCompat.ACTION_PLAY_PAUSE | PlaybackStateCompat.ACTION_STOP;
+            if (durationMs > 0) actions |= PlaybackStateCompat.ACTION_SEEK_TO;
+            if (canSkip) actions |= PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS | PlaybackStateCompat.ACTION_SKIP_TO_NEXT;
+            session.setMetadata(new MediaMetadataCompat.Builder()
+                .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
+                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, "Remmin")
+                .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, durationMs)
                 .build());
-            session.setMetadata(new MediaMetadata.Builder()
-                .putString(MediaMetadata.METADATA_KEY_TITLE, title)
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, "Remmin")
-                .putLong(MediaMetadata.METADATA_KEY_DURATION, durationMs)
+            session.setPlaybackState(new PlaybackStateCompat.Builder()
+                .setActions(actions)
+                .setState(pbState, playbackPosition(), playing ? 1.0f : 0.0f)
                 .build());
         } catch (Exception ignored) {}
+    }
+
+    private long playbackPosition() {
+        long position = positionMs;
+        if ("playing".equals(state) && positionChangedAt > 0) {
+            position += SystemClock.elapsedRealtime() - positionChangedAt;
+        }
+        if (durationMs > 0) position = Math.min(position, durationMs);
+        return Math.max(0, position);
     }
 
     private void showForeground(boolean playing) {
@@ -152,16 +186,17 @@ public class MediaService extends Service {
             new Intent(this, MediaService.class).setAction(ACTION_PREVIOUS), flags);
         PendingIntent next = PendingIntent.getService(this, 4,
             new Intent(this, MediaService.class).setAction(ACTION_NEXT), flags);
-        Notification.Action playPauseAction = new Notification.Action.Builder(
+        NotificationCompat.Action playPauseAction = new NotificationCompat.Action.Builder(
             playing ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play,
             playing ? "Pause" : "Play", playPause).build();
-        Notification.Action stopAction = new Notification.Action.Builder(
+        NotificationCompat.Action stopAction = new NotificationCompat.Action.Builder(
             android.R.drawable.ic_menu_close_clear_cancel, "Stop", stop).build();
-        Notification.Action previousAction = new Notification.Action.Builder(
+        NotificationCompat.Action previousAction = new NotificationCompat.Action.Builder(
             android.R.drawable.ic_media_previous, "Previous", previous).build();
-        Notification.Action nextAction = new Notification.Action.Builder(
+        NotificationCompat.Action nextAction = new NotificationCompat.Action.Builder(
             android.R.drawable.ic_media_next, "Next", next).build();
-        Notification.Builder builder = new Notification.Builder(this, CHANNEL_ID)
+        session.setSessionActivity(openApp);
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
             .setContentText(positionText())
@@ -175,7 +210,10 @@ public class MediaService extends Service {
         builder.addAction(playPauseAction);
         if (canSkip) builder.addAction(nextAction);
         builder.addAction(stopAction);
-        Notification.MediaStyle style = new Notification.MediaStyle()
+        if (Build.VERSION.SDK_INT < 29 && durationMs > 0) {
+            builder.setProgress(100, (int) Math.min(100, playbackPosition() * 100 / durationMs), false);
+        }
+        MediaStyle style = new MediaStyle()
             .setMediaSession(session.getSessionToken());
         if (canSkip) style.setShowActionsInCompactView(0, 1, 2);
         else style.setShowActionsInCompactView(0, 1);
@@ -183,7 +221,8 @@ public class MediaService extends Service {
     }
 
     private String positionText() {
-        return durationMs > 0 ? clockTime(positionMs) + " / " + clockTime(durationMs) : clockTime(positionMs);
+        long position = playbackPosition();
+        return durationMs > 0 ? clockTime(position) + " / " + clockTime(durationMs) : clockTime(position);
     }
 
     private static String clockTime(long ms) {
@@ -227,6 +266,7 @@ public class MediaService extends Service {
     }
 
     private void teardown() {
+        handler.removeCallbacks(positionTick);
         releaseWakeLock();
         try { if (foreground) stopForeground(true); } catch (Exception ignored) {}
         foreground = false;
@@ -237,6 +277,7 @@ public class MediaService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        handler.removeCallbacks(positionTick);
         releaseWakeLock();
         try { if (session != null) session.release(); } catch (Exception ignored) {}
         super.onDestroy();

@@ -19,6 +19,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.speech.tts.TextToSpeech;
 import androidx.core.app.NotificationCompat;
 import com.getcapacitor.JSObject;
@@ -48,9 +49,12 @@ public class AlarmService extends Service {
     private static final long INTRO_TIMEOUT_MS = 15000;
 
     static PowerManager.WakeLock handoff; // wake lock passed on from AlarmReceiver
-    private static AlarmRow current;      // the ring that is sounding right now
+    private static volatile AlarmRow current;      // the ring that is sounding right now
+    private static volatile AlarmService instance;
     private static final AlarmVibrator fallbackVibrator = new AlarmVibrator();
-    private static boolean fallbackActive;
+    private static volatile boolean fallbackActive;
+    private static volatile AlarmRow fallbackRow;
+    private static volatile long fallbackUntil;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final AlarmVibrator alarmVibrator = new AlarmVibrator();
@@ -94,7 +98,49 @@ public class AlarmService extends Service {
         }
     }
 
-    static AlarmRow currentRow() { return current; }
+    static AlarmRow ringingRow() {
+        if (current != null) return current;
+        return fallbackActive && SystemClock.elapsedRealtime() < fallbackUntil ? fallbackRow : null;
+    }
+
+    private static boolean matches(AlarmRow row, String noteId, long dueTime) {
+        return row != null && row.noteId.equals(noteId) && row.dueTime == dueTime;
+    }
+
+    static AlarmRow activeRow(AlarmRow requested) {
+        if (requested == null) return null;
+        AlarmRow active = ringingRow();
+        return matches(active, requested.noteId, requested.dueTime) ? active : null;
+    }
+
+    static AlarmRow commitOpen(Context ctx, String noteId, long dueTime) {
+        AlarmRow active = ringingRow();
+        if (!matches(active, noteId, dueTime)) return null;
+        if (current != null) {
+            if (instance == null) return null;
+            instance.finishRing("dismissed", 0, active);
+        } else {
+            clearFallback(ctx);
+        }
+        return active;
+    }
+
+    private static void clearFallback(Context ctx) {
+        fallbackActive = false;
+        fallbackRow = null;
+        fallbackUntil = 0;
+        fallbackVibrator.stop();
+        try {
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            nm.cancel(NOTIFICATION_ID);
+        } catch (Exception ignored) {}
+    }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        instance = this;
+    }
 
     @Override
     public IBinder onBind(Intent intent) { return null; }
@@ -108,12 +154,13 @@ public class AlarmService extends Service {
         }
         if (ACTION_DISMISS.equals(action)) {
             AlarmRow row = current;
+            String noteId = intent.getStringExtra("noteId");
+            long dueTime = intent.getLongExtra("dueTime", 0);
             if (row == null) {
+                if (fallbackRow == null || matches(fallbackRow, noteId, dueTime)) clearFallback(this);
                 stopSelf();
                 return START_NOT_STICKY;
             }
-            String noteId = intent.getStringExtra("noteId");
-            long dueTime = intent.getLongExtra("dueTime", 0);
             if (row.noteId.equals(noteId) && row.dueTime == dueTime) finishRing("dismissed", 0, row);
             return START_NOT_STICKY;
         }
@@ -142,6 +189,8 @@ public class AlarmService extends Service {
         }
         current = row;
         fallbackActive = false;
+        fallbackRow = null;
+        fallbackUntil = 0;
         fallbackVibrator.stop();
         createChannel(this);
         Notification notification = buildNotification(this, row);
@@ -256,6 +305,8 @@ public class AlarmService extends Service {
         releaseSound();
         alarmVibrator.stop();
         fallbackActive = false;
+        fallbackRow = null;
+        fallbackUntil = 0;
         fallbackVibrator.stop();
         releaseWakeLock();
         restoreVolume();
@@ -507,7 +558,11 @@ public class AlarmService extends Service {
         PendingIntent stopPi = PendingIntent.getService(ctx, base + 1, stop,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-        Intent open = new Intent(ctx, MainActivity.class);
+        Intent open = new Intent(ctx, MainActivity.class)
+            .setAction(RemminAlarmsPlugin.ACTION_OPEN)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        row.putExtras(open);
+        open.setData(Uri.parse("remmin://alarm/open/" + Uri.encode(row.noteId) + "/" + row.dueTime));
         PendingIntent openPi = PendingIntent.getActivity(ctx, base + 3, open,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
@@ -524,8 +579,7 @@ public class AlarmService extends Service {
             .setTimeoutAfter(RING_MS)
             .setAutoCancel(false)
             .setContentIntent(openPi)
-            .setFullScreenIntent(fullPi, true)
-            .addAction(0, "Stop", stopPi);
+            .setFullScreenIntent(fullPi, true);
         if (row.snoozes < MAX_SNOOZES) {
             Intent sn = new Intent(ctx, AlarmService.class).setAction(ACTION_SNOOZE);
             row.putExtras(sn);
@@ -533,6 +587,7 @@ public class AlarmService extends Service {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
             b.addAction(0, "Snooze " + row.snoozeMin + " min", snoozePi);
         }
+        b.addAction(0, "Stop", stopPi);
         return b.build();
     }
 
@@ -574,6 +629,8 @@ public class AlarmService extends Service {
     /** Last resort when the foreground service cannot be started: still make noise and vibrate. */
     static void postFallbackNotification(Context ctx, AlarmRow row) {
         fallbackActive = true;
+        fallbackRow = row;
+        fallbackUntil = SystemClock.elapsedRealtime() + RING_MS;
         fallbackVibrator.stop();
         try {
             NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -585,11 +642,16 @@ public class AlarmService extends Service {
     @Override
     public void onDestroy() {
         current = null;
+        if (instance == this) instance = null;
         handler.removeCallbacks(timeout);
         handler.removeCallbacks(phaseFlip);
         releaseSound();
         alarmVibrator.stop();
-        if (!fallbackActive) fallbackVibrator.stop();
+        if (!fallbackActive) {
+            fallbackRow = null;
+            fallbackUntil = 0;
+            fallbackVibrator.stop();
+        }
         releaseWakeLock();
         restoreVolume();
         super.onDestroy();

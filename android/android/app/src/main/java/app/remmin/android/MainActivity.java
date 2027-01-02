@@ -15,6 +15,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(RemminImagesPlugin.class);
         registerPlugin(RemminWidgetPlugin.class);
         RemminWidgetPlugin.handleIntent(getIntent());
+        RemminAlarmsPlugin.handleIntent(getIntent());
         super.onCreate(savedInstanceState);
         // alarms must sound even when the user has not touched the app yet (autoplay policy)
         try { getBridge().getWebView().getSettings().setMediaPlaybackRequiresUserGesture(false); } catch (Exception ignored) {}
@@ -26,6 +27,7 @@ public class MainActivity extends BridgeActivity {
         super.onNewIntent(intent);
         setIntent(intent);
         RemminWidgetPlugin.handleIntent(intent);
+        RemminAlarmsPlugin.handleIntent(intent);
     }
 
     @Override

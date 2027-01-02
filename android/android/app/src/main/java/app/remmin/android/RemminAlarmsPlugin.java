@@ -49,6 +49,9 @@ public class RemminAlarmsPlugin extends Plugin {
     private final AlarmVibrator foregroundVibrator = new AlarmVibrator();
     private MediaPlayer soundPlayer;
     private static final long MAX_SOUND_BYTES = 25L * 1024 * 1024;
+    public static final String ACTION_OPEN = "app.remmin.android.ALARM_OPEN";
+    private static final Object OPEN_LOCK = new Object();
+    private static AlarmRow pendingOpen;
 
     public static void setAppInForeground(boolean value) { appInForeground = value; }
     public static boolean isAppInForeground() { return appInForeground; }
@@ -56,6 +59,17 @@ public class RemminAlarmsPlugin extends Plugin {
     @Override
     public void load() {
         instance = this;
+    }
+
+    public static void handleIntent(Intent intent) {
+        if (intent == null || !ACTION_OPEN.equals(intent.getAction())) return;
+        AlarmRow row = AlarmRow.fromIntent(intent);
+        intent.setAction(null);
+        if (row == null) return;
+        synchronized (OPEN_LOCK) { pendingOpen = row; }
+        JSObject event = ringEvent(row);
+        event.put("type", "open");
+        notifyEvent(event);
     }
 
     public static void notifyEvent(JSObject event) {
@@ -140,11 +154,39 @@ public class RemminAlarmsPlugin extends Plugin {
         ret.put("snoozes", snoozes);
         ret.put("due", due);
         JSArray ringing = new JSArray();
-        AlarmRow current = AlarmService.currentRow();
+        AlarmRow current = AlarmService.ringingRow();
         if (current != null) ringing.put(current.toJson());
         ret.put("ringing", ringing);
         ret.put("status", statusObject(ctx));
         call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void consumeOpen(PluginCall call) {
+        getBridge().executeOnMainThread(() -> {
+            AlarmRow row;
+            synchronized (OPEN_LOCK) {
+                row = pendingOpen;
+                pendingOpen = null;
+            }
+            row = AlarmService.activeRow(row);
+            JSObject ret = new JSObject();
+            if (row != null) ret.put("alarm", row.toJson());
+            call.resolve(ret);
+        });
+    }
+
+    @PluginMethod
+    public void commitOpen(PluginCall call) {
+        String noteId = call.getString("noteId", "");
+        Long value = call.getLong("dueTime", 0L);
+        long dueTime = value != null ? value : 0L;
+        getBridge().executeOnMainThread(() -> {
+            AlarmRow row = AlarmService.commitOpen(getContext(), noteId, dueTime);
+            JSObject ret = new JSObject();
+            if (row != null) ret.put("alarm", row.toJson());
+            call.resolve(ret);
+        });
     }
 
     @PluginMethod

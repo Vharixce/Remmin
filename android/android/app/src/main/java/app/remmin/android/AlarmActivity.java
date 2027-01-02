@@ -87,6 +87,7 @@ public class AlarmActivity extends Activity {
         }
         Button stop = new Button(this);
         stop.setText("Stop");
+        stop.setTextColor(Color.rgb(24, 169, 87));
         stop.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { act(AlarmService.ACTION_STOP); }
         });

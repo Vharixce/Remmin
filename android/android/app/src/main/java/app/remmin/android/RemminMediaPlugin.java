@@ -55,14 +55,12 @@ public class RemminMediaPlugin extends Plugin {
         intent.putExtra("positionMs", positionMs != null ? positionMs : 0L);
         intent.putExtra("canSkip", Boolean.TRUE.equals(call.getBoolean("canSkip")));
         try {
-            if ("stopped".equals(state)) {
+            if ("stopped".equals(state) || MediaService.isRunning()) {
                 ctx.startService(intent);
             } else {
                 ContextCompat.startForegroundService(ctx, intent);
             }
-        } catch (Exception e) {
-            try { ContextCompat.startForegroundService(ctx, intent); } catch (Exception ignored) {}
-        }
+        } catch (Exception ignored) {}
         call.resolve();
     }
 }

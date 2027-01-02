@@ -1309,6 +1309,8 @@ input[type="color"] {
     white-space: nowrap;
 }
 
+.toast-action.alarm-stop { color: #18a957; background: #10151a; }
+
 @media (max-width: 760px) {
     #toastHost { width: calc(100vw - 24px); max-width: none; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
     .toast { width: 100%; }

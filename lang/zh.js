@@ -1932,5 +1932,6 @@ I18N.add('zh', {
     "The broadcast now scrolls continuously and pauses at the current position while hovered or focused": "广播内容现在持续滚动，鼠标悬停或聚焦时会在当前位置暂停",
     "Phone media notifications now support seeking, elapsed/total time and previous/next; alarm dismissal syncs between devices, a top-bar dot mutes alarms per device, and scheduled notes without alarm or email now notify on Android and Windows": "手机媒体通知现在支持拖动进度、显示已播放／总时长以及上一个／下一个；闹钟关闭状态会在设备间同步，顶栏圆点可按设备静音闹钟，没有闹钟或电子邮件的日程笔记现在也会在 Android 和 Windows 上发送通知",
     "Memo and Private markers are now separate icons before note titles instead of prefixes stored in titles; existing titles are cleaned and the Private lock is yellow-orange": "备忘和私密标记现在是笔记标题前的独立图标，而不是存储在标题中的前缀；现有标题会自动清理，私密锁图标始终显示为黄橙色",
-    "Title markers now refresh native alarms immediately, old trash imports are cleaned, and older app versions no longer fight the cleaned titles during sync": "标题标记现在会立即同步到原生闹钟，旧回收站导入内容也会清理；较旧版本的应用不再在同步时与清理后的标题冲突"
+    "Title markers now refresh native alarms immediately, old trash imports are cleaned, and older app versions no longer fight the cleaned titles during sync": "标题标记现在会立即同步到原生闹钟，旧回收站导入内容也会清理；较旧版本的应用不再在同步时与清理后的标题冲突",
+    "Android: the required APK update fixes the agenda widget staying on Loading, restores note-row taps, and lets you resize the widget to four cells wide": "Android：必需的 APK 更新修复了议程小部件一直停留在 Loading 的问题，恢复笔记行点击，并支持将小部件调整为四格宽"
 });

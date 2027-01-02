@@ -24988,6 +24988,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2027-01-01.1';
     const PATCH_HISTORY = [
+        'Android: the required APK update fixes the agenda widget staying on Loading, restores note-row taps, and lets you resize the widget to four cells wide',
         'Title markers now refresh native alarms immediately, old trash imports are cleaned, and older app versions no longer fight the cleaned titles during sync',
         'Memo and Private markers are now separate icons before note titles instead of prefixes stored in titles; existing titles are cleaned and the Private lock is yellow-orange',
         'The broadcast now scrolls continuously and pauses at the current position while hovered or focused',
@@ -25118,7 +25119,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Update 2.5.5: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Update 2.5.6: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)

@@ -1,6 +1,5 @@
 package app.remmin.android;
 
-import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
@@ -125,15 +124,11 @@ public class RemminWidgetService extends RemoteViewsService {
             views.setTextColor(R.id.widget_item_date, textColor);
             views.setTextColor(R.id.widget_item_text, textColor);
             views.setImageViewBitmap(R.id.widget_item_background, background(color));
-            Intent fill = new Intent(ctx, MainActivity.class);
-            fill.setAction(RemminWidgetPlugin.ACTION_OPEN);
+            Intent fill = new Intent();
             fill.putExtra(RemminWidgetPlugin.EXTRA_NOTE_ID, noteId);
             fill.putExtra("at", at);
             fill.setData(Uri.parse("remmin://widget/note/" + Uri.encode(noteId) + "/" + at));
-            int requestCode = (noteId + "|" + at).hashCode() & 0x7fffffff;
-            PendingIntent open = PendingIntent.getActivity(ctx, requestCode, fill,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-            views.setOnClickPendingIntent(R.id.widget_item_root, open);
+            views.setOnClickFillInIntent(R.id.widget_item_root, fill);
             return views;
         }
 

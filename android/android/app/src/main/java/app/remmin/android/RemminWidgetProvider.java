@@ -25,6 +25,7 @@ public class RemminWidgetProvider extends AppWidgetProvider {
     private static final int REQUEST_ADD = 7302;
     private static final int REQUEST_TICK = 7303;
     private static final int REQUEST_OPEN = 7304;
+    private static final int REQUEST_LIST_OPEN = 7305;
 
     private static SharedPreferences prefs(Context ctx) {
         return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -92,6 +93,7 @@ public class RemminWidgetProvider extends AppWidgetProvider {
         adapter.setData(Uri.parse(adapter.toUri(Intent.URI_INTENT_SCHEME)));
         views.setRemoteAdapter(R.id.widget_list, adapter);
         views.setEmptyView(R.id.widget_list, R.id.widget_empty);
+        views.setPendingIntentTemplate(R.id.widget_list, listOpenPendingIntent(ctx));
         manager.updateAppWidget(id, views);
         manager.notifyAppWidgetViewDataChanged(id, R.id.widget_list);
     }
@@ -101,6 +103,13 @@ public class RemminWidgetProvider extends AppWidgetProvider {
         intent.setData(Uri.parse("remmin://widget/open"));
         return PendingIntent.getActivity(ctx, REQUEST_OPEN, intent,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private static PendingIntent listOpenPendingIntent(Context ctx) {
+        Intent intent = new Intent(ctx, MainActivity.class);
+        intent.setAction(RemminWidgetPlugin.ACTION_OPEN);
+        return PendingIntent.getActivity(ctx, REQUEST_LIST_OPEN, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
     }
 
     private static PendingIntent addPendingIntent(Context ctx) {

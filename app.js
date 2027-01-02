@@ -24988,6 +24988,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2027-01-01.1';
     const PATCH_HISTORY = [
+        'Android: after one required manual 2.5.8 APK install, later full updates download and verify inside Remmin with progress, then offer Android\'s installer; web updates remain automatic',
         'Android: the required APK update opens a tapped alarm in the app with Snooze and a green Stop, and adds a live media timeline with current/total time and dragging on Android 10+ (device dependent)',
         'Android: the required APK update fixes the agenda widget staying on Loading, restores note-row taps, and lets you resize the widget to four cells wide',
         'Title markers now refresh native alarms immediately, old trash imports are cleaned, and older app versions no longer fight the cleaned titles during sync',
@@ -25120,7 +25121,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Update 2.5.7: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Update 2.5.8: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)
@@ -25418,29 +25419,81 @@ RemminStore.ready.then(async () => {
             if (section) section.hidden = true; // in the browser there is no updater
         } else {
             const badge = $('updateBadge'), badgeText = $('updateBadgeText'), downloadBtn = $('updateDownloadBtn');
-            let badgeVersion = null;
-            const showUpdateBadge = (version) => {
-                if (version) badgeVersion = version;
-                badgeText.textContent = badgeVersion ? `New version available: ${badgeVersion}` : 'New version available';
-                downloadBtn.disabled = false;
-                downloadBtn.textContent = 'Download and restart';
+            let badgeVersion = null, badgeKind = '', badgeState = {}, dismissedVersion = null;
+            const showUpdateBadge = (info, force = false) => {
+                if (typeof info === 'string') info = { version: info };
+                const infoVersion = info && info.version;
+                if (infoVersion && infoVersion !== badgeVersion) { badgeState = {}; dismissedVersion = null; }
+                const needsAttention = !!(info && ((info.ready && !badgeState.ready)
+                    || (info.needsPermission && !badgeState.needsPermission)
+                    || (info.installing && !badgeState.installing)
+                    || (info.ready && !info.installing && badgeState.installing)));
+                if (!force && dismissedVersion && (infoVersion || badgeVersion) === dismissedVersion && !needsAttention) return;
+                if (infoVersion) badgeVersion = infoVersion;
+                if (info && info.kind) badgeKind = info.kind;
+                if (force || needsAttention) dismissedVersion = null;
+                badgeState = info || {};
+                let text = badgeVersion ? `New version available: ${badgeVersion}` : 'New version available';
+                let label = 'Download and restart', action = 'download', disabled = false;
+                if (badgeKind === 'apk') {
+                    label = 'Download and install';
+                    if (badgeState.installing) {
+                        text = `Confirm Remmin ${badgeVersion || ''} in Android's installer`;
+                        label = 'Installing…';
+                        action = 'install';
+                        disabled = true;
+                    } else if (badgeState.downloading) {
+                        const amount = badgeState.total > 0 ? `${badgeState.progress}%`
+                            : badgeState.downloaded > 0 ? `${(badgeState.downloaded / 1048576).toFixed(1)} MB` : '';
+                        text = `Downloading Remmin ${badgeVersion || 'update'}${amount ? ` (${amount})` : ''}…`;
+                        label = 'Downloading…';
+                        disabled = true;
+                    } else if (badgeState.needsPermission) {
+                        text = `Remmin ${badgeVersion || ''} is downloaded. Allow installation in Android settings.`;
+                        label = 'Allow installation';
+                        action = 'permission';
+                    } else if (badgeState.ready) {
+                        text = `Remmin ${badgeVersion || ''} is downloaded`;
+                        label = 'Install update';
+                        action = 'install';
+                    }
+                }
+                badgeText.textContent = text;
+                downloadBtn.disabled = disabled;
+                downloadBtn.textContent = label;
+                downloadBtn.dataset.action = action;
                 badge.hidden = false;
+                if (badgeKind === 'apk' && !force) $('updateStatus').textContent = text;
             };
             if (updater.onUpdateAvailable) {
-                updater.onUpdateAvailable((info) => showUpdateBadge(info && info.version));
+                updater.onUpdateAvailable(showUpdateBadge);
+            }
+            if (updater.onUpdateProgress) {
+                updater.onUpdateProgress(showUpdateBadge);
             }
             if (updater.onUpdateError) {
                 updater.onUpdateError((info) => {
                     toast(`Update failed: ${info && info.message ? info.message : 'unknown error'}`);
                     if (!badge.hidden) showUpdateBadge(); // back to the available state, so it can be retried
+                    $('updateStatus').textContent = 'Update failed';
                 });
             }
             downloadBtn.addEventListener('click', () => {
+                const action = downloadBtn.dataset.action || 'download';
                 downloadBtn.disabled = true;
-                downloadBtn.textContent = 'Downloading…';
-                updater.downloadUpdate();
+                downloadBtn.textContent = action === 'install' ? 'Opening installer…'
+                    : action === 'permission' ? 'Opening settings…' : 'Downloading…';
+                const failed = (err) => {
+                    toast(`Update failed: ${err && err.message ? err.message : err}`);
+                    showUpdateBadge();
+                    $('updateStatus').textContent = 'Update failed';
+                };
+                try {
+                    const result = updater.downloadUpdate();
+                    if (result && typeof result.catch === 'function') result.catch(failed);
+                } catch (err) { failed(err); }
             });
-            $('updateDismissBtn').addEventListener('click', () => { badge.hidden = true; });
+            $('updateDismissBtn').addEventListener('click', () => { dismissedVersion = badgeVersion; badge.hidden = true; });
             $('checkUpdatesBtn').addEventListener('click', async () => {
                 const btn = $('checkUpdatesBtn'), status = $('updateStatus');
                 btn.disabled = true;
@@ -25449,8 +25502,15 @@ RemminStore.ready.then(async () => {
                     const r = await updater.checkForUpdates();
                     if (r.dev) { status.textContent = 'Only in the installed app'; toast('Update checks only work in the installed desktop app'); }
                     else if (r.error) { status.textContent = 'Check failed'; toast(`Update check failed: ${r.error}`); }
+                    else if (r.automatic && r.kind === 'apk') {
+                        status.textContent = r.downloading ? `Downloading Remmin ${r.version}…`
+                            : r.installing ? 'Confirm the update in Android'
+                            : r.ready ? `Remmin ${r.version} downloaded${r.needsPermission ? ' — installation permission needed' : ''}`
+                            : `Remmin ${r.version} available`;
+                        showUpdateBadge(r, true);
+                    }
                     else if (r.automatic) { status.textContent = r.scheduled ? I18N.tr('Update scheduled') : I18N.tr('Downloading…'); if (r.scheduled) toast(I18N.tr('Update scheduled')); }
-                    else if (r.available) { status.textContent = `Remmin ${r.current} — version ${r.version} available`; showUpdateBadge(r.version); toast(`Remmin ${r.version} is available: use the message at the top left`); }
+                    else if (r.available) { status.textContent = `Remmin ${r.current} — version ${r.version} available`; showUpdateBadge(r, true); toast(`Remmin ${r.version} is available: use the message at the top left`); }
                     else { status.textContent = `Remmin ${r.current} — up to date`; toast(`Remmin ${r.current} is up to date`); }
                 } catch (err) {
                     status.textContent = 'Check failed';

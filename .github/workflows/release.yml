@@ -111,11 +111,13 @@ jobs:
           ASSETS=$(gh release view "v$VERSION" --repo "${{ github.repository }}" --json assets --jq '.[].name' 2>/dev/null || true)
           BODY=$(gh release view "v$VERSION" --repo "${{ github.repository }}" --json body --jq '.body' 2>/dev/null || true)
           if grep -qx "Remmin-$VERSION.apk" <<< "$ASSETS" && \
+              grep -qx "Remmin-$VERSION.apk.sha256" <<< "$ASSETS" && \
               grep -qx "Remmin-web-$VERSION.zip" <<< "$ASSETS" && \
               grep -q '^android-native-min: [0-9]' <<< "$BODY" && \
-              grep -Eq '^web-bundle-sha256: [0-9a-f]{64}\r?$' <<< "$BODY"; then
+              grep -Eq '^web-bundle-sha256: [0-9a-f]{64}\r?$' <<< "$BODY" && \
+              grep -Eq '^android-apk-sha256: [0-9a-f]{64}\r?$' <<< "$BODY"; then
             echo "apk=true" >> "$GITHUB_OUTPUT"
-            echo "Remmin-$VERSION.apk, the web bundle and update metadata are already attached; nothing to build."
+            echo "Remmin-$VERSION.apk, its checksum, the web bundle and update metadata are already attached; nothing to build."
           else
             echo "apk=false" >> "$GITHUB_OUTPUT"
             echo "The APK, web bundle or update metadata is missing for v$VERSION; building."
@@ -219,6 +221,9 @@ jobs:
           VERSION="${{ steps.check.outputs.version }}"
           sh ./gradlew assembleRelease -PremminVersion="$VERSION"
           cp app/build/outputs/apk/release/app-release.apk "../Remmin-$VERSION.apk"
+          HASH=$(sha256sum "../Remmin-$VERSION.apk" | awk '{print $1}')
+          echo "$HASH  Remmin-$VERSION.apk" > "../Remmin-$VERSION.apk.sha256"
+          echo "APK_SHA256=$HASH" >> "$GITHUB_ENV"
 
       - name: Upload the APK and web bundle to the release
         if: steps.check.outputs.apk == 'false'
@@ -230,15 +235,20 @@ jobs:
           cd android
           gh release upload "v$VERSION" \
             "Remmin-$VERSION.apk" \
+            "Remmin-$VERSION.apk.sha256" \
             "Remmin-web-$VERSION.zip" \
             "Remmin-web-$VERSION.zip.sha256" \
             --repo "${{ github.repository }}" \
             --clobber
-          # Append the web bundle checksum to the release notes so the APK's in-app updater
-          # can read it through the GitHub API. Keep the existing notes; drop a stale
-          # checksum line from an earlier re-run of this job.
-          gh release view "v$VERSION" --repo "${{ github.repository }}" --json body -q .body \
-            | grep -v -e '^web-bundle-sha256:' -e '^android-native-min:' > /tmp/remmin-notes.md || true
+          # Append the checksums to the release notes so the APK's in-app updater can read
+          # them through the GitHub API. Keep the existing notes; drop stale checksum lines
+          # from an earlier re-run of this job.
+          gh release view "v$VERSION" --repo "${{ github.repository }}" --json body -q .body > /tmp/remmin-notes-full.md
+          if [ ! -s /tmp/remmin-notes-full.md ]; then
+            echo "::error::Could not read the existing release notes; refusing to replace them."
+            exit 1
+          fi
+          grep -v -e '^web-bundle-sha256:' -e '^android-apk-sha256:' -e '^android-native-min:' /tmp/remmin-notes-full.md > /tmp/remmin-notes.md || true
           NATIVE_MIN=$(tr -d '\r\n' < native-min-version.txt)
-          printf '\nweb-bundle-sha256: %s\nandroid-native-min: %s\n' "$WEB_BUNDLE_SHA256" "$NATIVE_MIN" >> /tmp/remmin-notes.md
+          printf '\nweb-bundle-sha256: %s\nandroid-apk-sha256: %s\nandroid-native-min: %s\n' "$WEB_BUNDLE_SHA256" "$APK_SHA256" "$NATIVE_MIN" >> /tmp/remmin-notes.md
           gh release edit "v$VERSION" --repo "${{ github.repository }}" --notes-file /tmp/remmin-notes.md

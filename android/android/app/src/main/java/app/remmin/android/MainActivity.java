@@ -12,6 +12,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(RemminAlarmsPlugin.class);
         registerPlugin(RemminMediaPlugin.class);
         registerPlugin(RemminLinksPlugin.class);
+        registerPlugin(RemminUpdatePlugin.class);
         registerPlugin(RemminImagesPlugin.class);
         registerPlugin(RemminWidgetPlugin.class);
         RemminWidgetPlugin.handleIntent(getIntent());
@@ -35,6 +36,7 @@ public class MainActivity extends BridgeActivity {
         super.onResume();
         // while Remmin is in front the app itself rings its alarms (checkAlarms in app.js)
         RemminAlarmsPlugin.setAppInForeground(true);
+        RemminUpdatePlugin.notifyAppResume();
     }
 
     @Override

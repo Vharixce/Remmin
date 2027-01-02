@@ -67,7 +67,7 @@
                     <button class="icon-btn" id="toggleSidebarSide" title="Move sidebar left or right">&#8644;</button>
                 </div>
             </div>
-            <!-- desktop app only: a small update message directly under the logo, with Download and restart and an X -->
+            <!-- installed apps only: a small update message directly under the logo, with its update action and an X -->
             <div class="update-badge" id="updateBadge" hidden>
                 <div class="update-badge-row">
                     <span class="update-badge-text" id="updateBadgeText">New version available</span>
@@ -1334,7 +1334,7 @@
                 </div>
                 <div id="updateSection">
                     <div class="settings-title">App updates (desktop and Android)</div>
-                    <div class="settings-sub">The desktop and Android apps check for new versions themselves (at startup and every 4 hours). When a new version is found, a small message appears at the top left, next to the logo, with a Download and restart button. New versions are built and published automatically after every commit to GitHub. This button checks right now.</div>
+                    <div class="settings-sub">The desktop and Android apps check for new versions themselves (at startup and every 4 hours). Android web updates install automatically. Full Android updates download inside Remmin, verify their checksum, and then open Android's installer for your confirmation. Desktop updates use Download and restart. New versions are built and published automatically after every commit to GitHub. This button checks right now.</div>
                     <div class="plan-row">
                         <label>Version</label>
                         <span id="updateStatus" class="settings-sub" style="margin:0;"></span>
@@ -1347,7 +1347,7 @@
                 <div class="settings-sub" data-i18n-html>The broadcast text scrolls along the top of the site, between Calendar and Settings. Write <b>XXX</b> where the summary of the latest patch should go. Leave it empty to hide it. It is synced to your other devices.</div>
                 <div class="plan-row">
                     <label for="broadcastInput">Broadcast text</label>
-                    <input type="text" id="broadcastInput" maxlength="300" autocomplete="off" placeholder="Broadcast: Update 2.5.7: XXX">
+                    <input type="text" id="broadcastInput" maxlength="300" autocomplete="off" placeholder="Broadcast: Update 2.5.8: XXX">
                 </div>
                 <div class="modal-actions"><button class="btn btn-primary" id="broadcastSave" type="button">Save</button></div>
             </div>

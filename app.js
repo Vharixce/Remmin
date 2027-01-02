@@ -24988,6 +24988,7 @@ RemminStore.ready.then(async () => {
     // which version of Remmin wrote the sync file (an older version must not overwrite a newer one)
     const APP_BUILD = '2027-01-01.1';
     const PATCH_HISTORY = [
+        'Android: the agenda widget now loads only scheduled notes from the next 28 days, up to 50 items',
         'Android: after one required manual 2.5.8 APK install, later full updates download and verify inside Remmin with progress, then offer Android\'s installer; web updates remain automatic',
         'Android: the required APK update opens a tapped alarm in the app with Snooze and a green Stop, and adds a live media timeline with current/total time and dragging on Android 10+ (device dependent)',
         'Android: the required APK update fixes the agenda widget staying on Loading, restores note-row taps, and lets you resize the widget to four cells wide',
@@ -25121,7 +25122,7 @@ RemminStore.ready.then(async () => {
         'Explorer search bar',
     ];
     const PATCH_NOTE = PATCH_HISTORY[0];
-    const DEFAULT_BROADCAST = 'Broadcast: Update 2.5.8: XXX';
+    const DEFAULT_BROADCAST = 'Broadcast: Update 2.5.9: XXX';
     const broadcastText = () => (typeof state.prefs.broadcast === 'string' ? state.prefs.broadcast : DEFAULT_BROADCAST);
     // the top bar (computers) and the top of Settings (phones)
     // as it is shown: with the latest patch, in the chosen language (what you wrote yourself stays as it is)
@@ -29557,7 +29558,7 @@ RemminStore.ready.then(async () => {
 
     const nativeWidget = () => (isNativePlatform() && window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.RemminWidget)
         ? Capacitor.Plugins.RemminWidget : null;
-    const NATIVE_WIDGET_HORIZON_MS = 35 * 86400000;
+    const NATIVE_WIDGET_HORIZON_MS = 28 * 86400000;
     const NATIVE_WIDGET_MAX = 50;
     let nativeWidgetLastSignature = null;
     let nativeWidgetPromise = null;
@@ -29566,20 +29567,15 @@ RemminStore.ready.then(async () => {
     let nativeWidgetRetryAt = 0;
 
     function buildNativeWidgetItems(notes, now) {
-        const items = [];
+        const occurrences = [];
         (notes || []).forEach((note) => {
             if (!note || !note.scheduledAt || note.private) return;
             const duration = noteDurationMin(note);
-            const title = (markTitle(note, note.title) || I18N.tr('Untitled')).slice(0, 160);
-            const text = htmlToText(note.html || textToHtml(note.content || '')).replace(/\s+/g, ' ').trim().slice(0, 300);
-            const color = /^#[0-9a-f]{6}$/i.test(note.color || '') ? note.color : '#3e3e3e';
-            const textColor = textColorFor(color);
             const add = (at) => {
                 if (at - now > NATIVE_WIDGET_HORIZON_MS) return;
                 const end = at + (note.memo ? 0 : duration * 60000);
                 if (end <= now) return;
-                items.push({ noteId: note.id, at, durationMin: duration, memo: !!note.memo,
-                    title, text, color, textColor });
+                occurrences.push({ note, at, durationMin: duration });
             };
             const previous = latestOccurrence(note, now);
             if (previous) add(previous.getTime());
@@ -29591,8 +29587,22 @@ RemminStore.ready.then(async () => {
                 occ = nextOccurrence(note, occ.getTime());
             }
         });
-        items.sort((a, b) => a.at - b.at || String(a.noteId).localeCompare(String(b.noteId)));
-        return items.slice(0, NATIVE_WIDGET_MAX);
+        occurrences.sort((a, b) => a.at - b.at || String(a.note.id).localeCompare(String(b.note.id)));
+        const payloads = new Map();
+        return occurrences.slice(0, NATIVE_WIDGET_MAX).map(({ note, at, durationMin }) => {
+            let payload = payloads.get(note);
+            if (!payload) {
+                payload = {
+                    title: (markTitle(note, note.title) || I18N.tr('Untitled')).slice(0, 160),
+                    text: htmlToText(note.html || textToHtml(note.content || '')).replace(/\s+/g, ' ').trim().slice(0, 300),
+                    color: /^#[0-9a-f]{6}$/i.test(note.color || '') ? note.color : '#3e3e3e'
+                };
+                payload.textColor = textColorFor(payload.color);
+                payloads.set(note, payload);
+            }
+            return { noteId: note.id, at, durationMin, memo: !!note.memo,
+                title: payload.title, text: payload.text, color: payload.color, textColor: payload.textColor };
+        });
     }
 
     function nativeWidgetSignature() {

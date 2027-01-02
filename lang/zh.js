@@ -1935,5 +1935,6 @@ I18N.add('zh', {
     "Title markers now refresh native alarms immediately, old trash imports are cleaned, and older app versions no longer fight the cleaned titles during sync": "标题标记现在会立即同步到原生闹钟，旧回收站导入内容也会清理；较旧版本的应用不再在同步时与清理后的标题冲突",
     "Android: the required APK update fixes the agenda widget staying on Loading, restores note-row taps, and lets you resize the widget to four cells wide": "Android：必需的 APK 更新修复了议程小部件一直停留在 Loading 的问题，恢复笔记行点击，并支持将小部件调整为四格宽",
     "Android: the required APK update opens a tapped alarm in the app with Snooze and a green Stop, and adds a live media timeline with current/total time and dragging on Android 10+ (device dependent)": "Android：必需的 APK 更新会在应用内打开点击的闹钟，提供 Snooze 和绿色 Stop，并在 Android 10+ 上添加带当前/总时长和拖动功能的实时媒体时间轴（因设备而异）",
-    "Android: after one required manual 2.5.8 APK install, later full updates download and verify inside Remmin with progress, then offer Android's installer; web updates remain automatic": "Android：首次必须手动安装 2.5.8 APK 后，后续完整更新会在 Remmin 内下载并验证、显示进度，然后提供 Android 安装程序；Web 更新仍会自动安装"
+    "Android: after one required manual 2.5.8 APK install, later full updates download and verify inside Remmin with progress, then offer Android's installer; web updates remain automatic": "Android：首次必须手动安装 2.5.8 APK 后，后续完整更新会在 Remmin 内下载并验证、显示进度，然后提供 Android 安装程序；Web 更新仍会自动安装",
+    "Android: the agenda widget now loads only scheduled notes from the next 28 days, up to 50 items": "Android：议程小部件现在只加载未来 28 天内计划的笔记，最多 50 条"
 });
